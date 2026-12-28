@@ -36,6 +36,6 @@
     "ajv-formats": "^3.0.1",
     "parlorspec": "git+https://github.com/jimatap/parlorspec.git#4e6cefe",
     "typescript": "^5.7.2",
-    "vite": "^6.0.5"
+    "vite": "^8.4.6"
   }
 }
