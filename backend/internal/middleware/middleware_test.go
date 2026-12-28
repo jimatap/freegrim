@@ -73,4 +73,36 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	if !strings.Contains(csp, "https://voice.example.com") || !strings.Contains(csp, "https://formspree.io") {
 		t.Fatalf("expected CSP connect-src to include configured origins, got %q", csp)
 	}
+	if strings.Contains(csp, "umami") {
+		t.Fatalf("expected CSP to omit umami origins when UmamiScriptURL is empty, got %q", csp)
+	}
+}
+
+func TestSecurityHeadersUmamiCSP(t *testing.T) {
+	cloudCSP := buildCSP(SecurityHeadersConfig{
+		UmamiScriptURL: "https://cloud.umami.is/script.js",
+	})
+	if !strings.Contains(cloudCSP, "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://cloud.umami.is;") {
+		t.Fatalf("expected Umami Cloud origin in script-src, got %q", cloudCSP)
+	}
+	for _, expected := range []string{
+		"https://cloud.umami.is",
+		"https://gateway.umami.is",
+		"https://api-gateway.umami.dev",
+		"https://*.umami.dev",
+	} {
+		if !strings.Contains(cloudCSP, expected) {
+			t.Fatalf("expected %q in Umami Cloud CSP, got %q", expected, cloudCSP)
+		}
+	}
+
+	selfHostedCSP := buildCSP(SecurityHeadersConfig{
+		UmamiScriptURL: "https://analytics.example.com/script.js",
+	})
+	if !strings.Contains(selfHostedCSP, "https://analytics.example.com") {
+		t.Fatalf("expected self-hosted Umami origin in CSP, got %q", selfHostedCSP)
+	}
+	if strings.Contains(selfHostedCSP, "cloud.umami.is") || strings.Contains(selfHostedCSP, "api-gateway.umami.dev") {
+		t.Fatalf("expected self-hosted Umami CSP to omit Umami Cloud gateways, got %q", selfHostedCSP)
+	}
 }

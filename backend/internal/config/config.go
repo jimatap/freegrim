@@ -17,6 +17,8 @@ type Config struct {
 	SourceURL                string
 	ShowHostedPages          bool
 	ContactFormURL           string
+	UmamiWebsiteID           string
+	UmamiScriptURL           string
 	Port                     string
 	StaticDir                string
 	DatabaseURL      string
@@ -60,6 +62,20 @@ type Config struct {
 
 func (c Config) PatreonConfigured() bool {
 	return strings.TrimSpace(c.PatreonClientID) != "" && strings.TrimSpace(c.PatreonClientSecret) != ""
+}
+
+// UmamiConfigured reports whether Umami analytics is enabled via UMAMI_WEBSITE_ID
+// with a valid http(s) script URL.
+func (c Config) UmamiConfigured() bool {
+	if strings.TrimSpace(c.UmamiWebsiteID) == "" {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(c.UmamiScriptURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "https" || scheme == "http"
 }
 
 // IsProduction reports whether the server is running in a production configuration
@@ -115,6 +131,8 @@ func Load() Config {
 		SourceURL:                envOr("SOURCE_URL", "https://github.com/jimatap/freegrim"),
 		ShowHostedPages:          envBool("SHOW_HOSTED_PAGES", false),
 		ContactFormURL:           envOr("CONTACT_FORM_URL", ""),
+		UmamiWebsiteID:           envOr("UMAMI_WEBSITE_ID", ""),
+		UmamiScriptURL:           envOr("UMAMI_SCRIPT_URL", "https://cloud.umami.is/script.js"),
 		Port:                     envOr("PORT", "8080"),
 		StaticDir:                envOr("STATIC_DIR", ""),
 		DatabaseURL:              envOr("DATABASE_URL", "postgres://localhost:5432/freegrim?sslmode=disable"),

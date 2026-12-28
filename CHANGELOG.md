@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Optional Umami Analytics via environment variables**: Added opt-in support for Umami Cloud (or self-hosted Umami) via `UMAMI_WEBSITE_ID` (and optional `UMAMI_SCRIPT_URL`, defaulting to `https://cloud.umami.is/script.js`), with automatic CSP allowlisting and `<script>` injection only when configured.
+- **Privacy Policy update**: Documented cookieless Umami Cloud aggregate usage analytics in `/privacy`.
+
 ## [0.2.0] - 2026-12-28
 
 ### Security
