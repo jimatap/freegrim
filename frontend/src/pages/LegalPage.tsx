@@ -9,7 +9,7 @@ interface Props {
   onOpenContact?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 25, 2026';
+const EFFECTIVE_DATE = 'December 28, 2026';
 
 export const LegalPage: React.FC<Props> = ({ doc, onBack, onNavigate, onOpenContact }) => {
   const { appName } = useAppConfig();
@@ -166,6 +166,12 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
           in, remember your pronouns preference, and let you rejoin an active table. We do not use third-party
           advertising cookies or cross-site tracking pixels.
         </li>
+        <li>
+          <strong>Usage Analytics:</strong> We use Umami Cloud, a privacy-focused, cookieless web analytics service, to
+          collect aggregated, anonymized usage metrics such as page views, referral sources, browser and device type,
+          and approximate country. Umami does not set cookies, does not track you across websites, and does not collect
+          personally identifiable information.
+        </li>
       </ul>
     </Section>
 
@@ -174,6 +180,7 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
         <li>Authenticate your account and maintain active game sessions.</li>
         <li>Send transactional emails (email verification, admin invitations, and one-time passwordless sign-in links).</li>
         <li>Sync Patreon supporter tiers and unlock associated features.</li>
+        <li>Understand aggregate traffic and feature usage so we can improve performance and reliability.</li>
         <li>Maintain security, prevent abuse, and troubleshoot technical issues.</li>
       </ul>
       <p style={{ margin: '0.6rem 0 0' }}>
@@ -190,6 +197,7 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
         <li><strong>Cloud Hosting &amp; Database:</strong> Hosts the application server and PostgreSQL database.</li>
         <li><strong>Resend:</strong> Delivers transactional verification, invite, and magic sign-in emails.</li>
         <li><strong>LiveKit:</strong> Routes real-time WebRTC voice and video during game sessions.</li>
+        <li><strong>Umami Cloud:</strong> Provides cookieless, privacy-focused aggregate website analytics (no cookies or cross-site tracking).</li>
         <li><strong>OAuth Providers:</strong> Discord, Google, Patreon, Twitch, or Apple (only when you choose to sign in or link an account with them).</li>
       </ul>
     </Section>

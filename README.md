@@ -67,6 +67,7 @@ Key environment variables (see [.env.example](./.env.example)):
 - `SOURCE_URL` (defaults to `https://github.com/jimatap/freegrim`, surfaced in the UI for AGPLv3 Section 13 compliance)
 - `SHOW_HOSTED_PAGES` (defaults to `false`; set `true` to enable `/contact`, `/privacy`, and `/terms` links)
 - `CONTACT_FORM_URL` (optional Formspree or compatible JSON POST endpoint for `/contact`)
+- `UMAMI_WEBSITE_ID` (optional; enables cookieless Umami Cloud analytics when set, disabled by default; override `UMAMI_SCRIPT_URL` for self-hosted Umami)
 - `DATABASE_URL`
 - `JWT_SECRET` (required in production, at least 32 characters; ephemeral random secret generated automatically in local dev)
 - `CORS_ORIGIN`, `FRONTEND_URL`

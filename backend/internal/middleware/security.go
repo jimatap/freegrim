@@ -10,6 +10,7 @@ import (
 type SecurityHeadersConfig struct {
 	LiveKitURL     string
 	ContactFormURL string
+	UmamiScriptURL string
 }
 
 func extractOrigin(raw string) string {
@@ -50,9 +51,45 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		addConnect(cf)
 	}
 
+	scriptSources := []string{
+		"'self'",
+		"'wasm-unsafe-eval'",
+		"blob:",
+		"https://cdn.jsdelivr.net",
+	}
+	seenScript := make(map[string]bool, len(scriptSources)+2)
+	for _, s := range scriptSources {
+		seenScript[s] = true
+	}
+	addScript := func(raw string) {
+		if orig := extractOrigin(raw); orig != "" && !seenScript[orig] {
+			seenScript[orig] = true
+			scriptSources = append(scriptSources, orig)
+		}
+	}
+	if umamiRaw := strings.TrimSpace(cfg.UmamiScriptURL); umamiRaw != "" {
+		if u, err := url.Parse(umamiRaw); err == nil && (strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) && u.Host != "" {
+			addScript(umamiRaw)
+			addConnect(umamiRaw)
+			host := strings.ToLower(u.Hostname())
+			if host == "cloud.umami.is" || strings.HasSuffix(host, ".umami.is") {
+				for _, gateway := range []string{
+					"https://gateway.umami.is",
+					"https://api-gateway.umami.dev",
+					"https://*.umami.dev",
+				} {
+					if !seen[gateway] {
+						seen[gateway] = true
+						connectSources = append(connectSources, gateway)
+					}
+				}
+			}
+		}
+	}
+
 	directives := []string{
 		"default-src 'self'",
-		"script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net",
+		"script-src " + strings.Join(scriptSources, " "),
 		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 		"font-src 'self' https://fonts.gstatic.com data:",
 		"img-src 'self' data: blob:",

@@ -12,6 +12,8 @@ const DEFAULT_APP_CONFIG: PublicAppConfig = {
   patreonCampaignUrl: '',
   showHostedPages: false,
   contactFormUrl: '',
+  umamiWebsiteId: '',
+  umamiScriptUrl: '',
   selfHostedAllUnlocked: true,
 };
 
@@ -47,6 +49,19 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     document.title = `${config.appName}: Gather the Circle. Keep Your Secrets.`;
   }, [config.appName]);
+
+  useEffect(() => {
+    const websiteId = config.umamiWebsiteId?.trim();
+    const scriptUrl = config.umamiScriptUrl?.trim();
+    if (!websiteId || !scriptUrl) return;
+    if (document.querySelector('script[data-website-id]')) return;
+
+    const script = document.createElement('script');
+    script.defer = true;
+    script.src = scriptUrl;
+    script.dataset.websiteId = websiteId;
+    document.head.appendChild(script);
+  }, [config.umamiWebsiteId, config.umamiScriptUrl]);
 
   return <AppConfigContext.Provider value={config}>{children}</AppConfigContext.Provider>;
 };

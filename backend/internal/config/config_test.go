@@ -39,3 +39,18 @@ func TestValidateOrInitJWTSecret(t *testing.T) {
 		t.Fatalf("expected ephemeral dev secret, got ephemeral=%v len=%d err=%v", ephemeral, len(devCfg.JWTSecret), err)
 	}
 }
+
+func TestUmamiConfigured(t *testing.T) {
+	if (Config{UmamiScriptURL: "https://cloud.umami.is/script.js"}).UmamiConfigured() {
+		t.Fatal("expected UmamiConfigured to be false when UMAMI_WEBSITE_ID is empty")
+	}
+	if (Config{UmamiWebsiteID: "abc-123", UmamiScriptURL: "javascript:alert(1)"}).UmamiConfigured() {
+		t.Fatal("expected UmamiConfigured to reject non-http(s) script URL")
+	}
+	if !(Config{UmamiWebsiteID: "abc-123", UmamiScriptURL: "https://cloud.umami.is/script.js"}).UmamiConfigured() {
+		t.Fatal("expected UmamiConfigured to be true for Umami Cloud config")
+	}
+	if !(Config{UmamiWebsiteID: "abc-123", UmamiScriptURL: "https://analytics.example.com/script.js"}).UmamiConfigured() {
+		t.Fatal("expected UmamiConfigured to be true for self-hosted Umami config")
+	}
+}

@@ -31,6 +31,8 @@ services:
       SOURCE_URL: ${SOURCE_URL:-https://github.com/jimatap/freegrim}
       SHOW_HOSTED_PAGES: ${SHOW_HOSTED_PAGES:-false}
       CONTACT_FORM_URL: ${CONTACT_FORM_URL:-}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_SCRIPT_URL: ${UMAMI_SCRIPT_URL:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-freegrim}:${POSTGRES_PASSWORD:-freegrim_change_me}@postgres:5432/${POSTGRES_DB:-freegrim}?sslmode=disable
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env to a random string of at least 32 characters}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}

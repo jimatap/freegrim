@@ -138,10 +138,18 @@ func main() {
 	hub.SetVoiceKickHook(voiceHandler.KickParticipant)
 	adminHandler := admin.NewHandler(pool, hub, voiceHandler, cfg)
 
+	umamiScriptURL := ""
+	umamiWebsiteID := ""
+	if cfg.UmamiConfigured() {
+		umamiScriptURL = strings.TrimSpace(cfg.UmamiScriptURL)
+		umamiWebsiteID = strings.TrimSpace(cfg.UmamiWebsiteID)
+	}
+
 	r := gin.Default()
 	r.Use(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
 		LiveKitURL:     cfg.LiveKitURL,
 		ContactFormURL: cfg.ContactFormURL,
+		UmamiScriptURL: umamiScriptURL,
 	}))
 	corsMiddleware := cors.New(cors.Config{
 		AllowOrigins:     allowedOrigins,
@@ -185,6 +193,8 @@ func main() {
 			"patreonCampaignUrl":    cfg.PatreonCampaignURL,
 			"showHostedPages":       cfg.ShowHostedPages,
 			"contactFormUrl":        cfg.ContactFormURL,
+			"umamiWebsiteId":        umamiWebsiteID,
+			"umamiScriptUrl":        umamiScriptURL,
 			"selfHostedAllUnlocked": !cfg.PatreonConfigured(),
 		})
 	})
@@ -278,6 +288,10 @@ func main() {
 					safePath := html.EscapeString(c.Request.URL.EscapedPath())
 					htmlBody = strings.ReplaceAll(htmlBody, `content="/og-image.jpg"`, `content="`+safeOrigin+`/og-image.jpg"`)
 					htmlBody = strings.ReplaceAll(htmlBody, `property="og:url" content="/"`, `property="og:url" content="`+safeOrigin+safePath+`"`)
+				}
+				if umamiWebsiteID != "" && umamiScriptURL != "" {
+					tag := `<script defer src="` + html.EscapeString(umamiScriptURL) + `" data-website-id="` + html.EscapeString(umamiWebsiteID) + `"></script>`
+					htmlBody = strings.Replace(htmlBody, "</head>", "    "+tag+"\n  </head>", 1)
 				}
 				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(htmlBody))
 			}

@@ -40,6 +40,8 @@ export interface PublicAppConfig {
   patreonCampaignUrl: string;
   showHostedPages: boolean;
   contactFormUrl: string;
+  umamiWebsiteId: string;
+  umamiScriptUrl: string;
   selfHostedAllUnlocked: boolean;
 }
 
