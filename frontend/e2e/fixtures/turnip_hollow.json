@@ -1,0 +1,260 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "lanterns-of-turnip-hollow",
+    "name": "Lanterns of Turnip Hollow",
+    "author": "GrimCircle Showcase",
+    "difficulty": "beginner",
+    "description": "A whimsical candlelit mystery in a foggy root-cellar hamlet where suspicious bakers, teacup readers, and a ravenous hollow wolf trade alibis by brass lamplight."
+  },
+  "roles": [
+    {
+      "id": "turnip_appraiser",
+      "name": "Turnip Appraiser",
+      "team": "citizen",
+      "ability": "On the first night, learn two players and one Citizen role: one of the two holds that role.",
+      "reminders": ["Verified", "Decoy"],
+      "night": {
+        "first": {
+          "order": 12,
+          "reminder": "Show a Citizen token and point to two players; one holds it."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "wheat"
+      }
+    },
+    {
+      "id": "teacup_oracle",
+      "name": "Teacup Oracle",
+      "team": "citizen",
+      "ability": "Each night, choose two players: learn if either of them is a Fiend. One Good player registers as a Fiend to you.",
+      "reminders": ["False Omen"],
+      "night": {
+        "first": {
+          "order": 22,
+          "reminder": "Let the Teacup Oracle point to two players; nod if either is a Fiend or their False Omen."
+        },
+        "other": {
+          "order": 22,
+          "reminder": "Let the Teacup Oracle point to two players; nod if either is a Fiend or their False Omen."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "crystal_orb"
+      }
+    },
+    {
+      "id": "candle_sniffer",
+      "name": "Candle Sniffer",
+      "team": "citizen",
+      "ability": "Each night, learn how many of your two living neighbors are Evil (0, 1, or 2).",
+      "night": {
+        "first": {
+          "order": 26,
+          "reminder": "Show 0, 1, or 2 fingers for Evil living neighbors."
+        },
+        "other": {
+          "order": 28,
+          "reminder": "Show 0, 1, or 2 fingers for Evil living neighbors."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "candle"
+      }
+    },
+    {
+      "id": "night_baker",
+      "name": "Night Baker",
+      "team": "citizen",
+      "ability": "On the first night, learn how many pairs of Evil players are seated next to each other.",
+      "night": {
+        "first": {
+          "order": 16,
+          "reminder": "Show fingers for adjacent Evil pairs."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "bread"
+      }
+    },
+    {
+      "id": "gravel_sweeper",
+      "name": "Gravel Sweeper",
+      "team": "citizen",
+      "ability": "Each night*, learn which role was executed by the town earlier today.",
+      "reminders": ["Executed"],
+      "night": {
+        "other": {
+          "order": 34,
+          "reminder": "If a player was executed today, show their role token."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "shovel"
+      }
+    },
+    {
+      "id": "hearth_warden",
+      "name": "Hearth Warden",
+      "team": "citizen",
+      "ability": "Each night*, choose another player: they cannot be slain by a Fiend tonight.",
+      "reminders": ["Shielded"],
+      "night": {
+        "other": {
+          "order": 14,
+          "reminder": "Place the Shielded token on the chosen player."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "shield"
+      }
+    },
+    {
+      "id": "hoot_watcher",
+      "name": "Hoot Watcher",
+      "team": "citizen",
+      "ability": "If you die at night, wake and choose a player: you learn their exact role.",
+      "reminders": ["Watched"],
+      "night": {
+        "other": {
+          "order": 40,
+          "reminder": "If the Hoot Watcher died tonight, wake them to pick a player and show that player's role."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "owl"
+      }
+    },
+    {
+      "id": "bell_ringer",
+      "name": "Bell Ringer",
+      "team": "citizen",
+      "ability": "Once per game during the day, publicly name a player: if they are a Fiend, they are silenced and slain immediately.",
+      "reminders": ["No Ability"],
+      "x-grimcircle": {
+        "iconKey": "bell"
+      }
+    },
+    {
+      "id": "bog_cartographer",
+      "name": "Bog Cartographer",
+      "team": "citizen",
+      "ability": "On the first night, learn two players and one Accomplice role: one of them holds it.",
+      "reminders": ["Accomplice", "Decoy"],
+      "night": {
+        "first": {
+          "order": 14,
+          "reminder": "Show an Accomplice token and point to two players."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "compass"
+      }
+    },
+    {
+      "id": "cobble_mason",
+      "name": "Cobble Mason",
+      "team": "citizen",
+      "ability": "You are safe from Evil abilities at night, and you start knowing one in-play Stranger if any exist.",
+      "reminders": ["Fortified"],
+      "night": {
+        "first": {
+          "order": 18,
+          "reminder": "Show a Stranger token or signal zero."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "trowel"
+      }
+    },
+    {
+      "id": "soggy_wanderer",
+      "name": "Soggy Wanderer",
+      "team": "stranger",
+      "ability": "You believe you hold a Citizen role, but your damp lantern produces unreliable clues.",
+      "setup": true,
+      "reminders": ["Impaired"],
+      "x-grimcircle": {
+        "iconKey": "mug"
+      }
+    },
+    {
+      "id": "sleepwalking_scribe",
+      "name": "Sleepwalking Scribe",
+      "team": "stranger",
+      "ability": "You might register as Evil and as an Accomplice or Fiend, even while dead.",
+      "reminders": ["Misread"],
+      "x-grimcircle": {
+        "iconKey": "quill"
+      }
+    },
+    {
+      "id": "soup_saboteur",
+      "name": "Soup Saboteur",
+      "team": "accomplice",
+      "ability": "Each night, choose a player: their ability malfunctions until dusk tomorrow.",
+      "reminders": ["Spoiled Broth"],
+      "night": {
+        "first": {
+          "order": 8,
+          "reminder": "Place the Spoiled Broth token on the chosen player."
+        },
+        "other": {
+          "order": 8,
+          "reminder": "Move the Spoiled Broth token to the chosen player."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "cauldron"
+      }
+    },
+    {
+      "id": "whispering_moth",
+      "name": "Whispering Moth",
+      "team": "accomplice",
+      "ability": "If 5 or more players live when the Fiend dies, you silently inherit the Fiend role.",
+      "reminders": ["Heir"],
+      "x-grimcircle": {
+        "iconKey": "moth"
+      }
+    },
+    {
+      "id": "hollow_wolf",
+      "name": "Hollow Wolf",
+      "team": "fiend",
+      "ability": "Each night*, choose a player: they die. If you choose yourself, a living Accomplice becomes the Hollow Wolf.",
+      "reminders": ["Slain"],
+      "night": {
+        "other": {
+          "order": 24,
+          "reminder": "Place the Slain token on the chosen player."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "wolf"
+      }
+    },
+    {
+      "id": "baron_of_cinders",
+      "name": "Baron of Cinders",
+      "team": "fiend",
+      "ability": "Each night*, choose a player: they die. Once per game, you may silence the town bell to skip dawn's execution announcement.",
+      "setup": true,
+      "reminders": ["Cindered", "Silenced"],
+      "night": {
+        "other": {
+          "order": 26,
+          "reminder": "Place the Cindered token on the chosen player."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "horns"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#8a2323"
+  }
+}

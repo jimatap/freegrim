@@ -1,0 +1,23 @@
+# Local scripts and hosted-only branding/rules (excluded from public repo)
+/scripts/
+/branding/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+!.env.docker-compose
+
+# Dependencies & build output
+/backend/backend
+frontend/node_modules/
+frontend/dist/
+test-results/
+playwright-report/
+
+# OS & editor files
+.DS_Store
+*.swp
+
+# IDE
+.agents

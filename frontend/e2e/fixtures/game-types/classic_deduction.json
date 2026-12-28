@@ -1,0 +1,270 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "e2e-classic-deduction",
+    "name": "Brass Observatory (4-Team Mechanics)",
+    "author": "GrimCircle E2E Suite",
+    "description": "Synthetic mechanics test fixture with randomized roles covering four teams, setup flags, jinxes, rule myths, custom bags, bluffs, grimoire peeks, night masking, ghost votes, and end-of-game reveals.",
+    "storytellerTitle": "Storyteller"
+  },
+  "statuses": [
+    { "id": "scrambled", "label": "Scrambled", "icon": "flask", "color": "#2c7a5b" },
+    { "id": "fogged", "label": "Fogged", "icon": "mug", "color": "#73449e" },
+    { "id": "shielded", "label": "Shielded", "icon": "shield", "color": "#24629c" },
+    { "id": "no_ability", "label": "No Ability", "icon": "ban", "color": "#5e554d" },
+    { "id": "out", "label": "Out", "icon": "skull", "color": "#b01c24" }
+  ],
+  "jinxes": [
+    {
+      "roles": ["obs_map_peeker", "obs_bell_counter"],
+      "reason": "The Map Peeker's own board peek does not add to the Bell Counter's token count."
+    }
+  ],
+  "roles": [
+    {
+      "id": "obs_prism_tender",
+      "name": "Prism Tender",
+      "team": "citizen",
+      "ability": "On the first night, learn two players who belong to the same team as each other.",
+      "reminders": ["Paired"],
+      "night": {
+        "first": {
+          "order": 12,
+          "reminder": "Point to two players who share a team.",
+          "action": {
+            "kind": "show_info",
+            "count": 2,
+            "prompt": "Show 2 players on the same team"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "crystal_orb"
+      }
+    },
+    {
+      "id": "obs_bell_counter",
+      "name": "Bell Counter",
+      "team": "citizen",
+      "ability": "Each night, learn how many seated players currently hold at least one status token.",
+      "night": {
+        "first": {
+          "order": 24,
+          "reminder": "Show the number of players currently holding a status token.",
+          "action": {
+            "kind": "show_number",
+            "prompt": "Show count of players with status tokens"
+          }
+        },
+        "other": {
+          "order": 32,
+          "reminder": "Show the number of players currently holding a status token.",
+          "action": {
+            "kind": "show_number",
+            "prompt": "Show count of players with status tokens"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "bell"
+      }
+    },
+    {
+      "id": "obs_lens_checker",
+      "name": "Lens Checker",
+      "team": "citizen",
+      "ability": "Each night, choose two players: learn Yes if both are Citizens, or No otherwise.",
+      "reminders": ["Checked"],
+      "night": {
+        "first": {
+          "order": 22,
+          "reminder": "Let the Lens Checker pick 2 players; reply Yes if both are Citizens.",
+          "action": {
+            "kind": "pick_players",
+            "count": 2,
+            "reply": "yes_no",
+            "prompt": "Pick 2 players (Yes = both Citizens)"
+          }
+        },
+        "other": {
+          "order": 30,
+          "reminder": "Let the Lens Checker pick 2 players; reply Yes if both are Citizens.",
+          "action": {
+            "kind": "pick_players",
+            "count": 2,
+            "reply": "yes_no",
+            "prompt": "Pick 2 players (Yes = both Citizens)"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "magnifier"
+      }
+    },
+    {
+      "id": "obs_slate_keeper",
+      "name": "Slate Keeper",
+      "team": "citizen",
+      "ability": "Each night*, learn one out-of-play Citizen role that no player currently holds.",
+      "night": {
+        "other": {
+          "order": 36,
+          "reminder": "Show one unused Citizen role token.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show 1 out-of-play Citizen role"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "book"
+      }
+    },
+    {
+      "id": "obs_vault_guard",
+      "name": "Vault Guard",
+      "team": "citizen",
+      "ability": "Each night*, choose another player: they are shielded from night removal tonight.",
+      "reminders": ["Shielded"],
+      "night": {
+        "other": {
+          "order": 14,
+          "reminder": "Place Shielded on the chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 other player to shield"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "shield"
+      }
+    },
+    {
+      "id": "obs_kite_flyer",
+      "name": "Kite Flyer",
+      "team": "citizen",
+      "ability": "Once per game during the day, publicly name a seat number to learn whether that seat woke last night.",
+      "reminders": ["No Ability"],
+      "x-grimcircle": {
+        "iconKey": "feather"
+      }
+    },
+    {
+      "id": "obs_fog_drifter",
+      "name": "Fog Drifter",
+      "team": "stranger",
+      "ability": "Setup modifier: adds one extra Fogged status token at the start of the game.",
+      "setup": true,
+      "reminders": ["Fogged"],
+      "x-grimcircle": {
+        "iconKey": "mug"
+      }
+    },
+    {
+      "id": "obs_quiet_clerk",
+      "name": "Quiet Clerk",
+      "team": "stranger",
+      "ability": "You may only cast a vote during nominations if at least one adjacent seat is also voting.",
+      "reminders": ["Restricted"],
+      "x-grimcircle": {
+        "iconKey": "quill"
+      }
+    },
+    {
+      "id": "obs_ink_blur",
+      "name": "Ink Blur",
+      "team": "accomplice",
+      "ability": "Each night, choose a player: their night information is scrambled until dusk.",
+      "reminders": ["Scrambled"],
+      "night": {
+        "first": {
+          "order": 8,
+          "reminder": "Place Scrambled on the chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to scramble"
+          }
+        },
+        "other": {
+          "order": 8,
+          "reminder": "Move Scrambled to the newly chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to scramble"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "flask"
+      }
+    },
+    {
+      "id": "obs_map_peeker",
+      "name": "Map Peeker",
+      "team": "accomplice",
+      "ability": "Each night, you may inspect a private snapshot of the Storyteller's board.",
+      "night": {
+        "first": {
+          "order": 30,
+          "reminder": "Send a Grimoire Peek to the Map Peeker.",
+          "action": {
+            "kind": "board_peek",
+            "prompt": "Show exact Grimoire Peek"
+          }
+        },
+        "other": {
+          "order": 40,
+          "reminder": "Send a Grimoire Peek to the Map Peeker.",
+          "action": {
+            "kind": "board_peek",
+            "prompt": "Show exact Grimoire Peek"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "eye"
+      }
+    },
+    {
+      "id": "obs_night_spark",
+      "name": "Night Spark",
+      "team": "fiend",
+      "ability": "Each night*, choose one player to remove from the living circle.",
+      "reminders": ["Out"],
+      "night": {
+        "other": {
+          "order": 22,
+          "reminder": "Mark the chosen target dead.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to remove"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "flame"
+      }
+    },
+    {
+      "id": "obs_table_rule",
+      "name": "Observatory Charter",
+      "team": "myth",
+      "subtype": "rule",
+      "ability": "Table rule: any player may request one public rules clarification from the Storyteller each day.",
+      "x-grimcircle": {
+        "iconKey": "star"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#8a2323",
+    "difficulty": "Test"
+  }
+}

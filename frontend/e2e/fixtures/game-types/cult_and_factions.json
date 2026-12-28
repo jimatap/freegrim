@@ -1,0 +1,162 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "e2e-cult-and-factions",
+    "name": "Clockwork Foundry (Conversion & Wanderer)",
+    "author": "GrimCircle E2E Suite",
+    "description": "Synthetic mechanics test fixture with randomized roles covering custom Overseer title, late-joining Wanderer roles, variant myths, jinxes, and status-based recruitment.",
+    "storytellerTitle": "Overseer"
+  },
+  "statuses": [
+    { "id": "recruited", "label": "Recruited", "icon": "gear", "color": "#b3441c" },
+    { "id": "locked", "label": "Locked", "icon": "shield", "color": "#24629c" },
+    { "id": "benched", "label": "Benched", "icon": "ban", "color": "#5e554d" }
+  ],
+  "jinxes": [
+    {
+      "roles": ["cf_guild_agent", "cf_lock_smith"],
+      "reason": "If the Guild Agent targets a Locked seat, the Recruited token is not placed and the agent is informed."
+    }
+  ],
+  "roles": [
+    {
+      "id": "cf_gear_check",
+      "name": "Gear Inspector",
+      "team": "citizen",
+      "ability": "Each night, choose a player: learn Yes if they currently hold a Recruited token, or No otherwise.",
+      "reminders": ["Inspected"],
+      "night": {
+        "first": {
+          "order": 12,
+          "reminder": "Reply Yes if the chosen player holds Recruited.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "reply": "yes_no",
+            "prompt": "Pick 1 player (Yes = Recruited)"
+          }
+        },
+        "other": {
+          "order": 20,
+          "reminder": "Reply Yes if the chosen player holds Recruited.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "reply": "yes_no",
+            "prompt": "Pick 1 player (Yes = Recruited)"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "gear"
+      }
+    },
+    {
+      "id": "cf_lock_smith",
+      "name": "Brass Locksmith",
+      "team": "citizen",
+      "ability": "Each night, choose one player to lock: their status tokens cannot change tonight.",
+      "reminders": ["Locked"],
+      "night": {
+        "first": {
+          "order": 10,
+          "reminder": "Place Locked on the chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to lock"
+          }
+        },
+        "other": {
+          "order": 10,
+          "reminder": "Move Locked to the chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to lock"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "key"
+      }
+    },
+    {
+      "id": "cf_loose_spring",
+      "name": "Loose Spring",
+      "team": "stranger",
+      "ability": "Whenever any status token is placed on your seat, you receive a private notice from the Overseer.",
+      "reminders": ["Recruited"],
+      "x-grimcircle": {
+        "iconKey": "spiral"
+      }
+    },
+    {
+      "id": "cf_guild_agent",
+      "name": "Guild Agent",
+      "team": "accomplice",
+      "ability": "Each night*, choose one player to place a Recruited token on.",
+      "reminders": ["Recruited"],
+      "night": {
+        "other": {
+          "order": 16,
+          "reminder": "Place Recruited on the target and notify them privately.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to recruit"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "chain"
+      }
+    },
+    {
+      "id": "cf_foundry_boss",
+      "name": "Foundry Boss",
+      "team": "fiend",
+      "ability": "Each night*, choose one player to bench or remove from the circle.",
+      "reminders": ["Benched"],
+      "night": {
+        "other": {
+          "order": 24,
+          "reminder": "Mark the chosen target.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "torch"
+      }
+    },
+    {
+      "id": "cf_courier",
+      "name": "Traveling Courier",
+      "team": "wanderer",
+      "ability": "Late-joining visitor: may join mid-session and pass one public announcement per day.",
+      "reminders": ["Dispatched"],
+      "x-grimcircle": {
+        "iconKey": "compass"
+      }
+    },
+    {
+      "id": "cf_variant_open",
+      "name": "Open Floor",
+      "team": "myth",
+      "subtype": "variant",
+      "ability": "Variant rule: players may freely exchange private notes during the day phase.",
+      "x-grimcircle": {
+        "iconKey": "feather"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#9a5b2c",
+    "difficulty": "Test"
+  }
+}

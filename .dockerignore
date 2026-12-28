@@ -1,0 +1,35 @@
+# Never include local scripts, E2E tests/reports, branding, or secrets in the Docker build context
+scripts/
+branding/
+.env
+.env.*
+frontend/e2e/
+frontend/playwright-report/
+frontend/test-results/
+frontend/playwright.config.ts
+playwright-report/
+test-results/
+
+# Git, agent, & editor metadata
+.git/
+.gitignore
+.github/
+.agents/
+.vscode/
+.idea/
+**/.DS_Store
+**/*.swp
+
+# Local build artifacts & dependencies (rebuilt inside Docker)
+frontend/node_modules/
+frontend/dist/
+backend/backend
+backend/freegrim
+
+# Non-runtime repo files
+*.md
+LICENSE
+VERSION
+docker-compose.yml
+railway.json
+livekit-dev.yaml

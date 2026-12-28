@@ -1,0 +1,574 @@
+package room
+
+import (
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type VoiceAccessResult struct {
+	RoomExists          bool
+	Member              bool
+	Banned              bool
+	IsStoryteller       bool
+	IsSpectator         bool
+	CanSeeGrim          bool
+	WhisperCurfewActive bool
+	CanJoinSubroom      bool
+}
+
+func (r *Room) isStorytellerIDLocked(id string) bool {
+	if id == "" {
+		return false
+	}
+	if (r.State.HostUserID != "" && id == r.State.HostUserID) ||
+		(r.State.CoHost != nil && r.State.CoHost.ID == id) {
+		return true
+	}
+	for cl := range r.clients {
+		if cl.ID == id && cl.IsStoryteller {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) hasOtherNonSTInRoomLocked(subroom, excludeID string) bool {
+	for uid, rid := range r.State.VoicePresence {
+		if rid == subroom && uid != excludeID && !r.isStorytellerIDLocked(uid) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) grantPrivateSubroomLocked(subroom, userID string) {
+	if !strings.HasPrefix(subroom, "private-") || userID == "" {
+		return
+	}
+	if r.privateRoomAccess == nil {
+		r.privateRoomAccess = make(map[string]map[string]bool)
+	}
+	if r.privateRoomAccess[subroom] == nil {
+		r.privateRoomAccess[subroom] = make(map[string]bool)
+	}
+	r.privateRoomAccess[subroom][userID] = true
+}
+
+func (r *Room) prunePrivateRoomAccessLocked() {
+	if len(r.privateRoomAccess) == 0 {
+		return
+	}
+	active := make(map[string]bool)
+	for _, rid := range r.State.VoicePresence {
+		if strings.HasPrefix(rid, "private-") {
+			active[rid] = true
+		}
+	}
+	for _, inv := range r.State.VoiceInvites {
+		if strings.HasPrefix(inv.RoomID, "private-") {
+			active[inv.RoomID] = true
+		}
+	}
+	for rid := range r.privateRoomAccess {
+		if !active[rid] {
+			delete(r.privateRoomAccess, rid)
+		}
+	}
+}
+
+// CheckVoiceAccess evaluates whether the given identity is allowed to mint a LiveKit
+// token for the requested subroom in this game.
+func (r *Room) CheckVoiceAccess(identity, subroom string) VoiceAccessResult {
+	res := VoiceAccessResult{RoomExists: true}
+	if identity == "" {
+		return res
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	res.WhisperCurfewActive = r.State.WhisperCurfewActive
+
+	for _, id := range r.State.BannedIDs {
+		if id == identity && identity != r.State.HostUserID {
+			res.Banned = true
+			return res
+		}
+	}
+
+	isST := (r.State.HostUserID != "" && identity == r.State.HostUserID) ||
+		(r.State.CoHost != nil && r.State.CoHost.ID == identity)
+	res.IsStoryteller = isST
+
+	isSeated := false
+	for _, p := range r.State.Players {
+		if !p.IsEmpty && p.ID == identity {
+			isSeated = true
+			break
+		}
+	}
+	isConnected := false
+	for cl := range r.clients {
+		if cl.ID == identity {
+			isConnected = true
+			if cl.IsStoryteller {
+				isST = true
+				res.IsStoryteller = true
+			}
+			break
+		}
+	}
+	isSpec := false
+	if !isST && !isSeated {
+		for _, sp := range r.State.Spectators {
+			if sp.ID == identity {
+				isSpec = true
+				break
+			}
+		}
+	}
+
+	res.IsSpectator = isSpec
+	res.CanSeeGrim = isST || r.State.SpectatorCanSeeGrim(identity)
+	res.Member = isST || isSeated || isSpec || isConnected
+	if !res.Member {
+		return res
+	}
+
+	// Standard rooms (town-square, whisper-1..3, sanctum)
+	if !strings.HasPrefix(subroom, "private-") {
+		// At night, all fixed side rooms (whisper-1..3, sanctum) are closed; only town-square is open.
+		if r.State.Phase == "night" && subroom != "town-square" {
+			res.CanJoinSubroom = false
+			return res
+		}
+		res.CanJoinSubroom = true
+		return res
+	}
+
+	// Storytellers and Grimoire-approved spectators can enter any private subroom.
+	if isST || res.CanSeeGrim {
+		res.CanJoinSubroom = true
+		return res
+	}
+
+	// At night, only a single seated player with Storyteller(s) may occupy a private room,
+	// and only when explicitly authorized via a Storyteller <-> player invite.
+	if r.State.Phase == "night" {
+		if isSpec || r.hasOtherNonSTInRoomLocked(subroom, identity) {
+			return res
+		}
+		if r.State.VoicePresence[identity] == subroom || r.privateRoomAccess[subroom][identity] {
+			res.CanJoinSubroom = true
+			return res
+		}
+		for _, inv := range r.State.VoiceInvites {
+			if inv.RoomID == subroom &&
+				((inv.TargetID == identity && r.isStorytellerIDLocked(inv.SenderID)) ||
+					(inv.SenderID == identity && r.isStorytellerIDLocked(inv.TargetID))) {
+				r.grantPrivateSubroomLocked(subroom, identity)
+				res.CanJoinSubroom = true
+				return res
+			}
+		}
+		return res
+	}
+
+	// Already in the room, previously granted access, or holding an active invite.
+	if r.State.VoicePresence[identity] == subroom {
+		res.CanJoinSubroom = true
+		return res
+	}
+	if r.privateRoomAccess[subroom][identity] {
+		res.CanJoinSubroom = true
+		return res
+	}
+	for _, inv := range r.State.VoiceInvites {
+		if inv.RoomID == subroom && (inv.TargetID == identity || inv.SenderID == identity) {
+			r.grantPrivateSubroomLocked(subroom, identity)
+			res.CanJoinSubroom = true
+			return res
+		}
+	}
+
+	// If no one occupies this private subroom yet, allow a non-spectator member to open it.
+	occupied := false
+	for _, rid := range r.State.VoicePresence {
+		if rid == subroom {
+			occupied = true
+			break
+		}
+	}
+	if !occupied && !isSpec {
+		r.grantPrivateSubroomLocked(subroom, identity)
+		res.CanJoinSubroom = true
+		return res
+	}
+
+	return res
+}
+
+func (r *Room) triggerVoiceKickLocked(targetID string) {
+	if targetID == "" {
+		return
+	}
+	var subrooms []string
+	if r.State.VoicePresence != nil {
+		if sr, ok := r.State.VoicePresence[targetID]; ok {
+			if sr != "" {
+				subrooms = append(subrooms, sr)
+			}
+			delete(r.State.VoicePresence, targetID)
+		}
+		for _, sr := range r.State.VoicePresence {
+			if strings.HasPrefix(sr, "private-") {
+				subrooms = append(subrooms, sr)
+			}
+		}
+		if len(r.State.VoicePresence) == 0 {
+			r.State.VoicePresence = nil
+		}
+	}
+	hook := r.onVoiceKick
+	code := r.State.Code
+	if hook != nil && code != "" {
+		go hook(code, targetID, subrooms)
+	}
+}
+
+func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool) {
+	dirty := false
+	switch msg.Type {
+	case "invite_voice_room":
+		if c.IsSpectator || msg.TargetID == "" || msg.TargetID == c.ID {
+			return false, true
+		}
+		roomID := strings.ToLower(strings.TrimSpace(msg.RoomID))
+		if !isValidVoiceRoomID(roomID) {
+			return false, true
+		}
+		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" {
+			return false, true
+		}
+		// Ensure target is either a Storyteller or a seated player.
+		targetIsHost := r.isStorytellerIDLocked(msg.TargetID)
+		targetPlayer := r.findPlayer(msg.TargetID)
+		if !targetIsHost && targetPlayer == nil {
+			return false, true
+		}
+		// At night, fixed side rooms are closed and private whispers are strictly
+		// between a single player and Storyteller(s).
+		if r.State.Phase == "night" {
+			if !strings.HasPrefix(roomID, "private-") {
+				return false, true
+			}
+			if !c.IsStoryteller && !targetIsHost {
+				return false, true
+			}
+			if !targetIsHost && r.hasOtherNonSTInRoomLocked(roomID, msg.TargetID) {
+				return false, true
+			}
+		}
+		senderName := r.displayNameForLocked(c.ID, c.Name)
+		targetName := r.displayNameForLocked(msg.TargetID, "")
+		roomLabel := strings.TrimSpace(msg.Label)
+		if roomLabel == "" {
+			roomLabel = defaultVoiceRoomLabel(roomID)
+		}
+		if len(roomLabel) > 48 {
+			roomLabel = roomLabel[:48]
+		}
+		// Replace any existing invite from this sender to this target so re-ringing stays tidy.
+		next := make([]VoiceInvite, 0, len(r.State.VoiceInvites)+1)
+		for _, existing := range r.State.VoiceInvites {
+			if existing.SenderID == c.ID && existing.TargetID == msg.TargetID {
+				continue
+			}
+			next = append(next, existing)
+		}
+		next = append(next, VoiceInvite{
+			ID:         uuid.NewString(),
+			RoomID:     roomID,
+			RoomLabel:  roomLabel,
+			SenderID:   c.ID,
+			SenderName: senderName,
+			TargetID:   msg.TargetID,
+			TargetName: targetName,
+			Timestamp:  time.Now().UnixMilli(),
+		})
+		if len(next) > 40 {
+			next = next[len(next)-40:]
+		}
+		r.State.VoiceInvites = next
+		r.grantPrivateSubroomLocked(roomID, c.ID)
+		r.grantPrivateSubroomLocked(roomID, msg.TargetID)
+		dirty = true
+
+	case "dismiss_voice_invite":
+		if msg.TargetID == "" {
+			return false, true
+		}
+		next := make([]VoiceInvite, 0, len(r.State.VoiceInvites))
+		removed := false
+		for _, inv := range r.State.VoiceInvites {
+			if inv.ID == msg.TargetID && (c.IsStoryteller || inv.TargetID == c.ID || inv.SenderID == c.ID) {
+				removed = true
+				continue
+			}
+			next = append(next, inv)
+		}
+		if removed {
+			r.State.VoiceInvites = next
+			dirty = true
+		}
+
+	case "set_voice_room":
+		if c.ID == "" {
+			return false, true
+		}
+		roomID := strings.ToLower(strings.TrimSpace(msg.RoomID))
+		// Hidden spectators never broadcast voice room presence.
+		if c.IsSpectator {
+			roomID = ""
+		}
+		if roomID == "" {
+			if r.State.VoicePresence != nil {
+				if _, exists := r.State.VoicePresence[c.ID]; exists {
+					delete(r.State.VoicePresence, c.ID)
+					if len(r.State.VoicePresence) == 0 {
+						r.State.VoicePresence = nil
+					}
+					r.pruneVoiceJoinRequestsLocked()
+					r.prunePrivateRoomAccessLocked()
+					dirty = true
+				}
+			}
+			break
+		}
+		if !isValidVoiceRoomID(roomID) {
+			return false, true
+		}
+		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" {
+			return false, true
+		}
+		if r.State.Phase == "night" && roomID != "town-square" {
+			if !strings.HasPrefix(roomID, "private-") {
+				return false, true
+			}
+			if !c.IsStoryteller {
+				if !r.privateRoomAccess[roomID][c.ID] || r.hasOtherNonSTInRoomLocked(roomID, c.ID) {
+					return false, true
+				}
+			}
+		}
+		if r.State.VoicePresence == nil {
+			r.State.VoicePresence = make(map[string]string)
+		}
+		if r.State.VoicePresence[c.ID] != roomID {
+			r.State.VoicePresence[c.ID] = roomID
+			// Clear any pending join request from this user for the room they just entered.
+			if len(r.State.VoiceJoinRequests) > 0 {
+				next := make([]VoiceJoinRequest, 0, len(r.State.VoiceJoinRequests))
+				for _, req := range r.State.VoiceJoinRequests {
+					if req.RequesterID == c.ID && req.RoomID == roomID {
+						continue
+					}
+					next = append(next, req)
+				}
+				r.State.VoiceJoinRequests = next
+			}
+			r.pruneVoiceJoinRequestsLocked()
+			r.prunePrivateRoomAccessLocked()
+			dirty = true
+		}
+
+	case "request_voice_join":
+		if c.IsSpectator || c.ID == "" {
+			return false, true
+		}
+		roomID := strings.ToLower(strings.TrimSpace(msg.RoomID))
+		if !strings.HasPrefix(roomID, "private-") || !isValidVoiceRoomID(roomID) {
+			return false, true
+		}
+		if !c.IsStoryteller && (r.State.WhisperCurfewActive || r.State.Phase == "night") {
+			return false, true
+		}
+		// Must not already be in the target room, and someone else must currently occupy it.
+		if r.State.VoicePresence[c.ID] == roomID {
+			return false, true
+		}
+		occupiedByOther := false
+		for uid, rid := range r.State.VoicePresence {
+			if uid != c.ID && rid == roomID {
+				occupiedByOther = true
+				break
+			}
+		}
+		if !occupiedByOther {
+			return false, true
+		}
+		requesterName := r.displayNameForLocked(c.ID, c.Name)
+		roomLabel := strings.TrimSpace(msg.Label)
+		if roomLabel == "" {
+			roomLabel = defaultVoiceRoomLabel(roomID)
+		}
+		if len(roomLabel) > 48 {
+			roomLabel = roomLabel[:48]
+		}
+		next := make([]VoiceJoinRequest, 0, len(r.State.VoiceJoinRequests)+1)
+		for _, existing := range r.State.VoiceJoinRequests {
+			if existing.RequesterID == c.ID && existing.RoomID == roomID {
+				continue
+			}
+			next = append(next, existing)
+		}
+		next = append(next, VoiceJoinRequest{
+			ID:            uuid.NewString(),
+			RoomID:        roomID,
+			RoomLabel:     roomLabel,
+			RequesterID:   c.ID,
+			RequesterName: requesterName,
+			Timestamp:     time.Now().UnixMilli(),
+		})
+		if len(next) > 40 {
+			next = next[len(next)-40:]
+		}
+		r.State.VoiceJoinRequests = next
+		dirty = true
+
+	case "respond_voice_join":
+		if msg.TargetID == "" {
+			return false, true
+		}
+		choice := strings.ToLower(strings.TrimSpace(msg.Choice))
+		if choice != "accept" && choice != "decline" && choice != "cancel" {
+			return false, true
+		}
+		var matched *VoiceJoinRequest
+		next := make([]VoiceJoinRequest, 0, len(r.State.VoiceJoinRequests))
+		for _, req := range r.State.VoiceJoinRequests {
+			if req.ID == msg.TargetID && matched == nil {
+				reqCopy := req
+				matched = &reqCopy
+				continue
+			}
+			next = append(next, req)
+		}
+		if matched == nil {
+			return false, true
+		}
+		if choice == "cancel" {
+			if !c.IsStoryteller && matched.RequesterID != c.ID {
+				return false, true
+			}
+		} else {
+			inRoom := r.State.VoicePresence[c.ID] == matched.RoomID
+			if !c.IsStoryteller && !inRoom {
+				return false, true
+			}
+		}
+		r.State.VoiceJoinRequests = next
+		if choice == "accept" {
+			senderName := r.displayNameForLocked(c.ID, c.Name)
+			targetName := r.displayNameForLocked(matched.RequesterID, matched.RequesterName)
+			invites := make([]VoiceInvite, 0, len(r.State.VoiceInvites)+1)
+			for _, existing := range r.State.VoiceInvites {
+				if existing.SenderID == c.ID && existing.TargetID == matched.RequesterID {
+					continue
+				}
+				invites = append(invites, existing)
+			}
+			invites = append(invites, VoiceInvite{
+				ID:         uuid.NewString(),
+				RoomID:     matched.RoomID,
+				RoomLabel:  matched.RoomLabel,
+				SenderID:   c.ID,
+				SenderName: senderName,
+				TargetID:   matched.RequesterID,
+				TargetName: targetName,
+				Timestamp:  time.Now().UnixMilli(),
+			})
+			if len(invites) > 40 {
+				invites = invites[len(invites)-40:]
+			}
+			r.State.VoiceInvites = invites
+			r.grantPrivateSubroomLocked(matched.RoomID, matched.RequesterID)
+		}
+		dirty = true
+
+	case "recall_to_town":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		r.State.TownRecallAt = time.Now().UnixMilli()
+		r.State.VoiceInvites = nil
+		r.privateRoomAccess = make(map[string]map[string]bool)
+		r.State.VoiceJoinRequests = nil
+		dirty = true
+
+	default:
+		return false, false
+	}
+	return dirty, true
+}
+
+func (r *Room) pruneVoiceJoinRequestsLocked() {
+	if len(r.State.VoiceJoinRequests) == 0 {
+		return
+	}
+	occupied := make(map[string]bool)
+	for _, rid := range r.State.VoicePresence {
+		if rid != "" {
+			occupied[rid] = true
+		}
+	}
+	next := make([]VoiceJoinRequest, 0, len(r.State.VoiceJoinRequests))
+	for _, req := range r.State.VoiceJoinRequests {
+		if occupied[req.RoomID] {
+			next = append(next, req)
+		}
+	}
+	if len(next) == 0 {
+		r.State.VoiceJoinRequests = nil
+	} else {
+		r.State.VoiceJoinRequests = next
+	}
+}
+
+func isValidVoiceRoomID(id string) bool {
+	switch id {
+	case "town-square", "whisper-1", "whisper-2", "whisper-3", "sanctum":
+		return true
+	}
+	if !strings.HasPrefix(id, "private-") {
+		return false
+	}
+	suffix := strings.TrimPrefix(id, "private-")
+	if len(suffix) < 4 || len(suffix) > 16 {
+		return false
+	}
+	for _, ch := range suffix {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func defaultVoiceRoomLabel(id string) string {
+	switch id {
+	case "town-square":
+		return "Town Square"
+	case "whisper-1":
+		return "Whisper Room 1"
+	case "whisper-2":
+		return "Whisper Room 2"
+	case "whisper-3":
+		return "Whisper Room 3"
+	case "sanctum":
+		return "Storyteller Sanctum"
+	default:
+		return "Private Room"
+	}
+}

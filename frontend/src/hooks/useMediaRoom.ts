@@ -1,0 +1,881 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AudioPresets,
+  ConnectionQuality,
+  LocalVideoTrack,
+  Participant,
+  Room,
+  RoomEvent,
+  Track,
+  VideoPresets,
+  type LocalTrackPublication,
+  type RemoteParticipant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+} from 'livekit-client';
+import { api } from '../api/client';
+import { VideoEffectsProcessor, type VideoEffectsStatus } from '../utils/videoEffectsProcessor';
+
+export type VoiceRoomId =
+  | 'town-square'
+  | 'whisper-1'
+  | 'whisper-2'
+  | 'whisper-3'
+  | 'sanctum'
+  | `private-${string}`;
+
+export const VOICE_ROOMS: { id: VoiceRoomId; label: string; description: string }[] = [
+  { id: 'town-square', label: 'Town Square', description: 'Main table voice & video' },
+  { id: 'whisper-1', label: 'Whisper Room 1', description: 'Private side conversation' },
+  { id: 'whisper-2', label: 'Whisper Room 2', description: 'Private side conversation' },
+  { id: 'whisper-3', label: 'Whisper Room 3', description: 'Private side conversation' },
+  { id: 'sanctum', label: 'Storyteller Sanctum', description: 'Private ST consultations' },
+];
+
+export function createPrivateRoomId(): VoiceRoomId {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let suffix = '';
+  for (let i = 0; i < 8; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `private-${suffix}`;
+}
+
+export function formatVoiceRoomLabel(roomId: VoiceRoomId): string {
+  const found = VOICE_ROOMS.find((r) => r.id === roomId);
+  if (found) return found.label;
+  return 'Private Room';
+}
+
+export type ParticipantConnectionQuality = 'excellent' | 'good' | 'poor' | 'lost' | 'unknown';
+
+export const DEFAULT_PARTICIPANT_VOLUME = 100;
+export const MAX_PARTICIPANT_VOLUME = 120;
+
+const PARTICIPANT_VOLUMES_STORAGE_KEY = 'wt_participant_volumes';
+
+function clampVolumePct(pct: number): number {
+  if (!Number.isFinite(pct)) return DEFAULT_PARTICIPANT_VOLUME;
+  return Math.max(0, Math.min(MAX_PARTICIPANT_VOLUME, Math.round(pct)));
+}
+
+/**
+ * Maps visual 0..120% slider range to native HTMLMediaElement / LiveKit 0.0..1.0 volume,
+ * treating 120% as 1.0 and default 100% as ~0.833 so players can be adjusted up or down
+ * without needing a Web Audio GainNode.
+ */
+function toMediaVolume(pct: number): number {
+  return Math.max(0, Math.min(1, clampVolumePct(pct) / MAX_PARTICIPANT_VOLUME));
+}
+
+function loadStoredParticipantVolumes(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(PARTICIPANT_VOLUMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [id, val] of Object.entries(parsed)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        const clamped = clampVolumePct(val);
+        if (clamped !== DEFAULT_PARTICIPANT_VOLUME) {
+          out[id] = clamped;
+        }
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function mapConnectionQuality(q: ConnectionQuality): ParticipantConnectionQuality {
+  switch (q) {
+    case ConnectionQuality.Excellent:
+      return 'excellent';
+    case ConnectionQuality.Good:
+      return 'good';
+    case ConnectionQuality.Poor:
+      return 'poor';
+    case ConnectionQuality.Lost:
+      return 'lost';
+    default:
+      return 'unknown';
+  }
+}
+
+export interface RoomParticipantInfo {
+  identity: string;
+  name: string;
+  isLocal: boolean;
+  videoTrack?: Track;
+  micEnabled: boolean;
+  connectionQuality: ParticipantConnectionQuality;
+}
+
+export interface MediaRoomState {
+  activeRoom: VoiceRoomId;
+  joined: boolean;
+  connecting: boolean;
+  reconnecting: boolean;
+  hiddenSpectator: boolean;
+  configured: boolean;
+  error: string | null;
+  audioBlocked: boolean;
+  micEnabled: boolean;
+  camEnabled: boolean;
+  autoFrame: boolean;
+  backgroundBlur: boolean;
+  effectsStatus: VideoEffectsStatus;
+  effectsError: string | null;
+  pushToTalk: boolean;
+  pttKey: string;
+  speakingIds: Set<string>;
+  connectedIds: Set<string>;
+  videoTracks: Record<string, Track>;
+  connectionQualities: Record<string, ParticipantConnectionQuality>;
+  participants: RoomParticipantInfo[];
+  participantVolumes: Record<string, number>;
+  join: (roomId?: VoiceRoomId) => Promise<void>;
+  leave: () => Promise<void>;
+  switchRoom: (roomId: VoiceRoomId) => Promise<void>;
+  prepareConnection: () => void;
+  toggleMic: () => Promise<void>;
+  toggleCam: () => Promise<void>;
+  setAutoFrame: (enabled: boolean) => void;
+  setBackgroundBlur: (enabled: boolean) => void;
+  setPushToTalk: (enabled: boolean) => void;
+  setPttKey: (code: string) => void;
+  setParticipantVolume: (identity: string, volumePct: number) => void;
+  resetParticipantVolumes: () => void;
+  unlockAudio: () => Promise<void>;
+}
+
+interface Options {
+  gameCode: string;
+  identity: string;
+  name: string;
+  isSpectator?: boolean;
+}
+
+export function useMediaRoom({ gameCode, identity, name, isSpectator = false }: Options): MediaRoomState {
+  const roomRef = useRef<Room | null>(null);
+  const livekitUrlRef = useRef<string | null>(null);
+  const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
+  const pttActiveRef = useRef(false);
+
+  const [activeRoom, setActiveRoom] = useState<VoiceRoomId>('town-square');
+  const [joined, setJoined] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [hiddenSpectator, setHiddenSpectator] = useState(Boolean(isSpectator));
+  const [configured, setConfigured] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [camEnabled, setCamEnabled] = useState(false);
+  const [autoFrame, setAutoFrameState] = useState<boolean>(() => {
+    const stored = localStorage.getItem('wt_cam_auto_frame');
+    return stored === null ? true : stored === 'true';
+  });
+  const [backgroundBlur, setBackgroundBlurState] = useState<boolean>(() => {
+    return localStorage.getItem('wt_cam_bg_blur') === 'true';
+  });
+  const [effectsStatus, setEffectsStatus] = useState<VideoEffectsStatus>('idle');
+  const [effectsError, setEffectsError] = useState<string | null>(null);
+  const [pushToTalk, setPushToTalkState] = useState<boolean>(() => {
+    const stored = localStorage.getItem('wt_push_to_talk');
+    return stored === null ? true : stored === 'true';
+  });
+  const [pttKey, setPttKeyState] = useState<string>(() => {
+    const stored = localStorage.getItem('wt_ptt_key');
+    return stored && stored !== 'Space' ? stored : 'KeyV';
+  });
+  const [speakingIds, setSpeakingIds] = useState<Set<string>>(() => new Set());
+  const [connectedIds, setConnectedIds] = useState<Set<string>>(() => new Set());
+  const [videoTracks, setVideoTracks] = useState<Record<string, Track>>({});
+  const [connectionQualities, setConnectionQualities] = useState<Record<string, ParticipantConnectionQuality>>({});
+  const [participants, setParticipants] = useState<RoomParticipantInfo[]>([]);
+  const [participantVolumes, setParticipantVolumes] = useState<Record<string, number>>(() =>
+    loadStoredParticipantVolumes()
+  );
+
+  const participantVolumesRef = useRef<Record<string, number>>(participantVolumes);
+  participantVolumesRef.current = participantVolumes;
+
+  const isSpectatorRef = useRef(Boolean(isSpectator));
+  isSpectatorRef.current = Boolean(isSpectator);
+  const hiddenSpectatorRef = useRef(hiddenSpectator);
+  hiddenSpectatorRef.current = hiddenSpectator;
+  const pushToTalkRef = useRef(pushToTalk);
+  pushToTalkRef.current = pushToTalk;
+  const autoFrameRef = useRef(autoFrame);
+  autoFrameRef.current = autoFrame;
+  const backgroundBlurRef = useRef(backgroundBlur);
+  backgroundBlurRef.current = backgroundBlur;
+  const processorRef = useRef<VideoEffectsProcessor | null>(null);
+  const processorSyncPromiseRef = useRef<Promise<void>>(Promise.resolve());
+
+  const syncVideoProcessor = useCallback((room: Room | null): Promise<void> => {
+    const run = async () => {
+      if (!room) {
+        processorRef.current = null;
+        return;
+      }
+      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+      const track = camPub?.track;
+      if (!(track instanceof LocalVideoTrack) || camPub?.isMuted) {
+        return;
+      }
+
+      const config = {
+        autoFrame: autoFrameRef.current,
+        backgroundBlur: backgroundBlurRef.current,
+      };
+      const needsProcessor = config.autoFrame || config.backgroundBlur;
+
+      try {
+        const activeProcessor = track.getProcessor();
+        if (needsProcessor) {
+          if (activeProcessor instanceof VideoEffectsProcessor) {
+            activeProcessor.updateConfig(config);
+            processorRef.current = activeProcessor;
+          } else {
+            const processor = new VideoEffectsProcessor(config, (state) => {
+              setEffectsStatus(state.status);
+              setEffectsError(state.error);
+            });
+            processorRef.current = processor;
+            await track.setProcessor(processor, true);
+          }
+        } else if (activeProcessor) {
+          await track.stopProcessor();
+          processorRef.current = null;
+          setEffectsStatus('idle');
+          setEffectsError(null);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to apply video processor';
+        console.warn('[VideoEffects] Failed to apply video processor:', err);
+        setEffectsStatus('error');
+        setEffectsError(msg);
+      }
+    };
+
+    const next = processorSyncPromiseRef.current.then(run, run);
+    processorSyncPromiseRef.current = next;
+    return next;
+  }, []);
+
+  const detachAllAudio = useCallback(() => {
+    for (const el of audioElementsRef.current.values()) {
+      el.pause();
+      el.srcObject = null;
+      el.remove();
+    }
+    audioElementsRef.current.clear();
+  }, []);
+
+  const syncParticipantsAndVideo = useCallback((room: Room) => {
+    const ids = new Set<string>();
+    const videos: Record<string, Track> = {};
+    const qualities: Record<string, ParticipantConnectionQuality> = {};
+    const list: RoomParticipantInfo[] = [];
+
+    const collect = (p: Participant, isLocal: boolean) => {
+      if (!p.identity) return;
+      ids.add(p.identity);
+      const quality = mapConnectionQuality(p.connectionQuality);
+      qualities[p.identity] = quality;
+      const camPub = p.getTrackPublication(Track.Source.Camera);
+      const videoTrack = camPub?.track && !camPub.isMuted ? camPub.track : undefined;
+      if (videoTrack) {
+        videos[p.identity] = videoTrack;
+      }
+      const micPub = p.getTrackPublication(Track.Source.Microphone);
+      const micEnabled = isLocal
+        ? p.isMicrophoneEnabled
+        : Boolean(micPub && !micPub.isMuted);
+      list.push({
+        identity: p.identity,
+        name: p.name || p.identity,
+        isLocal,
+        videoTrack,
+        micEnabled,
+        connectionQuality: quality,
+      });
+    };
+
+    // Hidden spectators stay invisible in active participant lists and video grids.
+    if (!hiddenSpectatorRef.current) {
+      collect(room.localParticipant, true);
+    }
+    for (const rp of room.remoteParticipants.values()) {
+      collect(rp, false);
+    }
+
+    setConnectedIds(ids);
+    setVideoTracks(videos);
+    setConnectionQualities(qualities);
+    setParticipants(list);
+    setMicEnabled(room.localParticipant.isMicrophoneEnabled);
+    setCamEnabled(room.localParticipant.isCameraEnabled);
+  }, []);
+
+  const leave = useCallback(async () => {
+    const existing = roomRef.current;
+    roomRef.current = null;
+    processorRef.current = null;
+    detachAllAudio();
+    if (existing) {
+      try {
+        await existing.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+    setJoined(false);
+    setConnecting(false);
+    setReconnecting(false);
+    setMicEnabled(false);
+    setCamEnabled(false);
+    setEffectsStatus('idle');
+    setEffectsError(null);
+    setAudioBlocked(false);
+    setSpeakingIds(new Set());
+    setConnectedIds(new Set());
+    setVideoTracks({});
+    setConnectionQualities({});
+    setParticipants([]);
+  }, [detachAllAudio]);
+
+  const join = useCallback(
+    async (roomId?: VoiceRoomId) => {
+      const targetRoom = roomId ?? activeRoom;
+      if (!gameCode || !identity) return;
+
+      // Preserve camera and microphone state when switching between rooms.
+      const prevRoom = roomRef.current;
+      const switchingRooms = Boolean(prevRoom);
+      const spectatorMode = isSpectatorRef.current;
+      const shouldEnableCam = !spectatorMode && Boolean(prevRoom?.localParticipant?.isCameraEnabled);
+      const shouldEnableMic =
+        !spectatorMode &&
+        (switchingRooms
+          ? Boolean(prevRoom?.localParticipant?.isMicrophoneEnabled)
+          : !pushToTalkRef.current);
+
+      setActiveRoom(targetRoom);
+      setConnecting(true);
+      setReconnecting(false);
+      setError(null);
+
+      try {
+        // Fetch the token before tearing down the previous room so room switches can overlap
+        // disconnect with DNS/TLS/ICE pre-warming via prepareConnection.
+        const tokenRes = await api.getVoiceToken({
+          gameCode,
+          room: targetRoom,
+          identity,
+          name: name || 'Traveler',
+          spectator: spectatorMode,
+        });
+
+        if (!tokenRes.configured || !tokenRes.url || !tokenRes.token) {
+          await leave();
+          setConfigured(false);
+          setError(tokenRes.error || 'LiveKit is not configured on the server.');
+          setConnecting(false);
+          return;
+        }
+        setConfigured(true);
+        livekitUrlRef.current = tokenRes.url;
+
+        const isHidden = Boolean(tokenRes.hidden || spectatorMode);
+        hiddenSpectatorRef.current = isHidden;
+        setHiddenSpectator(isHidden);
+
+        const room = new Room({
+          adaptiveStream: true,
+          dynacast: true,
+          audioCaptureDefaults: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          videoCaptureDefaults: {
+            resolution: { width: 640, height: 480, frameRate: 20 },
+          },
+          publishDefaults: {
+            audioPreset: AudioPresets.speech,
+            dtx: true,
+            red: true,
+            stopMicTrackOnMute: false,
+            videoEncoding: {
+              maxBitrate: 300_000,
+              maxFramerate: 20,
+            },
+            videoSimulcastLayers: [VideoPresets.h180],
+          },
+        });
+
+        // Pre-warm DNS, TLS, and ICE while disconnecting the old room for faster room hops.
+        const preparePromise = room.prepareConnection(tokenRes.url, tokenRes.token).catch(() => {});
+
+        if (prevRoom) {
+          roomRef.current = null;
+          processorRef.current = null;
+          detachAllAudio();
+          try {
+            await prevRoom.disconnect();
+          } catch {
+            // ignore disconnect errors
+          }
+        }
+
+        roomRef.current = room;
+
+        const attachAudioTrack = (
+          track: RemoteTrack,
+          pub: RemoteTrackPublication,
+          participantIdentity?: string
+        ) => {
+          if (track.kind !== Track.Kind.Audio) return;
+          const key = pub.trackSid || track.sid || `${Date.now()}`;
+          if (audioElementsRef.current.has(key)) return;
+          const el = track.attach();
+          el.autoplay = true;
+          el.style.display = 'none';
+          const volPct =
+            participantIdentity && participantVolumesRef.current[participantIdentity] !== undefined
+              ? participantVolumesRef.current[participantIdentity]
+              : DEFAULT_PARTICIPANT_VOLUME;
+          const mediaVol = toMediaVolume(volPct);
+          if ('setVolume' in track && typeof track.setVolume === 'function') {
+            track.setVolume(mediaVol);
+          }
+          el.volume = mediaVol;
+          document.body.appendChild(el);
+          audioElementsRef.current.set(key, el);
+        };
+
+        const detachAudioTrack = (track: RemoteTrack, pub: RemoteTrackPublication) => {
+          if (track.kind !== Track.Kind.Audio) return;
+          track.detach();
+          const key = pub.trackSid || track.sid || '';
+          const el = audioElementsRef.current.get(key);
+          if (el) {
+            el.pause();
+            el.srcObject = null;
+            el.remove();
+            audioElementsRef.current.delete(key);
+          }
+        };
+
+        room.on(RoomEvent.TrackSubscribed, (track, pub, participant: RemoteParticipant) => {
+          attachAudioTrack(track, pub, participant.identity);
+          syncParticipantsAndVideo(room);
+        });
+
+        room.on(RoomEvent.TrackUnsubscribed, (track, pub) => {
+          detachAudioTrack(track, pub);
+          syncParticipantsAndVideo(room);
+        });
+
+        room.on(RoomEvent.TrackMuted, () => syncParticipantsAndVideo(room));
+        room.on(RoomEvent.TrackUnmuted, () => syncParticipantsAndVideo(room));
+        room.on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
+          if (pub.source === Track.Source.Camera) {
+            void syncVideoProcessor(room);
+          }
+          syncParticipantsAndVideo(room);
+        });
+        room.on(RoomEvent.LocalTrackUnpublished, (pub: LocalTrackPublication) => {
+          if (pub.source === Track.Source.Camera) {
+            processorRef.current = null;
+          }
+          syncParticipantsAndVideo(room);
+        });
+        room.on(RoomEvent.ParticipantConnected, () => syncParticipantsAndVideo(room));
+        room.on(RoomEvent.ParticipantDisconnected, () => syncParticipantsAndVideo(room));
+
+        room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+          setSpeakingIds(new Set(speakers.map((s) => s.identity).filter(Boolean)));
+        });
+
+        room.on(RoomEvent.ConnectionQualityChanged, (quality: ConnectionQuality, participant: Participant) => {
+          if (!participant.identity) return;
+          if (hiddenSpectatorRef.current && participant === room.localParticipant) return;
+          const mapped = mapConnectionQuality(quality);
+          setConnectionQualities((prev) => {
+            if (prev[participant.identity] === mapped) return prev;
+            return { ...prev, [participant.identity]: mapped };
+          });
+          setParticipants((prev) =>
+            prev.map((p) => (p.identity === participant.identity ? { ...p, connectionQuality: mapped } : p))
+          );
+        });
+
+        room.on(RoomEvent.Reconnecting, () => {
+          if (roomRef.current === room) {
+            setReconnecting(true);
+          }
+        });
+
+        room.on(RoomEvent.Reconnected, () => {
+          if (roomRef.current === room) {
+            setReconnecting(false);
+            syncParticipantsAndVideo(room);
+          }
+        });
+
+        room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          setAudioBlocked(!room.canPlaybackAudio);
+        });
+
+        room.on(RoomEvent.Disconnected, () => {
+          if (roomRef.current === room) {
+            roomRef.current = null;
+            detachAllAudio();
+            setJoined(false);
+            setConnecting(false);
+            setReconnecting(false);
+            setMicEnabled(false);
+            setCamEnabled(false);
+            setSpeakingIds(new Set());
+            setConnectedIds(new Set());
+            setVideoTracks({});
+            setConnectionQualities({});
+            setParticipants([]);
+          }
+        });
+
+        await preparePromise;
+        await room.connect(tokenRes.url, tokenRes.token);
+
+        // Attach any audio tracks already subscribed upon connect
+        for (const rp of room.remoteParticipants.values()) {
+          for (const pub of rp.audioTrackPublications.values()) {
+            if (pub.track && pub.isSubscribed) {
+              attachAudioTrack(pub.track as RemoteTrack, pub, rp.identity);
+            }
+          }
+        }
+
+        // Try starting audio playback right away (inside user click gesture)
+        try {
+          await room.startAudio();
+        } catch {
+          // Will be reflected by room.canPlaybackAudio
+        }
+        setAudioBlocked(!room.canPlaybackAudio);
+
+        // Hidden spectators are listen-only and never publish mic or camera.
+        if (!isHidden && !pushToTalkRef.current && shouldEnableMic) {
+          try {
+            await room.localParticipant.setMicrophoneEnabled(true);
+          } catch (micErr) {
+            const msg = micErr instanceof Error ? micErr.message : 'Microphone permission denied';
+            setError(`Connected (listen-only): ${msg}`);
+          }
+        }
+
+        // Preserve active camera seamlessly when entering or leaving a breakout room
+        if (!isHidden && shouldEnableCam) {
+          try {
+            await room.localParticipant.setCameraEnabled(true);
+            await syncVideoProcessor(room);
+          } catch (camErr) {
+            const msg = camErr instanceof Error ? camErr.message : 'Could not restore camera';
+            setError(msg);
+          }
+        }
+
+        syncParticipantsAndVideo(room);
+        setJoined(true);
+        setConnecting(false);
+        setReconnecting(false);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to connect to LiveKit';
+        setError(msg);
+        setConnecting(false);
+        setReconnecting(false);
+        await leave();
+        setError(msg);
+      }
+    },
+    [activeRoom, detachAllAudio, gameCode, identity, leave, name, syncParticipantsAndVideo, syncVideoProcessor]
+  );
+
+  const prepareConnection = useCallback(() => {
+    const url = livekitUrlRef.current;
+    const room = roomRef.current;
+    if (room && url) {
+      void room.prepareConnection(url).catch(() => {});
+    }
+  }, []);
+
+  const switchRoom = useCallback(
+    async (roomId: VoiceRoomId) => {
+      setActiveRoom(roomId);
+      if (joined || connecting) {
+        await join(roomId);
+      }
+    },
+    [connecting, join, joined]
+  );
+
+  const toggleMic = useCallback(async () => {
+    if (isSpectatorRef.current || hiddenSpectatorRef.current) return;
+    const room = roomRef.current;
+    if (!room) {
+      await join(activeRoom);
+      return;
+    }
+    try {
+      setError(null);
+      await room.localParticipant.setMicrophoneEnabled(!room.localParticipant.isMicrophoneEnabled);
+      syncParticipantsAndVideo(room);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not toggle microphone');
+    }
+  }, [activeRoom, join, syncParticipantsAndVideo]);
+
+  const toggleCam = useCallback(async () => {
+    if (isSpectatorRef.current || hiddenSpectatorRef.current) return;
+    const room = roomRef.current;
+    if (!room) {
+      await join(activeRoom);
+      const nextRoom = roomRef.current as Room | null;
+      if (nextRoom && !hiddenSpectatorRef.current) {
+        try {
+          await nextRoom.localParticipant.setCameraEnabled(true);
+          await syncVideoProcessor(nextRoom);
+          syncParticipantsAndVideo(nextRoom);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not enable camera');
+        }
+      }
+      return;
+    }
+    try {
+      setError(null);
+      const nextEnabled = !room.localParticipant.isCameraEnabled;
+      await room.localParticipant.setCameraEnabled(nextEnabled);
+      if (nextEnabled) {
+        await syncVideoProcessor(room);
+      } else {
+        processorRef.current = null;
+        setEffectsStatus('idle');
+        setEffectsError(null);
+      }
+      syncParticipantsAndVideo(room);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not toggle camera');
+    }
+  }, [activeRoom, join, syncParticipantsAndVideo, syncVideoProcessor]);
+
+  const setAutoFrame = useCallback(
+    (enabled: boolean) => {
+      setAutoFrameState(enabled);
+      autoFrameRef.current = enabled;
+      localStorage.setItem('wt_cam_auto_frame', enabled ? 'true' : 'false');
+      void syncVideoProcessor(roomRef.current);
+    },
+    [syncVideoProcessor]
+  );
+
+  const setBackgroundBlur = useCallback(
+    (enabled: boolean) => {
+      setBackgroundBlurState(enabled);
+      backgroundBlurRef.current = enabled;
+      localStorage.setItem('wt_cam_bg_blur', enabled ? 'true' : 'false');
+      void syncVideoProcessor(roomRef.current);
+    },
+    [syncVideoProcessor]
+  );
+
+  const setPttKey = useCallback((code: string) => {
+    const clean = code && code !== 'Space' ? code : 'KeyV';
+    setPttKeyState(clean);
+    localStorage.setItem('wt_ptt_key', clean);
+  }, []);
+
+  const setPushToTalk = useCallback(
+    (enabled: boolean) => {
+      setPushToTalkState(enabled);
+      localStorage.setItem('wt_push_to_talk', enabled ? 'true' : 'false');
+      const room = roomRef.current;
+      if (room && enabled && room.localParticipant.isMicrophoneEnabled) {
+        void room.localParticipant.setMicrophoneEnabled(false).then(() => {
+          syncParticipantsAndVideo(room);
+        });
+      }
+    },
+    [syncParticipantsAndVideo]
+  );
+
+  const setParticipantVolume = useCallback((targetIdentity: string, volumePct: number) => {
+    if (!targetIdentity) return;
+    const clamped = clampVolumePct(volumePct);
+    const mediaVol = toMediaVolume(clamped);
+
+    setParticipantVolumes((prev) => {
+      const next = { ...prev };
+      if (clamped === DEFAULT_PARTICIPANT_VOLUME) {
+        delete next[targetIdentity];
+      } else {
+        next[targetIdentity] = clamped;
+      }
+      participantVolumesRef.current = next;
+      try {
+        if (Object.keys(next).length === 0) {
+          localStorage.removeItem(PARTICIPANT_VOLUMES_STORAGE_KEY);
+        } else {
+          localStorage.setItem(PARTICIPANT_VOLUMES_STORAGE_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+
+    const room = roomRef.current;
+    if (room) {
+      for (const rp of room.remoteParticipants.values()) {
+        if (rp.identity === targetIdentity) {
+          rp.setVolume(mediaVol);
+        }
+      }
+    }
+  }, []);
+
+  const resetParticipantVolumes = useCallback(() => {
+    participantVolumesRef.current = {};
+    setParticipantVolumes({});
+    try {
+      localStorage.removeItem(PARTICIPANT_VOLUMES_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    const room = roomRef.current;
+    if (room) {
+      const defaultMediaVol = toMediaVolume(DEFAULT_PARTICIPANT_VOLUME);
+      for (const rp of room.remoteParticipants.values()) {
+        rp.setVolume(defaultMediaVol);
+      }
+    }
+  }, []);
+
+  const unlockAudio = useCallback(async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    try {
+      await room.startAudio();
+      setAudioBlocked(!room.canPlaybackAudio);
+    } catch {
+      setAudioBlocked(true);
+    }
+  }, []);
+
+  // Rejoin automatically if spectator status changes while connected (e.g. claiming a seat or stepping down)
+  useEffect(() => {
+    if (!joined || connecting) return;
+    if (Boolean(isSpectator) !== hiddenSpectatorRef.current) {
+      void join(activeRoom);
+    }
+  }, [isSpectator, joined, connecting, activeRoom, join]);
+
+  // Push-to-Talk configurable key listener (Space is reserved for Raise Hand)
+  useEffect(() => {
+    if (!joined || !pushToTalk || hiddenSpectator) return;
+
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== pttKey || e.code === 'Space' || e.repeat || isEditable(e.target)) return;
+      e.preventDefault();
+      if (pttActiveRef.current) return;
+      pttActiveRef.current = true;
+      const room = roomRef.current;
+      if (room) {
+        void room.localParticipant.setMicrophoneEnabled(true).then(() => {
+          syncParticipantsAndVideo(room);
+        });
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== pttKey || !pttActiveRef.current) return;
+      pttActiveRef.current = false;
+      const room = roomRef.current;
+      if (room) {
+        void room.localParticipant.setMicrophoneEnabled(false).then(() => {
+          syncParticipantsAndVideo(room);
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      pttActiveRef.current = false;
+    };
+  }, [joined, pushToTalk, pttKey, syncParticipantsAndVideo]);
+
+  // Disconnect on unmount
+  useEffect(() => {
+    return () => {
+      const existing = roomRef.current;
+      roomRef.current = null;
+      detachAllAudio();
+      if (existing) {
+        void existing.disconnect();
+      }
+    };
+  }, [detachAllAudio]);
+
+  return {
+    activeRoom,
+    joined,
+    connecting,
+    reconnecting,
+    hiddenSpectator,
+    configured,
+    error,
+    audioBlocked,
+    micEnabled,
+    camEnabled,
+    autoFrame,
+    backgroundBlur,
+    effectsStatus,
+    effectsError,
+    pushToTalk,
+    pttKey,
+    speakingIds,
+    connectedIds,
+    videoTracks,
+    connectionQualities,
+    participants,
+    participantVolumes,
+    join,
+    leave,
+    switchRoom,
+    prepareConnection,
+    toggleMic,
+    toggleCam,
+    setAutoFrame,
+    setBackgroundBlur,
+    setPushToTalk,
+    setPttKey,
+    setParticipantVolume,
+    resetParticipantVolumes,
+    unlockAudio,
+  };
+}

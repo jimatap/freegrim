@@ -1,0 +1,165 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "e2e-pack-hunt",
+    "name": "Tidepool Market (Multi-Fiend Pack)",
+    "author": "GrimCircle E2E Suite",
+    "description": "Synthetic mechanics test fixture with randomized roles covering custom Moderator title, multi-Fiend packs, silent nights, nightly shelter tokens, and eliminations without ghost votes.",
+    "storytellerTitle": "Moderator"
+  },
+  "statuses": [
+    { "id": "sheltered", "label": "Sheltered", "icon": "shield", "color": "#24629c" },
+    { "id": "tagged", "label": "Tagged", "icon": "anchor", "color": "#b01c24" },
+    { "id": "anchored", "label": "Anchored", "icon": "ring", "color": "#c49852" },
+    { "id": "eliminated", "label": "Eliminated", "icon": "skull", "color": "#5e554d" }
+  ],
+  "roles": [
+    {
+      "id": "tm_dock_hand",
+      "name": "Dock Hand",
+      "team": "citizen",
+      "ability": "You have no night ability. Rely on daytime vote tallies and table discussion.",
+      "x-grimcircle": {
+        "iconKey": "anchor"
+      }
+    },
+    {
+      "id": "tm_tide_gauge",
+      "name": "Tide Gauge",
+      "team": "citizen",
+      "ability": "Each night, choose one player: learn Yes if they woke earlier tonight, or No otherwise.",
+      "reminders": ["Measured"],
+      "night": {
+        "first": {
+          "order": 14,
+          "reminder": "Let the Tide Gauge pick 1 player; reply Yes if they woke tonight.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "reply": "yes_no",
+            "prompt": "Pick 1 player (Yes = woke tonight)"
+          }
+        },
+        "other": {
+          "order": 24,
+          "reminder": "Let the Tide Gauge pick 1 player; reply Yes if they woke tonight.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "reply": "yes_no",
+            "prompt": "Pick 1 player (Yes = woke tonight)"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "compass"
+      }
+    },
+    {
+      "id": "tm_net_mender",
+      "name": "Net Mender",
+      "team": "citizen",
+      "ability": "Each night*, choose one player to shelter: they cannot be removed by the Reef Pack tonight.",
+      "reminders": ["Sheltered"],
+      "night": {
+        "other": {
+          "order": 16,
+          "reminder": "Place Sheltered on the chosen player.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Pick 1 player to shelter tonight"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "shield"
+      }
+    },
+    {
+      "id": "tm_cargo_tally",
+      "name": "Cargo Tally",
+      "team": "citizen",
+      "ability": "On the first night, learn one player seated across the circle who holds a Citizen role.",
+      "reminders": ["Anchored"],
+      "night": {
+        "first": {
+          "order": 10,
+          "reminder": "Point to one Citizen seated opposite the Cargo Tally.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show 1 opposite Citizen"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "scales"
+      }
+    },
+    {
+      "id": "tm_storm_bell",
+      "name": "Storm Bell",
+      "team": "stranger",
+      "ability": "Neutral wildcard: you win separately if you survive to Day 4 while holding a status token.",
+      "reminders": ["Wildcard"],
+      "x-grimcircle": {
+        "iconKey": "bell"
+      }
+    },
+    {
+      "id": "tm_reef_lead",
+      "name": "Reef Lead",
+      "team": "fiend",
+      "ability": "Each night*, wake with the Reef Runner and choose one player to remove.",
+      "reminders": ["Tagged"],
+      "night": {
+        "first": {
+          "order": 6,
+          "reminder": "Wake the Reef Pack together so they recognize each other.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show fellow Reef Pack member"
+          }
+        },
+        "other": {
+          "order": 10,
+          "reminder": "Mark the Reef Pack's chosen target.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "prompt": "Reef Pack picks 1 target"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "moon"
+      }
+    },
+    {
+      "id": "tm_reef_runner",
+      "name": "Reef Runner",
+      "team": "fiend",
+      "ability": "Each night*, wake alongside the Reef Lead to choose one player to remove.",
+      "night": {
+        "first": {
+          "order": 6,
+          "reminder": "Wake with the Reef Lead."
+        },
+        "other": {
+          "order": 10,
+          "reminder": "Wake with the Reef Lead."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "claw"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#2d6a8e",
+    "difficulty": "Test"
+  }
+}

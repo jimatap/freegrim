@@ -1,0 +1,31 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in FreeGrim
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please **do not** report security vulnerabilities here. Use **Security -> Advisories -> Report a vulnerability** instead (see `SECURITY.md`).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. Observe...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, OS, and whether this is self-hosted (including version/commit) or hosted.
+      placeholder: "e.g. Chrome 131 on macOS, FreeGrim v0.1.0 (Docker)"

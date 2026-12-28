@@ -1,0 +1,118 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "e2e-council-missions",
+    "name": "Paper Archipelago (Proposal & Voting)",
+    "author": "GrimCircle E2E Suite",
+    "description": "Synthetic mechanics test fixture with randomized roles covering custom Director title, zero night eliminations, multiple daytime proposal votes, custom tracking statuses, and endgame single-seat reveal.",
+    "storytellerTitle": "Director"
+  },
+  "statuses": [
+    { "id": "captain", "label": "Captain", "icon": "crown", "color": "#c49852" },
+    { "id": "on_crew", "label": "On Crew", "icon": "compass", "color": "#24629c" },
+    { "id": "cleared", "label": "Cleared", "icon": "shield", "color": "#2c7a5b" },
+    { "id": "blocked", "label": "Blocked", "icon": "flame", "color": "#b01c24" }
+  ],
+  "roles": [
+    {
+      "id": "pa_envoy",
+      "name": "Harbor Envoy",
+      "team": "citizen",
+      "ability": "Vote on proposed expedition crews during the day to clear three voyages.",
+      "x-grimcircle": {
+        "iconKey": "scales"
+      }
+    },
+    {
+      "id": "pa_chart_reader",
+      "name": "Chart Reader",
+      "team": "citizen",
+      "ability": "On the first night, learn one seated player who is definitely on the Good team.",
+      "night": {
+        "first": {
+          "order": 12,
+          "reminder": "Point to one Good player.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show 1 confirmed Good seat"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "scroll"
+      }
+    },
+    {
+      "id": "pa_signal_lamp",
+      "name": "Signal Lamp",
+      "team": "citizen",
+      "ability": "On the first night, learn how many seated players have a first-night wake step.",
+      "night": {
+        "first": {
+          "order": 16,
+          "reminder": "Show the total number of players who wake on Night 1.",
+          "action": {
+            "kind": "show_number",
+            "prompt": "Show count of Night 1 waking players"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "lantern"
+      }
+    },
+    {
+      "id": "pa_sand_piper",
+      "name": "Sand Piper",
+      "team": "accomplice",
+      "ability": "On the first night, learn which seat holds the Chart Saboteur role.",
+      "reminders": ["Signal"],
+      "night": {
+        "first": {
+          "order": 8,
+          "reminder": "Show the Chart Saboteur seat."
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "bird"
+      }
+    },
+    {
+      "id": "pa_saboteur",
+      "name": "Chart Saboteur",
+      "team": "fiend",
+      "ability": "Coordinate with your accomplice to block three expeditions or identify the Chart Reader at game end.",
+      "reminders": ["Target Guess"],
+      "night": {
+        "first": {
+          "order": 8,
+          "reminder": "Show fellow Evil teammate.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show fellow Evil teammate"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "compass"
+      }
+    },
+    {
+      "id": "pa_rule_charter",
+      "name": "Expedition Ledger",
+      "team": "myth",
+      "subtype": "rule",
+      "ability": "Table rule: no players are eliminated; track expedition results using seat status tokens.",
+      "x-grimcircle": {
+        "iconKey": "gavel"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#2c7a5b",
+    "difficulty": "Test"
+  }
+}
