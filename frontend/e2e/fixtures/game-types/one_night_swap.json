@@ -1,0 +1,134 @@
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "e2e-one-night-swap",
+    "name": "Glass Conservatory (Single-Night Swap)",
+    "author": "GrimCircle E2E Suite",
+    "description": "Synthetic mechanics test fixture with randomized roles covering custom Host title, first-night-only wake order, unused bench cards via bluffs, and live mid-night role reassignment.",
+    "storytellerTitle": "Host"
+  },
+  "statuses": [
+    { "id": "shifted", "label": "Shifted", "icon": "spiral", "color": "#73449e" },
+    { "id": "inspected", "label": "Inspected", "icon": "eye", "color": "#24629c" },
+    { "id": "bench_card", "label": "Bench Card", "icon": "tarot", "color": "#b88428" }
+  ],
+  "roles": [
+    {
+      "id": "gc_pruner",
+      "name": "Night Pruner",
+      "team": "fiend",
+      "ability": "On the first night, view one unused bench card from the side tray.",
+      "night": {
+        "first": {
+          "order": 10,
+          "reminder": "Show 1 unused bench card.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show 1 unused bench card"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "leaf"
+      }
+    },
+    {
+      "id": "gc_pollen_scout",
+      "name": "Pollen Scout",
+      "team": "accomplice",
+      "ability": "On the first night, learn which seat originally started with the Night Pruner card.",
+      "night": {
+        "first": {
+          "order": 15,
+          "reminder": "Point to the seat that started as Night Pruner.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show starting Night Pruner seat"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "moth"
+      }
+    },
+    {
+      "id": "gc_glass_eye",
+      "name": "Glass Eye",
+      "team": "citizen",
+      "ability": "On the first night, pick one other player and view their current role card.",
+      "reminders": ["Inspected"],
+      "night": {
+        "first": {
+          "order": 20,
+          "reminder": "Let the Glass Eye pick 1 player and show that player's current role.",
+          "action": {
+            "kind": "pick_players",
+            "count": 1,
+            "reply": "role",
+            "prompt": "Pick 1 player to view their role"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "eye"
+      }
+    },
+    {
+      "id": "gc_tray_shifter",
+      "name": "Tray Shifter",
+      "team": "citizen",
+      "ability": "On the first night, choose any two other seats and exchange their role cards.",
+      "reminders": ["Shifted"],
+      "night": {
+        "first": {
+          "order": 30,
+          "reminder": "Reassign the two chosen players' roles on the board.",
+          "action": {
+            "kind": "pick_players",
+            "count": 2,
+            "prompt": "Pick 2 players to exchange roles"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "spiral"
+      }
+    },
+    {
+      "id": "gc_dew_meter",
+      "name": "Dew Meter",
+      "team": "citizen",
+      "ability": "At the end of the first night, inspect your own card to see whether it was shifted.",
+      "night": {
+        "first": {
+          "order": 40,
+          "reminder": "Show the Dew Meter their current role after shifts.",
+          "action": {
+            "kind": "show_info",
+            "count": 1,
+            "prompt": "Show their current role after shifts"
+          }
+        }
+      },
+      "x-grimcircle": {
+        "iconKey": "drop"
+      }
+    },
+    {
+      "id": "gc_wild_bulb",
+      "name": "Wild Bulb",
+      "team": "stranger",
+      "ability": "You win separately if the daytime vote ends in a tie.",
+      "x-grimcircle": {
+        "iconKey": "rose"
+      }
+    }
+  ],
+  "x-grimcircle": {
+    "accentColor": "#73449e",
+    "difficulty": "Test"
+  }
+}

@@ -1,0 +1,725 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Crown, Globe, Lock, Megaphone, Send } from 'lucide-react';
+import type { Player, Spectator, WhisperMessage } from '../types/game';
+
+interface Props {
+  youId: string;
+  hostUserId: string;
+  hostName: string;
+  isStoryteller: boolean;
+  isSpectator?: boolean;
+  canSeeGrim?: boolean;
+  players: Player[];
+  spectators?: Spectator[];
+  whispers: WhisperMessage[];
+  nightWhispersBlocked?: boolean;
+  whisperCurfewActive?: boolean;
+  silentWitnessActive?: boolean;
+  selectedThreadKey?: string | null;
+  selectedThreadNonce?: number;
+  onSendWhisper: (recipientIds: string[], body: string) => void;
+  onSendPublicChat: (body: string) => void;
+  onRelayToTable?: (senderId: string, senderName: string, body: string) => void;
+}
+
+export function makeThreadKey(a: string, b: string): string {
+  return [a, b].sort().join(',');
+}
+
+export const WhisperPanel: React.FC<Props> = ({
+  youId,
+  hostUserId,
+  hostName,
+  isStoryteller,
+  isSpectator = false,
+  canSeeGrim = false,
+  players,
+  spectators = [],
+  whispers,
+  nightWhispersBlocked = false,
+  whisperCurfewActive = false,
+  silentWitnessActive = false,
+  selectedThreadKey,
+  selectedThreadNonce,
+  onSendWhisper,
+  onSendPublicChat,
+  onRelayToTable,
+}) => {
+  // 'public' or a private threadKey
+  const [activeKey, setActiveKey] = useState<string>(selectedThreadKey || 'public');
+  const [draft, setDraft] = useState('');
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (selectedThreadKey) {
+      setActiveKey(selectedThreadKey);
+      window.setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }, [selectedThreadKey, selectedThreadNonce]);
+
+  // Determine immediate left (clockwise, +1) and right (counter-clockwise, -1) neighbors in the circle.
+  const { leftNeighbor, rightNeighbor } = useMemo(() => {
+    if (isStoryteller || players.length < 2) {
+      return { leftNeighbor: null as Player | null, rightNeighbor: null as Player | null };
+    }
+    const idx = players.findIndex((p) => p.id === youId);
+    if (idx === -1) {
+      return { leftNeighbor: null as Player | null, rightNeighbor: null as Player | null };
+    }
+    const n = players.length;
+    const left = players[(idx + 1) % n];
+    const right = players[(idx - 1 + n) % n];
+    return { leftNeighbor: left, rightNeighbor: right };
+  }, [isStoryteller, players, youId]);
+
+  const sameNeighbor = !!(leftNeighbor && rightNeighbor && leftNeighbor.id === rightNeighbor.id);
+  const leftKey = leftNeighbor ? makeThreadKey(youId, leftNeighbor.id) : null;
+  const rightKey = rightNeighbor ? makeThreadKey(youId, rightNeighbor.id) : null;
+  const storytellerKey =
+    !isStoryteller && hostUserId && youId && hostUserId !== youId
+      ? makeThreadKey(youId, hostUserId)
+      : null;
+  const displayHostName = hostName.trim() || 'Storyteller';
+
+  // Lookup map for Storyteller initiating a new DM to any seated player or spectator.
+  const directTargetByKey = useMemo(() => {
+    const m = new Map<string, { id: string; name: string }>();
+    if (!isStoryteller || !youId) return m;
+    for (const p of players) {
+      if (p.id !== youId) m.set(makeThreadKey(youId, p.id), { id: p.id, name: p.name });
+    }
+    for (const sp of spectators) {
+      if (sp.id !== youId) m.set(makeThreadKey(youId, sp.id), { id: sp.id, name: sp.name });
+    }
+    return m;
+  }, [isStoryteller, players, spectators, youId]);
+
+  const { publicMessages, privateThreads } = useMemo(() => {
+    const pub: WhisperMessage[] = [];
+    const map = new Map<
+      string,
+      { key: string; label: string; messages: WhisperMessage[]; otherIds: string[] }
+    >();
+
+    for (const msg of whispers) {
+      if (msg.isPublic || msg.threadKey === 'public') {
+        pub.push(msg);
+        continue;
+      }
+      let t = map.get(msg.threadKey);
+      if (!t) {
+        const allIds = Array.from(new Set([msg.senderId, ...msg.recipientIds]));
+        const otherIds = allIds.filter((id) => id !== youId);
+        t = { key: msg.threadKey, label: msg.threadLabel, messages: [], otherIds };
+        map.set(msg.threadKey, t);
+      }
+      t.messages.push(msg);
+    }
+
+    const sorted = Array.from(map.values()).sort(
+      (a, b) =>
+        (b.messages[b.messages.length - 1]?.timestamp || 0) -
+        (a.messages[a.messages.length - 1]?.timestamp || 0)
+    );
+    return { publicMessages: pub, privateThreads: sorted };
+  }, [whispers, youId]);
+
+  const privateThreadByKey = useMemo(() => {
+    const m = new Map<string, { key: string; label: string; messages: WhisperMessage[]; otherIds: string[] }>();
+    for (const t of privateThreads) {
+      m.set(t.key, t);
+    }
+    return m;
+  }, [privateThreads]);
+
+  // If the currently selected key is no longer valid (e.g. seating changed), fall back to public.
+  useEffect(() => {
+    if (activeKey === 'public') return;
+    if (isStoryteller) {
+      if (!privateThreadByKey.has(activeKey) && !directTargetByKey.has(activeKey)) {
+        setActiveKey('public');
+      }
+      return;
+    }
+    const isStorytellerDm = activeKey === storytellerKey;
+    const isCurrentNeighbor = activeKey === leftKey || activeKey === rightKey;
+    const isArchivedThread = privateThreadByKey.has(activeKey);
+    if (!isStorytellerDm && !isCurrentNeighbor && !isArchivedThread) {
+      setActiveKey('public');
+    }
+  }, [activeKey, isStoryteller, leftKey, rightKey, storytellerKey, privateThreadByKey, directTargetByKey]);
+
+  const activeMessages = useMemo(() => {
+    if (activeKey === 'public') return publicMessages;
+    return privateThreadByKey.get(activeKey)?.messages || [];
+  }, [activeKey, publicMessages, privateThreadByKey]);
+
+  // Auto-scroll to newest message when switching channels or receiving messages
+  useEffect(() => {
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [activeKey, activeMessages.length]);
+
+  // Determine who we are sending to and whether sending is allowed in the active channel.
+  const sendTarget = useMemo(() => {
+    if (activeKey === 'public') {
+      return {
+        canSend: true,
+        isPublic: true,
+        recipientIds: [] as string[],
+        title: 'Public Chat',
+        placeholder: 'Message everyone at the table…',
+      };
+    }
+    if (!isStoryteller) {
+      if (storytellerKey && activeKey === storytellerKey) {
+        return {
+          canSend: true,
+          isPublic: false,
+          recipientIds: [hostUserId],
+          title: `Storyteller · ${displayHostName}`,
+          placeholder: `Direct message ${displayHostName}…`,
+        };
+      }
+      const neighborBlocked = nightWhispersBlocked || whisperCurfewActive;
+      const blockedReason = whisperCurfewActive
+        ? 'Whisper Curfew is active during nominations. Discuss openly in Public Chat or DM the Storyteller.'
+        : 'Private whispers are paused during Night by the Storyteller. You can still DM the Storyteller.';
+      if (leftNeighbor && activeKey === leftKey) {
+        return {
+          canSend: !neighborBlocked,
+          isPublic: false,
+          recipientIds: [leftNeighbor.id],
+          title: sameNeighbor ? `Whisper · ${leftNeighbor.name}` : `Left · ${leftNeighbor.name}`,
+          placeholder: neighborBlocked ? blockedReason : `Whisper privately to ${leftNeighbor.name}…`,
+        };
+      }
+      if (rightNeighbor && activeKey === rightKey) {
+        return {
+          canSend: !neighborBlocked,
+          isPublic: false,
+          recipientIds: [rightNeighbor.id],
+          title: `Right · ${rightNeighbor.name}`,
+          placeholder: neighborBlocked ? blockedReason : `Whisper privately to ${rightNeighbor.name}…`,
+        };
+      }
+      const archived = privateThreadByKey.get(activeKey);
+      return {
+        canSend: false,
+        isPublic: false,
+        recipientIds: [] as string[],
+        title: archived?.label || (isSpectator ? 'Private Whisper' : 'Past Whisper'),
+        placeholder: isSpectator
+          ? 'Read-only spectator view. Use Public Chat, Spectator Chat, or DM Storyteller to send messages.'
+          : 'You can only whisper your left/right neighbor or DM the Storyteller.',
+      };
+    }
+
+    // Storyteller inspecting an existing private thread or starting a new DM
+    const thread = privateThreadByKey.get(activeKey);
+    if (thread && thread.otherIds.length > 0) {
+      return {
+        canSend: true,
+        isPublic: false,
+        recipientIds: thread.otherIds,
+        title: thread.label,
+        placeholder: `Reply to ${thread.label}…`,
+      };
+    }
+    const direct = directTargetByKey.get(activeKey);
+    if (direct) {
+      return {
+        canSend: true,
+        isPublic: false,
+        recipientIds: [direct.id],
+        title: `DM · ${direct.name}`,
+        placeholder: `Direct message ${direct.name}…`,
+      };
+    }
+    return {
+      canSend: false,
+      isPublic: false,
+      recipientIds: [] as string[],
+      title: 'Whisper',
+      placeholder: 'Select a channel…',
+    };
+  }, [
+    activeKey,
+    isStoryteller,
+    isSpectator,
+    storytellerKey,
+    hostUserId,
+    displayHostName,
+    leftKey,
+    leftNeighbor,
+    rightKey,
+    rightNeighbor,
+    sameNeighbor,
+    nightWhispersBlocked,
+    whisperCurfewActive,
+    privateThreadByKey,
+    directTargetByKey,
+  ]);
+
+  const handleSend = () => {
+    const text = draft.trim();
+    if (!text || !sendTarget.canSend) return;
+    if (sendTarget.isPublic) {
+      onSendPublicChat(text);
+    } else if (sendTarget.recipientIds.length > 0) {
+      onSendWhisper(sendTarget.recipientIds, text);
+    }
+    setDraft('');
+  };
+
+  const leftCount = leftKey ? privateThreadByKey.get(leftKey)?.messages.length || 0 : 0;
+  const rightCount = rightKey ? privateThreadByKey.get(rightKey)?.messages.length || 0 : 0;
+  const storytellerCount = storytellerKey
+    ? privateThreadByKey.get(storytellerKey)?.messages.length || 0
+    : 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div
+          style={{
+            fontSize: '0.72rem',
+            color: 'var(--text-muted)',
+            textTransform: 'uppercase',
+            letterSpacing: '0.06em',
+          }}
+        >
+          {isStoryteller || canSeeGrim
+            ? 'Table Chat & Whispers'
+            : isSpectator
+            ? 'Table Chat'
+            : 'Chat & Neighbor Whispers'}
+        </div>
+      </div>
+
+      {/* Channel selector: Public Chat + Left/Right neighbor (for players) */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        <button
+          type="button"
+          onClick={() => setActiveKey('public')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.4rem',
+            padding: '0.48rem 0.6rem',
+            borderRadius: '7px',
+            border: `1px solid ${activeKey === 'public' ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+            background: activeKey === 'public' ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+            color: '#efe5d1',
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', fontWeight: 600 }}>
+            <Globe size={13} /> Public Chat
+          </span>
+          <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+            {publicMessages.length}
+          </span>
+        </button>
+
+        {!isStoryteller && storytellerKey && (
+          <button
+            type="button"
+            onClick={() => setActiveKey(storytellerKey)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.4rem',
+              padding: '0.48rem 0.6rem',
+              borderRadius: '7px',
+              border: `1px solid ${activeKey === storytellerKey ? 'var(--border-brass)' : 'var(--border-wax)'}`,
+              background:
+                activeKey === storytellerKey
+                  ? 'var(--accent-brass-dim)'
+                  : 'rgba(153, 38, 38, 0.14)',
+              color: '#f2e6cf',
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Crown size={13} color="#e6cfa3" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                DM Storyteller ({displayHostName})
+              </span>
+            </span>
+            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+              {storytellerCount}
+            </span>
+          </button>
+        )}
+
+        {!isStoryteller && !isSpectator && (
+          <>
+            {leftNeighbor ? (
+              sameNeighbor ? (
+                <button
+                  type="button"
+                  onClick={() => leftKey && setActiveKey(leftKey)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.4rem',
+                    padding: '0.48rem 0.6rem',
+                    borderRadius: '7px',
+                    border: `1px solid ${activeKey === leftKey ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: activeKey === leftKey ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+                    color: '#efe5d1',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <ArrowLeftRight size={13} /> {leftNeighbor.name}
+                  </span>
+                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                    {leftCount}
+                  </span>
+                </button>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => leftKey && setActiveKey(leftKey)}
+                    title={`Whisper left neighbor (${leftNeighbor.name})`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.3rem',
+                      padding: '0.46rem 0.52rem',
+                      borderRadius: '7px',
+                      border: `1px solid ${activeKey === leftKey ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                      background: activeKey === leftKey ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+                      color: '#efe5d1',
+                      cursor: 'pointer',
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.28rem',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <ArrowLeft size={12} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{leftNeighbor.name}</span>
+                    </span>
+                    {leftCount > 0 && (
+                      <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                        {leftCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {rightNeighbor && (
+                    <button
+                      type="button"
+                      onClick={() => rightKey && setActiveKey(rightKey)}
+                      title={`Whisper right neighbor (${rightNeighbor.name})`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.3rem',
+                        padding: '0.46rem 0.52rem',
+                        borderRadius: '7px',
+                        border: `1px solid ${activeKey === rightKey ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                        background: activeKey === rightKey ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+                        color: '#efe5d1',
+                        cursor: 'pointer',
+                        minWidth: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.28rem',
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{rightNeighbor.name}</span>
+                        <ArrowRight size={12} style={{ flexShrink: 0 }} />
+                      </span>
+                      {rightCount > 0 && (
+                        <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                          {rightCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )
+            ) : (
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', padding: '0.1rem 0.15rem' }}>
+                Private whispers unlock once neighbors are seated to your left or right.
+              </div>
+            )}
+          </>
+        )}
+        {isSpectator && !canSeeGrim && (
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', padding: '0.1rem 0.15rem' }}>
+            Private whispers between players stay hidden until the Storyteller approves your Grimoire request.
+          </div>
+        )}
+      </div>
+
+      {/* Storyteller: start a new DM with any seated player */}
+      {isStoryteller && players.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Direct Message Player
+          </div>
+          <select
+            className="input"
+            style={{ padding: '0.38rem 0.52rem', fontSize: '0.78rem' }}
+            value={directTargetByKey.has(activeKey) ? activeKey : ''}
+            onChange={(e) => {
+              if (e.target.value) {
+                setActiveKey(e.target.value);
+                window.setTimeout(() => inputRef.current?.focus(), 40);
+              }
+            }}
+          >
+            <option value="">Select player to DM</option>
+            {players.map((p) => (
+              <option key={p.id} value={makeThreadKey(youId, p.id)}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Storyteller & Grim-approved Spectators: list of all private table whisper & DM threads */}
+      {(isStoryteller || canSeeGrim) && privateThreads.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Private DMs &amp; Whispers
+          </div>
+          {privateThreads.map((t) => {
+            const last = t.messages[t.messages.length - 1];
+            const isSelected = activeKey === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveKey(t.key)}
+                style={{
+                  textAlign: 'left',
+                  padding: '0.45rem 0.58rem',
+                  borderRadius: '7px',
+                  border: `1px solid ${isSelected ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                  background: isSelected ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.12rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#efe5d1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {t.label}
+                  </span>
+                  <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                    {t.messages.length}
+                  </span>
+                </div>
+                {last && (
+                  <div
+                    className="serif-body"
+                    style={{
+                      fontSize: '0.78rem',
+                      color: 'var(--text-secondary)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <strong>{last.senderName}:</strong> {last.body}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {isSpectator && canSeeGrim && privateThreads.length === 0 && (
+        <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', padding: '0.1rem 0.15rem' }}>
+          No private whispers between players yet. They will appear here as players chat.
+        </div>
+      )}
+
+      {/* Active conversation feed + input */}
+      <div
+        style={{
+          borderTop: '1px solid var(--border-subtle)',
+          paddingTop: '0.65rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.5rem',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', fontWeight: 600, color: '#e6cfa3' }}>
+            {sendTarget.isPublic ? <Globe size={12} /> : <Lock size={12} />}
+            {sendTarget.title}
+          </span>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '0.18rem 0.5rem',
+              borderRadius: '4px',
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              background: 'linear-gradient(180deg, #b5302a 0%, #861d1a 100%)',
+              border: '1px solid #e06a60',
+              color: '#fff5ec',
+              boxShadow: '0 2px 6px rgba(153, 38, 38, 0.45)',
+            }}
+          >
+            {sendTarget.isPublic ? 'Everyone' : 'Private'}
+          </span>
+        </div>
+
+        <div
+          ref={listRef}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.4rem',
+            minHeight: '110px',
+            maxHeight: '280px',
+            overflowY: 'auto',
+            paddingRight: '0.15rem',
+          }}
+        >
+          {activeMessages.length === 0 ? (
+            <div
+              className="serif-body"
+              style={{
+                fontSize: '0.82rem',
+                color: 'var(--text-muted)',
+                fontStyle: 'italic',
+                padding: '0.6rem 0.2rem',
+              }}
+            >
+              {sendTarget.isPublic
+                ? 'No public messages yet. Say hello to the town square.'
+                : 'No whispers here yet.'}
+            </div>
+          ) : (
+            activeMessages.map((m) => {
+              const mine = m.senderId === youId;
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    alignSelf: mine ? 'flex-end' : 'flex-start',
+                    maxWidth: '88%',
+                    padding: '0.42rem 0.58rem',
+                    borderRadius: '7px',
+                    background: mine ? 'rgba(153, 38, 38, 0.28)' : 'rgba(212, 195, 160, 0.08)',
+                    border: `1px solid ${mine ? 'var(--border-wax)' : 'var(--border-subtle)'}`,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', marginBottom: '0.12rem' }}>
+                    <span style={{ fontSize: '0.66rem', color: '#bfa980' }}>{m.senderName}</span>
+                    {isStoryteller && silentWitnessActive && !sendTarget.isPublic && !mine && onRelayToTable && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '0.06rem 0.3rem', fontSize: '0.6rem', gap: '0.18rem', color: '#f3dfba' }}
+                        title="Relay this message publicly to the Town Square"
+                        onClick={() => onRelayToTable(m.senderId, m.senderName, m.body)}
+                      >
+                        <Megaphone size={10} /> Relay
+                      </button>
+                    )}
+                  </div>
+                  <div className="serif-body" style={{ fontSize: '0.88rem', lineHeight: 1.32, color: '#efe5d1' }}>
+                    {m.body}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {sendTarget.canSend ? (
+          <div style={{ display: 'flex', gap: '0.35rem' }}>
+            <input
+              ref={inputRef}
+              className="input"
+              style={{ padding: '0.4rem 0.55rem', fontSize: '0.82rem' }}
+              placeholder={sendTarget.placeholder}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+            />
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={handleSend}
+              title={sendTarget.isPublic ? 'Send public message' : 'Send private whisper'}
+            >
+              <Send size={13} />
+            </button>
+          </div>
+        ) : (
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+            {sendTarget.placeholder}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

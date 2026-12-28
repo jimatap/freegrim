@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-freegrim}
+      POSTGRES_USER: ${POSTGRES_USER:-freegrim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-freegrim_change_me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-freegrim} -d ${POSTGRES_DB:-freegrim}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  freegrim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      GIN_MODE: ${GIN_MODE:-release}
+      APP_NAME: ${APP_NAME:-FreeGrim}
+      SOURCE_URL: ${SOURCE_URL:-https://github.com/jimatap/freegrim}
+      SHOW_HOSTED_PAGES: ${SHOW_HOSTED_PAGES:-false}
+      CONTACT_FORM_URL: ${CONTACT_FORM_URL:-}
+      DATABASE_URL: postgres://${POSTGRES_USER:-freegrim}:${POSTGRES_PASSWORD:-freegrim_change_me}@postgres:5432/${POSTGRES_DB:-freegrim}?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env to a random string of at least 32 characters}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Admin}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-FreeGrim <noreply@freegrim.local>}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-anthropic/claude-haiku-5.5}
+
+  livekit:
+    image: livekit/livekit-server:latest
+    profiles: ["voice"]
+    restart: unless-stopped
+    command: --dev --bind 0.0.0.0
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+
+volumes:
+  postgres_data:
