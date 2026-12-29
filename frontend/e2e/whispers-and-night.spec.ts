@@ -40,7 +40,7 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       const joinPlayer = async (page: typeof p1Page, name: string) => {
         await page.goto('/join');
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
-        await page.getByPlaceholder('e.g. Clara').fill(name);
+        await page.getByPlaceholder(/Clara/i).fill(name);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Night Watch Table')).toBeVisible();
       };
@@ -99,10 +99,10 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       await p1Page.locator('.modal-backdrop').click({ position: { x: 10, y: 10 } });
       await expect(p1Page.locator('.modal-panel')).toBeHidden();
 
-      // 5. Transition Night 1 -> Dawn (Day 2)
+      // 5. Transition Night 1 -> Dawn (Day 1)
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
-      await expect(stPage.getByText('Day 2', { exact: true })).toBeVisible();
-      await expect(p1Page.getByText('Day 2', { exact: true })).toBeVisible();
+      await expect(stPage.getByText('Day 1', { exact: true })).toBeVisible();
+      await expect(p1Page.getByText('Day 1', { exact: true })).toBeVisible();
 
       // 6. Public Chat & Neighbor Whisper privacy
       // Open drawer & Chat tab on Alice, Bram, Cora, and Storyteller
@@ -142,6 +142,9 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       await expect(whisperInput).toBeVisible();
       await whisperInput.fill(whisperMsg);
       await whisperInput.press('Enter');
+
+      // Cora sees the animated whisper trail between Alice and Bram, while NEVER seeing the message text
+      await expect(p3Page.getByTestId('whisper-trail-flight').first()).toBeVisible();
 
       // Alice sees it in her whisper channel
       await expect(p1Page.getByText(whisperMsg)).toBeVisible();

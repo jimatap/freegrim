@@ -50,10 +50,13 @@ type Room struct {
 	privateRoomAccess map[string]map[string]bool
 	lastActivity      time.Time
 	onSave            func(*State)
-	onRecordResult    func([]GameStatRecord)
-	onVoiceKick       func(gameCode, identity string, activeSubrooms []string)
-	voteTimerGen      uint64
-	voteTimer         *time.Timer
+	onRecordResult        func([]GameStatRecord)
+	onVoiceKick           func(gameCode, identity string, activeSubrooms []string)
+	onVoiceDisconnectRoom func(gameCode string, activeSubrooms []string)
+	voiceTokenIssued      bool
+	voiceIdleWarned       bool
+	voteTimerGen          uint64
+	voteTimer             *time.Timer
 }
 
 func NewRoom(state *State, onSave func(*State)) *Room {
@@ -175,6 +178,79 @@ func (r *Room) SetVoiceKickHook(fn func(gameCode, identity string, activeSubroom
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onVoiceKick = fn
+}
+
+func (r *Room) SetVoiceDisconnectRoomHook(fn func(gameCode string, activeSubrooms []string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onVoiceDisconnectRoom = fn
+}
+
+// CheckVoiceIdle evaluates whether active voice/video participants in this room
+// should receive an inactivity warning or be disconnected from LiveKit.
+// The game table itself remains open and intact.
+// Returns "warned", "disconnected", or "".
+func (r *Room) CheckVoiceIdle(warnAfter, disconnectAfter time.Duration) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	hasVoice := len(r.State.VoicePresence) > 0 || r.voiceTokenIssued
+	if !hasVoice {
+		r.voiceIdleWarned = false
+		return ""
+	}
+
+	idle := time.Since(r.lastActivity)
+	if disconnectAfter > 0 && idle >= disconnectAfter {
+		seen := make(map[string]struct{})
+		var subrooms []string
+		addSubroom := func(sr string) {
+			if sr == "" {
+				return
+			}
+			if _, ok := seen[sr]; ok {
+				return
+			}
+			seen[sr] = struct{}{}
+			subrooms = append(subrooms, sr)
+		}
+		for _, sr := range r.State.VoicePresence {
+			addSubroom(sr)
+		}
+		for sr := range r.privateRoomAccess {
+			addSubroom(sr)
+		}
+
+		r.State.VoicePresence = nil
+		r.State.VoiceJoinRequests = nil
+		r.State.VoiceInvites = nil
+		r.privateRoomAccess = make(map[string]map[string]bool)
+		r.voiceTokenIssued = false
+		r.voiceIdleWarned = false
+
+		r.broadcastEventLocked(map[string]any{
+			"type": "voice_idle_disconnect",
+		})
+		r.broadcastLocked()
+		r.saveLocked()
+
+		hook := r.onVoiceDisconnectRoom
+		code := r.State.Code
+		if hook != nil && code != "" {
+			go hook(code, subrooms)
+		}
+		return "disconnected"
+	}
+
+	if warnAfter > 0 && idle >= warnAfter && !r.voiceIdleWarned {
+		r.voiceIdleWarned = true
+		r.broadcastEventLocked(map[string]any{
+			"type": "voice_idle_warning",
+		})
+		return "warned"
+	}
+
+	return ""
 }
 
 // IsSpectator reports whether the given identity is currently a spectator in this room
@@ -597,6 +673,20 @@ func (r *Room) ApplyUserProfileUpdate(userID, displayName, pronouns, pointerStyl
 	if dirty {
 		r.broadcastLocked()
 		r.saveLocked()
+	}
+}
+
+func (r *Room) broadcastEventLocked(event map[string]any) {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	for client := range r.clients {
+		select {
+		case client.Send <- payload:
+		default:
+			// Drop slow message instead of blocking hub.
+		}
 	}
 }
 

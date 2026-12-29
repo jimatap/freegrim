@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Coins, Dices, RotateCw, Sparkles, X } from 'lucide-react';
+import { useTokenArtStyle } from '../tokenArt';
 import type { TableLot } from '../types/game';
 
 const PRESET_DICE = [4, 6, 8, 10, 12, 20] as const;
@@ -264,6 +265,7 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
   onOpenPicker,
   onClearForTable,
 }) => {
+  const tokenArtStyle = useTokenArtStyle();
   const [rolling, setRolling] = useState(false);
   const [previewNumber, setPreviewNumber] = useState<number>(1);
 
@@ -427,6 +429,33 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
             >
               {rolling ? (
                 <Coins size={38} style={{ color: '#2b1b0a' }} />
+              ) : tokenArtStyle === 'painted' ? (
+                <img
+                  src={isHeads ? '/images/tokens/painted/coin_heads.webp' : '/images/tokens/painted/coin_tails.webp'}
+                  alt={isHeads ? 'Heads tavern coin' : 'Tails tavern coin'}
+                  draggable={false}
+                  style={{
+                    width: '96px',
+                    height: '96px',
+                    objectFit: 'contain',
+                    display: 'block',
+                    filter: 'drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35))',
+                  }}
+                />
+              ) : tokenArtStyle === 'woodcut' ? (
+                <img
+                  src={isHeads ? '/images/tokens/woodcut/coin_heads.webp' : '/images/tokens/woodcut/coin_tails.webp'}
+                  alt={isHeads ? 'Heads tavern coin' : 'Tails tavern coin'}
+                  draggable={false}
+                  style={{
+                    width: '94px',
+                    height: '94px',
+                    objectFit: 'contain',
+                    display: 'block',
+                    mixBlendMode: 'multiply',
+                    opacity: 0.9,
+                  }}
+                />
               ) : isHeads ? (
                 <>
                   <svg width="38" height="38" viewBox="0 0 36 36" fill="none" aria-hidden="true">

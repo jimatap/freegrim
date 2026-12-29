@@ -13,6 +13,9 @@ interface UseGameSocketOptions {
   coHostToken?: string;
   playerId?: string;
   onKicked?: () => void;
+  onVoiceIdleWarning?: () => void;
+  onVoiceIdleExtended?: (by?: string) => void;
+  onVoiceIdleDisconnect?: () => void;
 }
 
 export interface UseGameSocketResult {
@@ -34,6 +37,9 @@ export function useGameSocket({
   coHostToken,
   playerId,
   onKicked,
+  onVoiceIdleWarning,
+  onVoiceIdleExtended,
+  onVoiceIdleDisconnect,
 }: UseGameSocketOptions): UseGameSocketResult {
   const [state, setState] = useState<GameState | null>(null);
   const [youId, setYouId] = useState<string>(playerId || '');
@@ -49,6 +55,12 @@ export function useGameSocket({
   playerPronounsRef.current = playerPronouns;
   const onKickedRef = useRef(onKicked);
   onKickedRef.current = onKicked;
+  const onVoiceIdleWarningRef = useRef(onVoiceIdleWarning);
+  onVoiceIdleWarningRef.current = onVoiceIdleWarning;
+  const onVoiceIdleExtendedRef = useRef(onVoiceIdleExtended);
+  onVoiceIdleExtendedRef.current = onVoiceIdleExtended;
+  const onVoiceIdleDisconnectRef = useRef(onVoiceIdleDisconnect);
+  onVoiceIdleDisconnectRef.current = onVoiceIdleDisconnect;
 
   const send = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -107,6 +119,18 @@ export function useGameSocket({
               msg.reason || 'You were removed from the table by the Storyteller.'
             );
             ws.close();
+            return;
+          }
+          if (msg.type === 'voice_idle_warning') {
+            onVoiceIdleWarningRef.current?.();
+            return;
+          }
+          if (msg.type === 'voice_idle_extended') {
+            onVoiceIdleExtendedRef.current?.(typeof msg.by === 'string' ? msg.by : undefined);
+            return;
+          }
+          if (msg.type === 'voice_idle_disconnect') {
+            onVoiceIdleDisconnectRef.current?.();
             return;
           }
           if (msg.type === 'state' && msg.state) {

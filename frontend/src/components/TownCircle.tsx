@@ -4,6 +4,9 @@ import type { Track } from 'livekit-client';
 import type { ParticipantConnectionQuality } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '../themes';
+import { useTokenArtStyle } from '../tokenArt';
+import { DEFAULT_WHISPER_TRAIL_STYLE, type WhisperTrailStyle } from '../whisperTrail';
+import { WhisperTrailOverlay } from './WhisperTrailOverlay';
 import type { GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { ReminderTokenBadge } from './ReminderTokenBadge';
@@ -50,6 +53,7 @@ interface Props {
   connectedVoiceIds?: Set<string>;
   connectionQualities?: Record<string, ParticipantConnectionQuality>;
   pointerStyleOverride?: PointerStyle;
+  whisperTrailStyle?: WhisperTrailStyle;
   whisperNeighborIds?: Set<string>;
   onSelectPlayer: (p: Player) => void;
   onWhisperNeighbor?: (p: Player) => void;
@@ -91,238 +95,286 @@ export const NominationPointerGraphic: React.FC<{
   sweepStartDeg = 0,
   sweepProgress = 0,
 }) => {
-  return (
-    <svg
-      viewBox="-100 -100 200 200"
-      style={{
-        position: 'absolute',
-        inset: 0,
-        width: '100%',
-        height: '100%',
-        pointerEvents: 'none',
-        zIndex: 6,
-        overflow: 'visible',
-        filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.75))',
-      }}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="gc-iron" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#464b54" />
-          <stop offset="42%" stopColor="#23262b" />
-          <stop offset="100%" stopColor="#101215" />
-        </linearGradient>
-        <linearGradient id="gc-slate" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#585e68" />
-          <stop offset="50%" stopColor="#2c2f35" />
-          <stop offset="100%" stopColor="#17191c" />
-        </linearGradient>
-        <linearGradient id="gc-charcoal-haft" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#2f3136" />
-          <stop offset="55%" stopColor="#1b1c1f" />
-          <stop offset="100%" stopColor="#0f1012" />
-        </linearGradient>
-        {/* Antique burnished brass for cathedral clock filigree & bevel highlights */}
-        <linearGradient id="gc-clock-brass" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#f5dfa4" />
-          <stop offset="32%" stopColor="#d2a454" />
-          <stop offset="70%" stopColor="#8c6326" />
-          <stop offset="100%" stopColor="#4d3312" />
-        </linearGradient>
-        {/* Beveled dark wrought-iron blade (bright left bevel, deep shadow right bevel) */}
-        <linearGradient id="gc-clock-metal" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#5c564c" />
-          <stop offset="22%" stopColor="#35312d" />
-          <stop offset="50%" stopColor="#23201e" />
-          <stop offset="82%" stopColor="#141312" />
-          <stop offset="100%" stopColor="#0b0a0a" />
-        </linearGradient>
-        {/* Dimmer patinated metal for secondary nominator hour hand */}
-        <linearGradient id="gc-clock-hour-metal" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#47423c" />
-          <stop offset="48%" stopColor="#24211f" />
-          <stop offset="100%" stopColor="#111010" />
-        </linearGradient>
-        {/* Specular brass spine highlight running along the center ridge */}
-        <linearGradient id="gc-clock-spine" x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0%" stopColor="#8c6529" stopOpacity="0.45" />
-          <stop offset="55%" stopColor="#e5c37a" stopOpacity="0.9" />
-          <stop offset="100%" stopColor="#fff0c4" stopOpacity="1" />
-        </linearGradient>
-        {/* Jeweled center pivot cap */}
-        <radialGradient id="gc-clock-jewel" cx="35%" cy="32%" r="68%">
-          <stop offset="0%" stopColor="#d9544d" />
-          <stop offset="45%" stopColor="#851c1d" />
-          <stop offset="100%" stopColor="#330809" />
-        </radialGradient>
-      </defs>
+    return (
+      <svg
+        viewBox="-100 -100 200 200"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+          zIndex: 6,
+          overflow: 'visible',
+          filter: 'drop-shadow(0 4px 10px rgba(0, 0, 0, 0.75))',
+        }}
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="gc-iron" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#464b54" />
+            <stop offset="42%" stopColor="#23262b" />
+            <stop offset="100%" stopColor="#101215" />
+          </linearGradient>
+          <linearGradient id="gc-slate" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#585e68" />
+            <stop offset="50%" stopColor="#2c2f35" />
+            <stop offset="100%" stopColor="#17191c" />
+          </linearGradient>
+          <linearGradient id="gc-charcoal-haft" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#2f3136" />
+            <stop offset="55%" stopColor="#1b1c1f" />
+            <stop offset="100%" stopColor="#0f1012" />
+          </linearGradient>
+          {/* Antique burnished brass for cathedral clock filigree & bevel highlights */}
+          <linearGradient id="gc-clock-brass" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f5dfa4" />
+            <stop offset="32%" stopColor="#d2a454" />
+            <stop offset="70%" stopColor="#8c6326" />
+            <stop offset="100%" stopColor="#4d3312" />
+          </linearGradient>
+          {/* Beveled dark wrought-iron blade (bright left bevel, deep shadow right bevel) */}
+          <linearGradient id="gc-clock-metal" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#5c564c" />
+            <stop offset="22%" stopColor="#35312d" />
+            <stop offset="50%" stopColor="#23201e" />
+            <stop offset="82%" stopColor="#141312" />
+            <stop offset="100%" stopColor="#0b0a0a" />
+          </linearGradient>
+          {/* Dimmer patinated metal for secondary nominator hour hand */}
+          <linearGradient id="gc-clock-hour-metal" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#47423c" />
+            <stop offset="48%" stopColor="#24211f" />
+            <stop offset="100%" stopColor="#111010" />
+          </linearGradient>
+          {/* Specular brass spine highlight running along the center ridge */}
+          <linearGradient id="gc-clock-spine" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#8c6529" stopOpacity="0.45" />
+            <stop offset="55%" stopColor="#e5c37a" stopOpacity="0.9" />
+            <stop offset="100%" stopColor="#fff0c4" stopOpacity="1" />
+          </linearGradient>
+          {/* Jeweled center pivot cap */}
+          <radialGradient id="gc-clock-jewel" cx="35%" cy="32%" r="68%">
+            <stop offset="0%" stopColor="#d9544d" />
+            <stop offset="45%" stopColor="#851c1d" />
+            <stop offset="100%" stopColor="#330809" />
+          </radialGradient>
+        </defs>
 
-      {/* Subtle engraved horological rosette dial behind the cathedral clock hands */}
-      {style === 'clock_hand' && (
-        <g opacity="0.52">
-          <circle cx="0" cy="0" r="34" fill="none" stroke="url(#gc-clock-brass)" strokeWidth="0.7" strokeDasharray="1.8 2.4" />
-          <circle cx="0" cy="0" r="28" fill="none" stroke="rgba(210, 164, 84, 0.45)" strokeWidth="0.6" />
-          <circle cx="0" cy="0" r="15.5" fill="rgba(14, 12, 11, 0.42)" stroke="rgba(210, 164, 84, 0.55)" strokeWidth="0.75" />
-          {Array.from({ length: 12 }).map((_, i) => {
-            const deg = i * 30;
-            const isCardinal = i % 3 === 0;
-            return (
-              <g key={i} transform={`rotate(${deg})`}>
-                <line
-                  x1="0"
-                  y1={isCardinal ? -33.5 : -32}
-                  x2="0"
-                  y2={isCardinal ? -27.5 : -28.8}
-                  stroke="url(#gc-clock-brass)"
-                  strokeWidth={isCardinal ? '1.15' : '0.65'}
-                  strokeLinecap="round"
-                />
-                {isCardinal && (
-                  <polygon
-                    points="0,-24.8 1.5,-22.5 0,-20.2 -1.5,-22.5"
-                    fill="rgba(229, 195, 122, 0.65)"
+        {/* Subtle engraved horological rosette dial behind the cathedral clock hands */}
+        {style === 'clock_hand' && (
+          <g opacity="0.52">
+            <circle cx="0" cy="0" r="34" fill="none" stroke="url(#gc-clock-brass)" strokeWidth="0.7" strokeDasharray="1.8 2.4" />
+            <circle cx="0" cy="0" r="28" fill="none" stroke="rgba(210, 164, 84, 0.45)" strokeWidth="0.6" />
+            <circle cx="0" cy="0" r="15.5" fill="rgba(14, 12, 11, 0.42)" stroke="rgba(210, 164, 84, 0.55)" strokeWidth="0.75" />
+            {Array.from({ length: 12 }).map((_, i) => {
+              const deg = i * 30;
+              const isCardinal = i % 3 === 0;
+              return (
+                <g key={i} transform={`rotate(${deg})`}>
+                  <line
+                    x1="0"
+                    y1={isCardinal ? -33.5 : -32}
+                    x2="0"
+                    y2={isCardinal ? -27.5 : -28.8}
+                    stroke="url(#gc-clock-brass)"
+                    strokeWidth={isCardinal ? '1.15' : '0.65'}
+                    strokeLinecap="round"
                   />
-                )}
-              </g>
-            );
-          })}
-        </g>
-      )}
+                  {isCardinal && (
+                    <polygon
+                      points="0,-24.8 1.5,-22.5 0,-20.2 -1.5,-22.5"
+                      fill="rgba(229, 195, 122, 0.65)"
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        )}
 
-      {/* Secondary shorter pointer aimed at the nominator (hour hand, flanged mace, or parrying dagger) */}
-      {nominatorAngleDeg !== undefined && (
+        {/* Secondary shorter pointer aimed at the nominator (hour hand, flanged mace, or parrying dagger) */}
+        {nominatorAngleDeg !== undefined && (
+          <g
+            data-pointer-hand="nominator"
+            style={{
+              transform: `rotate(${nominatorAngleDeg}deg)`,
+              transformOrigin: '0px 0px',
+              transition: 'transform 0.55s cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          >
+            {style === 'clock_hand' && (
+              <image
+                href="/images/pointers/clock_hand.webp"
+                x="-24"
+                y="-56"
+                width="48"
+                height="112"
+                preserveAspectRatio="xMidYMid meet"
+                opacity="0.78"
+              />
+            )}
+
+            {style === 'axe' && (
+              <image
+                href="/images/pointers/mace.webp"
+                x="-24"
+                y="-66"
+                width="48"
+                height="112"
+                preserveAspectRatio="xMidYMid meet"
+                opacity="0.92"
+              />
+            )}
+
+            {style === 'dagger' && (
+              <image
+                href="/images/pointers/parrying_dagger.webp"
+                x="-26"
+                y="-66"
+                width="52"
+                height="108"
+                preserveAspectRatio="xMidYMid meet"
+                opacity="0.9"
+              />
+            )}
+          </g>
+        )}
+
+        {/* Swept progress arc trail showing seats already passed during the timed vote */}
+        {sweepProgress > 0.002 && (
+          <g opacity="0.88">
+            {sweepProgress >= 0.998 ? (
+              <circle
+                cx="0"
+                cy="0"
+                r="62"
+                fill="none"
+                stroke="rgba(217, 76, 70, 0.55)"
+                strokeWidth="3.2"
+              />
+            ) : (
+              <path
+                d={describeClockwiseArc(62, sweepStartDeg, sweepProgress * 360)}
+                fill="none"
+                stroke="rgba(217, 76, 70, 0.65)"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+        )}
+
+        {/* Primary pointer rotating toward the nominated seat (or sweeping 360 deg during timed vote) */}
         <g
-          data-pointer-hand="nominator"
+          data-pointer-hand="nominee"
           style={{
-            transform: `rotate(${nominatorAngleDeg}deg)`,
+            transform: `rotate(${nomineeAngleDeg}deg)`,
             transformOrigin: '0px 0px',
-            transition: 'transform 0.55s cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: isSweeping || sweepProgress > 0
+              ? 'none'
+              : 'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           {style === 'clock_hand' && (
             <image
-              href="/pointers/clock_hand.webp"
-              x="-24"
-              y="-56"
-              width="48"
-              height="112"
+              href="/images/pointers/clock_hand.webp"
+              x="-34"
+              y="-84"
+              width="68"
+              height="168"
               preserveAspectRatio="xMidYMid meet"
-              opacity="0.78"
             />
           )}
 
           {style === 'axe' && (
             <image
-              href="/pointers/mace.webp"
-              x="-24"
-              y="-66"
-              width="48"
-              height="112"
+              href="/images/pointers/axe.webp"
+              x="-48"
+              y="-88"
+              width="96"
+              height="152"
               preserveAspectRatio="xMidYMid meet"
-              opacity="0.92"
             />
           )}
 
           {style === 'dagger' && (
             <image
-              href="/pointers/parrying_dagger.webp"
-              x="-26"
-              y="-66"
-              width="52"
-              height="108"
+              href="/images/pointers/dagger.webp"
+              x="-36"
+              y="-90"
+              width="72"
+              height="148"
               preserveAspectRatio="xMidYMid meet"
-              opacity="0.9"
             />
           )}
         </g>
-      )}
 
-      {/* Swept progress arc trail showing seats already passed during the timed vote */}
-      {sweepProgress > 0.002 && (
-        <g opacity="0.88">
-          {sweepProgress >= 0.998 ? (
-            <circle
-              cx="0"
-              cy="0"
-              r="62"
-              fill="none"
-              stroke="rgba(217, 76, 70, 0.55)"
-              strokeWidth="3.2"
-            />
-          ) : (
-            <path
-              d={describeClockwiseArc(62, sweepStartDeg, sweepProgress * 360)}
-              fill="none"
-              stroke="rgba(217, 76, 70, 0.65)"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-          )}
-        </g>
-      )}
-
-      {/* Primary pointer rotating toward the nominated seat (or sweeping 360 deg during timed vote) */}
-      <g
-        data-pointer-hand="nominee"
-        style={{
-          transform: `rotate(${nomineeAngleDeg}deg)`,
-          transformOrigin: '0px 0px',
-          transition: isSweeping || sweepProgress > 0
-            ? 'none'
-            : 'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-      >
-        {style === 'clock_hand' && (
-          <image
-            href="/pointers/clock_hand.webp"
-            x="-34"
-            y="-84"
-            width="68"
-            height="168"
-            preserveAspectRatio="xMidYMid meet"
-          />
+        {/* Center pivot boss: layered jeweled watchmaker's cap for clock_hand, forged iron for weapons */}
+        {style === 'clock_hand' ? (
+          <g>
+            <circle cx="0" cy="0" r="9.4" fill="#181513" stroke="url(#gc-clock-brass)" strokeWidth="1.75" />
+            <circle cx="0" cy="0" r="6.8" fill="none" stroke="rgba(245, 223, 164, 0.45)" strokeWidth="0.7" strokeDasharray="1.6 1.6" />
+            <circle cx="0" cy="0" r="5" fill="url(#gc-clock-jewel)" stroke="url(#gc-clock-brass)" strokeWidth="1.1" />
+            <circle cx="-1.3" cy="-1.3" r="1.2" fill="#fff0dc" opacity="0.75" />
+          </g>
+        ) : (
+          <>
+            <circle cx="0" cy="0" r="7.5" fill="#1c1e22" stroke="#626770" strokeWidth="1.4" />
+            <circle cx="0" cy="0" r="2.8" fill="#4e535c" />
+          </>
         )}
+      </svg>
+    );
+  };
 
-        {style === 'axe' && (
-          <image
-            href="/pointers/axe.webp"
-            x="-48"
-            y="-88"
-            width="96"
-            height="152"
-            preserveAspectRatio="xMidYMid meet"
-          />
-        )}
+/**
+ * Computes inward radial cluster offsets (inward distance `d` from token center,
+ * tangential offset `t` perpendicular to the radius) so reminder tokens nest inside
+ * the Town Circle without overlapping neighboring seats or the center text.
+ */
+function computeReminderClusterOffsets(
+  total: number,
+  tokenRadius: number,
+  discSize: number,
+  playerCount: number,
+  extraRadialOffset = 0
+): Array<{ d: number; t: number }> {
+  if (total <= 0) return [];
+  const gap = 2.5;
+  const stepT = discSize + gap;
+  const stepR = discSize * 0.92 + gap;
+  const d0 = tokenRadius + discSize * 0.5 + 5 + extraRadialOffset;
+  const wideAllowed = playerCount <= 12;
 
-        {style === 'dagger' && (
-          <image
-            href="/pointers/dagger.webp"
-            x="-36"
-            y="-90"
-            width="72"
-            height="148"
-            preserveAspectRatio="xMidYMid meet"
-          />
-        )}
-      </g>
+  let rows: number[];
+  if (total === 1) rows = [1];
+  else if (total === 2) rows = [2];
+  else if (total === 3) rows = [2, 1];
+  else if (total === 4) rows = [2, 2];
+  else if (total === 5) rows = wideAllowed ? [3, 2] : [2, 2, 1];
+  else {
+    rows = [];
+    let rem = total;
+    const firstMax = wideAllowed ? 3 : 2;
+    while (rem > 0) {
+      const take = Math.min(rem, rows.length === 0 ? firstMax : 2);
+      rows.push(take);
+      rem -= take;
+    }
+  }
 
-      {/* Center pivot boss: layered jeweled watchmaker's cap for clock_hand, forged iron for weapons */}
-      {style === 'clock_hand' ? (
-        <g>
-          <circle cx="0" cy="0" r="9.4" fill="#181513" stroke="url(#gc-clock-brass)" strokeWidth="1.75" />
-          <circle cx="0" cy="0" r="6.8" fill="none" stroke="rgba(245, 223, 164, 0.45)" strokeWidth="0.7" strokeDasharray="1.6 1.6" />
-          <circle cx="0" cy="0" r="5" fill="url(#gc-clock-jewel)" stroke="url(#gc-clock-brass)" strokeWidth="1.1" />
-          <circle cx="-1.3" cy="-1.3" r="1.2" fill="#fff0dc" opacity="0.75" />
-        </g>
-      ) : (
-        <>
-          <circle cx="0" cy="0" r="7.5" fill="#1c1e22" stroke="#626770" strokeWidth="1.4" />
-          <circle cx="0" cy="0" r="2.8" fill="#4e535c" />
-        </>
-      )}
-    </svg>
-  );
-};
+  const pts: Array<{ d: number; t: number }> = [];
+  rows.forEach((rowCount, rIdx) => {
+    const d = d0 + rIdx * stepR;
+    const rowStepT = rIdx > 0 ? stepT * 0.96 : stepT;
+    for (let i = 0; i < rowCount; i++) {
+      const t = (i - (rowCount - 1) / 2) * rowStepT;
+      pts.push({ d, t });
+    }
+  });
+  return pts;
+}
 
 export const TownCircle: React.FC<Props> = ({
   state,
@@ -340,6 +392,7 @@ export const TownCircle: React.FC<Props> = ({
   connectedVoiceIds,
   connectionQualities,
   pointerStyleOverride,
+  whisperTrailStyle = DEFAULT_WHISPER_TRAIL_STYLE,
   whisperNeighborIds,
   onSelectPlayer,
   onWhisperNeighbor,
@@ -353,6 +406,7 @@ export const TownCircle: React.FC<Props> = ({
   const players = state.players;
   const count = players.length;
 
+  const tokenArtStyle = useTokenArtStyle();
   const circleRef = useRef<HTMLDivElement | null>(null);
   const [circleSize, setCircleSize] = useState<number>(680);
   const [dragState, setDragState] = useState<SeatDragState | null>(null);
@@ -380,27 +434,29 @@ export const TownCircle: React.FC<Props> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Fit cleanly inside the viewport height without scrolling, reserving room for the always-visible bottom control bar
-  const maxSize = count <= 6 ? 600 : count <= 10 ? 680 : count <= 14 ? 760 : 810;
-  const tokenOrbitPct = count <= 8 ? 27.5 : count <= 12 ? 29 : 30.5;
-  const podOrbitPct = count <= 8 ? 47.5 : count <= 12 ? 48.5 : 49.5;
-  const tokenDiameter = count <= 8 ? 70 : count <= 12 ? 60 : count <= 15 ? 52 : 46;
+  // Fit cleanly inside the viewport height without scrolling, reserving room for the always-visible bottom control bar.
+  // Because reminder tokens now cluster inward into the circle, player pods can sit closer and larger while scaling with screen size.
+  const maxSize = count <= 6 ? 1840 : count <= 10 ? 1920 : count <= 14 ? 2000 : 2080;
+  const scale = Math.max(0.76, Math.min(2.85, circleSize / 680));
+  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : 28.5;
+  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : 46.5;
+  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 52;
+  const tokenDiameter = Math.round(baseTokenDiameter * scale);
   const ringMidPct = (tokenOrbitPct + podOrbitPct) / 2;
 
-  // Clamp portrait sizes against chord spacing and token clearance so player pods never overlap
+  // Pure circular video medallions with internal name bar: zero external box corners,
+  // so adjacent pods pack cleanly right up to chord distance with maximum video diameter.
   const podOrbitRadius = circleSize * (podOrbitPct / 100);
   const tokenOrbitRadius = circleSize * (tokenOrbitPct / 100);
   const adjacentChord = count > 1 ? 2 * podOrbitRadius * Math.sin(Math.PI / count) : circleSize;
   const radialGap = podOrbitRadius - tokenOrbitRadius;
-  const podVerticalChrome = 40;
-  const maxByChord = adjacentChord - podVerticalChrome - 10;
-  const maxByRadial = (radialGap - tokenDiameter / 2 - 8) * 2 - podVerticalChrome;
-  const maxPortraitFit = Math.max(40, Math.floor(Math.min(maxByChord, maxByRadial)));
+  const maxByChord = Math.floor(adjacentChord - 6);
+  const maxByRadial = Math.floor((radialGap - tokenDiameter / 2 - 8) * 2);
+  const maxPortraitFit = Math.max(44, Math.floor(Math.min(maxByChord, maxByRadial)));
 
-  const targetAvatarSize = count <= 8 ? 82 : count <= 12 ? 68 : count <= 15 ? 56 : 48;
-  const targetVideoDiameter = count <= 8 ? 94 : count <= 12 ? 78 : count <= 15 ? 64 : 54;
+  const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : 124) * scale);
   const avatarSize = Math.min(targetAvatarSize, maxPortraitFit);
-  const videoDiameter = Math.min(targetVideoDiameter, Math.max(avatarSize, maxPortraitFit + 4));
+  const videoDiameter = avatarSize;
 
   const activeNomination = state.nomination?.active ? state.nomination : null;
   const nomineeIdx = activeNomination
@@ -666,7 +722,7 @@ export const TownCircle: React.FC<Props> = ({
       ref={circleRef}
       style={{
         position: 'relative',
-        width: `min(100%, ${maxSize}px, calc(100vh - 216px))`,
+        width: `min(100%, ${maxSize}px, calc(100vh - 208px), calc((100vh - 156px) * 0.88))`,
         aspectRatio: '1 / 1',
         margin: '0 auto',
         display: 'grid',
@@ -680,9 +736,8 @@ export const TownCircle: React.FC<Props> = ({
           width: `${ringMidPct * 2}%`,
           height: `${ringMidPct * 2}%`,
           borderRadius: '999px',
-          border: `1.5px solid ${
-            state.phase === 'night' ? 'var(--table-ring-night)' : 'var(--table-ring-day)'
-          }`,
+          border: `1.5px solid ${state.phase === 'night' ? 'var(--table-ring-night)' : 'var(--table-ring-day)'
+            }`,
           boxShadow:
             state.phase === 'night'
               ? 'var(--table-ring-shadow-night)'
@@ -699,9 +754,8 @@ export const TownCircle: React.FC<Props> = ({
           width: `${(ringMidPct - 2.5) * 2}%`,
           height: `${(ringMidPct - 2.5) * 2}%`,
           borderRadius: '999px',
-          border: `1px dotted ${
-            state.phase === 'night' ? 'var(--table-compass-night)' : 'var(--table-compass-day)'
-          }`,
+          border: `1px dotted ${state.phase === 'night' ? 'var(--table-compass-night)' : 'var(--table-compass-day)'
+            }`,
           pointerEvents: 'none',
           transition: 'border-color 0.6s ease',
         }}
@@ -734,11 +788,66 @@ export const TownCircle: React.FC<Props> = ({
           left: '50%',
           zIndex: 3,
           pointerEvents: 'none',
-          opacity: showPointer ? 0 : 0.24,
+          opacity: showPointer
+            ? 0
+            : tokenArtStyle === 'painted'
+              ? 0.28
+              : tokenArtStyle === 'woodcut'
+                ? 0.22
+                : 0.24,
           transition: 'opacity 0.45s ease',
         }}
       >
-        {state.phase === 'night' ? (
+        {tokenArtStyle === 'painted' ? (
+          <img
+            src={state.phase === 'night' ? '/images/tokens/painted/moon.webp' : '/images/tokens/painted/sun.webp'}
+            alt=""
+            draggable={false}
+            style={{
+              width: Math.round(
+                state.phase === 'night'
+                  ? Math.min(520, Math.max(134, circleSize * 0.28))
+                  : Math.min(560, Math.max(142, circleSize * 0.3))
+              ),
+              height: Math.round(
+                state.phase === 'night'
+                  ? Math.min(520, Math.max(134, circleSize * 0.28))
+                  : Math.min(560, Math.max(142, circleSize * 0.3))
+              ),
+              objectFit: 'contain',
+              display: 'block',
+              filter:
+                state.phase === 'night'
+                  ? 'drop-shadow(0 0 14px rgba(176, 198, 232, 0.3))'
+                  : 'drop-shadow(0 0 16px rgba(242, 206, 126, 0.32))',
+            }}
+          />
+        ) : tokenArtStyle === 'woodcut' ? (
+          <div
+            style={{
+              width: Math.round(
+                state.phase === 'night'
+                  ? Math.min(520, Math.max(134, circleSize * 0.28))
+                  : Math.min(560, Math.max(142, circleSize * 0.3))
+              ),
+              height: Math.round(
+                state.phase === 'night'
+                  ? Math.min(520, Math.max(134, circleSize * 0.28))
+                  : Math.min(560, Math.max(142, circleSize * 0.3))
+              ),
+              backgroundColor:
+                state.phase === 'night' ? 'var(--table-celestial-night)' : 'var(--table-celestial-day)',
+              WebkitMaskImage: `url(${state.phase === 'night' ? '/images/tokens/woodcut/moon.webp' : '/images/tokens/woodcut/sun.webp'})`,
+              maskImage: `url(${state.phase === 'night' ? '/images/tokens/woodcut/moon.webp' : '/images/tokens/woodcut/sun.webp'})`,
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+              WebkitMaskPosition: 'center',
+              maskPosition: 'center',
+              WebkitMaskSize: 'contain',
+              maskSize: 'contain',
+            }}
+          />
+        ) : state.phase === 'night' ? (
           <svg
             width={Math.round(Math.min(196, Math.max(128, circleSize * 0.27)))}
             height={Math.round(Math.min(196, Math.max(128, circleSize * 0.27)))}
@@ -819,9 +928,8 @@ export const TownCircle: React.FC<Props> = ({
             state.phase === 'night'
               ? 'var(--table-phase-bg-night)'
               : 'var(--table-phase-bg-day)',
-          border: `1px solid ${
-            state.phase === 'night' ? 'var(--table-phase-border-night)' : 'var(--table-phase-border-day)'
-          }`,
+          border: `1px solid ${state.phase === 'night' ? 'var(--table-phase-border-night)' : 'var(--table-phase-border-day)'
+            }`,
           color: state.phase === 'night' ? 'var(--table-phase-text-night)' : 'var(--table-phase-text-day)',
           fontSize: '0.68rem',
           fontWeight: 600,
@@ -853,6 +961,7 @@ export const TownCircle: React.FC<Props> = ({
           alignItems: 'center',
           opacity: showPointer ? 0 : 1,
           transform: showPointer ? 'translate(-50%, 0) scale(0.94)' : 'translate(-50%, 0) scale(1)',
+          textShadow: '0 2px 10px rgba(0, 0, 0, 0.88), 0 0 18px rgba(0, 0, 0, 0.72)',
           transition: 'opacity 0.4s ease, transform 0.4s var(--ease-spring)',
         }}
       >
@@ -948,6 +1057,14 @@ export const TownCircle: React.FC<Props> = ({
         />
       </div>
 
+      {/* Animated Neighbor Whisper Trails (Day & Night, zero message text exposed) */}
+      <WhisperTrailOverlay
+        pulses={state.whisperPulses}
+        players={players}
+        podOrbitPct={podOrbitPct}
+        style={whisperTrailStyle}
+      />
+
       {/* Player Seats: Inner Role Token + Separate Outer Identity Pod */}
       {players.map((p, idx) => {
         const angle = (idx / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2;
@@ -966,14 +1083,14 @@ export const TownCircle: React.FC<Props> = ({
           actualRole?.team === 'accomplice' || actualRole?.team === 'fiend'
             ? 'evil'
             : actualRole?.team === 'citizen' || actualRole?.team === 'stranger'
-            ? 'good'
-            : undefined;
+              ? 'good'
+              : undefined;
         const explicitAlignment =
           p.alignment === 'good' || p.alignment === 'evil' ? p.alignment : undefined;
         const isAlignmentFlipped = Boolean(
           explicitAlignment &&
-            actualRole &&
-            (actualRole.team === 'wanderer' || (defaultRoleAlign && explicitAlignment !== defaultRoleAlign))
+          actualRole &&
+          (actualRole.team === 'wanderer' || (defaultRoleAlign && explicitAlignment !== defaultRoleAlign))
         );
         const guess = !showGrim && !seatRevealed && !actualRole ? playerGuesses[p.id] : undefined;
         const guessedRole = guess?.roleId ? roleMap.get(guess.roleId) : undefined;
@@ -1001,8 +1118,8 @@ export const TownCircle: React.FC<Props> = ({
           !displayRole && guess?.alignment === 'good'
             ? '#2e78ba'
             : !displayRole && guess?.alignment === 'evil'
-            ? '#b8252d'
-            : null;
+              ? '#b8252d'
+              : null;
 
         const isFollowed =
           isSpectator && Boolean(canSeeGrim && followedPlayerId && p.id === followedPlayerId);
@@ -1010,26 +1127,26 @@ export const TownCircle: React.FC<Props> = ({
         const tokenOuterRing = isDropTarget
           ? '#f0cb75'
           : isNextUp
-          ? '#f3d89c'
-          : isSweepMode && isCounted && voted
-          ? '#8db582'
-          : isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
-          ? '#e04f4a'
-          : isNominator || (isPickAnchor && nominationPick?.anchorRole === 'nominator')
-          ? '#d4aa5a'
-          : isPickTarget
-          ? 'rgba(212, 170, 90, 0.72)'
-          : handUp
-          ? (customWax ? customWax.ring : '#d94c46')
-          : isFollowed
-          ? '#f3d89c'
-          : selected
-          ? '#d4aa5a'
-          : alignmentRing
-          ? alignmentRing
-          : isYou
-          ? 'rgba(196, 152, 82, 0.8)'
-          : 'transparent';
+            ? '#f3d89c'
+            : isSweepMode && isCounted && voted
+              ? '#8db582'
+              : isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
+                ? '#e04f4a'
+                : isNominator || (isPickAnchor && nominationPick?.anchorRole === 'nominator')
+                  ? '#d4aa5a'
+                  : isPickTarget
+                    ? 'rgba(212, 170, 90, 0.72)'
+                    : handUp
+                      ? (customWax ? customWax.ring : '#d94c46')
+                      : isFollowed
+                        ? '#f3d89c'
+                        : selected
+                          ? '#d4aa5a'
+                          : alignmentRing
+                            ? alignmentRing
+                            : isYou
+                              ? 'rgba(196, 152, 82, 0.8)'
+                              : 'transparent';
 
         return (
           <React.Fragment key={p.id}>
@@ -1042,7 +1159,7 @@ export const TownCircle: React.FC<Props> = ({
                 top: `${tokenY}%`,
                 transform: 'translate(-50%, -50%)',
                 animationDelay: `${idx * 35}ms`,
-                zIndex: selected ? 22 : 16,
+                zIndex: selected ? 24 : 20,
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -1054,352 +1171,377 @@ export const TownCircle: React.FC<Props> = ({
                 subtitle={isGuess ? 'Your speculative guess' : undefined}
                 showStorytellerMeta={isStoryteller}
               >
-              <button
-                className={`wt-seat-btn ${voted ? 'is-voted' : ''}`}
-                onClick={() => handleSeatClick(p)}
-                {...seatPointerHandlers}
-                style={{
-                  position: 'relative',
-                  background: 'transparent',
-                  border: `2px solid ${tokenOuterRing}`,
-                  borderRadius: '999px',
-                  padding: '2px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
-                  touchAction: canDragSeats ? 'none' : undefined,
-                  userSelect: canDragSeats ? 'none' : undefined,
-                  opacity: isDraggingSeat ? 0.42 : 1,
-                  transform: isDropTarget ? 'scale(1.08)' : undefined,
-                  boxShadow: isDropTarget
-                    ? '0 0 22px rgba(240, 203, 117, 0.85), 0 0 10px rgba(212, 170, 90, 0.65)'
-                    : isNextUp
-                    ? '0 0 22px rgba(243, 216, 156, 0.9), 0 0 10px rgba(217, 76, 70, 0.65)'
-                    : isSweepMode && isCounted && voted
-                    ? '0 0 18px rgba(141, 181, 130, 0.8), 0 4px 14px rgba(0, 0, 0, 0.7)'
-                    : isNominee
-                    ? '0 0 20px rgba(224, 79, 74, 0.85), 0 0 8px rgba(243, 216, 156, 0.5)'
-                    : handUp
-                    ? `0 0 18px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.72)'}, 0 4px 14px rgba(0, 0, 0, 0.7)`
-                    : isFollowed
-                    ? '0 0 18px rgba(243, 216, 156, 0.75), 0 4px 14px rgba(0, 0, 0, 0.7)'
-                    : selected
-                    ? '0 0 14px rgba(212, 170, 90, 0.55)'
-                    : alignmentRing
-                    ? `0 0 12px ${alignmentRing}77`
-                    : '0 6px 14px rgba(0, 0, 0, 0.65)',
-                }}
-                title={
-                  isSpectator
-                    ? canSeeGrim
-                      ? isFollowed
-                        ? `${p.name} (following) - click to stop following`
-                        : `${p.name} - click to follow into voice rooms`
-                      : p.name
-                    : displayRole
-                    ? canDragSeats
-                      ? `${p.name}: click to inspect, drag to move or swap`
-                      : undefined
-                    : isStoryteller
-                    ? canDragSeats
-                      ? `${p.name}: click to inspect seat, drag to move or swap`
-                      : `${p.name}: click to inspect seat & place reminder tokens`
-                    : isYou
-                    ? `${p.name} (you): click to place private reminder tokens`
-                    : `${p.name}: click to mark role guess & reminder tokens`
-                }
-              >
-                <div
+                <button
+                  data-testid="role-token"
+                  data-seat-index={idx}
+                  className={`wt-seat-btn ${voted ? 'is-voted' : ''}`}
+                  onClick={() => handleSeatClick(p)}
+                  {...seatPointerHandlers}
                   style={{
+                    position: 'relative',
+                    background: 'transparent',
+                    border: `2px solid ${tokenOuterRing}`,
+                    borderRadius: '999px',
+                    padding: '2px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    opacity: p.isDead ? 0.78 : 1,
-                    filter: p.isDead ? 'saturate(0.48) brightness(0.88)' : 'none',
+                    cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
+                    touchAction: canDragSeats ? 'none' : undefined,
+                    userSelect: canDragSeats ? 'none' : undefined,
+                    opacity: isDraggingSeat ? 0.42 : 1,
+                    transform: isDropTarget ? 'scale(1.08)' : undefined,
+                    boxShadow: isDropTarget
+                      ? '0 0 22px rgba(240, 203, 117, 0.85), 0 0 10px rgba(212, 170, 90, 0.65)'
+                      : isNextUp
+                        ? '0 0 22px rgba(243, 216, 156, 0.9), 0 0 10px rgba(217, 76, 70, 0.65)'
+                        : isSweepMode && isCounted && voted
+                          ? '0 0 18px rgba(141, 181, 130, 0.8), 0 4px 14px rgba(0, 0, 0, 0.7)'
+                          : isNominee
+                            ? '0 0 20px rgba(224, 79, 74, 0.85), 0 0 8px rgba(243, 216, 156, 0.5)'
+                            : handUp
+                              ? `0 0 18px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.72)'}, 0 4px 14px rgba(0, 0, 0, 0.7)`
+                              : isFollowed
+                                ? '0 0 18px rgba(243, 216, 156, 0.75), 0 4px 14px rgba(0, 0, 0, 0.7)'
+                                : selected
+                                  ? '0 0 14px rgba(212, 170, 90, 0.55)'
+                                  : alignmentRing
+                                    ? `0 0 12px ${alignmentRing}77`
+                                    : '0 6px 14px rgba(0, 0, 0, 0.65)',
                   }}
+                  title={
+                    isSpectator
+                      ? canSeeGrim
+                        ? isFollowed
+                          ? `${p.name} (following) - click to stop following`
+                          : `${p.name} - click to follow into voice rooms`
+                        : p.name
+                      : displayRole
+                        ? canDragSeats
+                          ? `${p.name}: click to inspect, drag to move or swap`
+                          : undefined
+                        : isStoryteller
+                          ? canDragSeats
+                            ? `${p.name}: click to inspect seat, drag to move or swap`
+                            : `${p.name}: click to inspect seat & place reminder tokens`
+                          : isYou
+                            ? `${p.name} (you): click to place private reminder tokens`
+                            : `${p.name}: click to mark role guess & reminder tokens`
+                  }
                 >
-                  <RoleIcon
-                    role={displayRole}
-                    diameter={tokenDiameter}
-                    showName={!!displayRole}
-                    isGuess={isGuess}
-                    alignmentOverride={actualRole ? explicitAlignment : undefined}
-                  />
-                </div>
-
-                {/* Storyteller Grimoire badge when player believes they are a different role (e.g. Drunk, Lunatic) */}
-                {isFollowed && (
-                  <span
+                  <div
                     style={{
-                      position: 'absolute',
-                      top: -10,
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      display: 'inline-flex',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '0.18rem',
-                      padding: '0.08rem 0.36rem',
-                      borderRadius: '999px',
-                      background: 'rgba(26, 20, 14, 0.94)',
-                      border: '1px solid var(--border-brass)',
-                      color: '#f3d89c',
-                      fontSize: '0.58rem',
-                      fontWeight: 700,
-                      letterSpacing: '0.03em',
-                      whiteSpace: 'nowrap',
-                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.65)',
-                      pointerEvents: 'none',
-                      zIndex: 8,
+                      justifyContent: 'center',
+                      opacity: p.isDead ? 0.78 : 1,
+                      filter: p.isDead ? 'saturate(0.48) brightness(0.88)' : 'none',
                     }}
                   >
-                    <Eye size={9} /> Following
-                  </span>
-                )}
-                {canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && (() => {
-                  const perceived = roleMap.get(p.perceivedRoleId);
-                  if (!perceived) return null;
-                  return (
+                    <RoleIcon
+                      role={displayRole}
+                      diameter={tokenDiameter}
+                      showName={!!displayRole}
+                      isGuess={isGuess}
+                      alignmentOverride={actualRole ? explicitAlignment : undefined}
+                    />
+                  </div>
+
+                  {/* Storyteller Grimoire badge when player believes they are a different role (e.g. Drunk, Lunatic) */}
+                  {isFollowed && (
                     <span
+                      data-testid="token-attr"
+                      data-attr-kind="following"
                       style={{
                         position: 'absolute',
-                        bottom: -10,
+                        top: -10,
                         left: '50%',
                         transform: 'translateX(-50%)',
-                        maxWidth: `${Math.max(82, tokenDiameter + 22)}px`,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        fontSize: '8.5px',
-                        fontWeight: 700,
-                        letterSpacing: '0.02em',
-                        padding: '1px 5px',
-                        borderRadius: '4px',
-                        background: 'rgba(26, 19, 14, 0.94)',
-                        color: '#f0cf88',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.18rem',
+                        padding: '0.08rem 0.36rem',
+                        borderRadius: '999px',
+                        background: 'rgba(26, 20, 14, 0.94)',
                         border: '1px solid var(--border-brass)',
-                        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.7)',
+                        color: '#f3d89c',
+                        fontSize: '0.58rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.03em',
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.65)',
+                        pointerEvents: 'none',
                         zIndex: 8,
+                      }}
+                    >
+                      <Eye size={9} /> Following
+                    </span>
+                  )}
+                  {canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && (() => {
+                    const perceived = roleMap.get(p.perceivedRoleId);
+                    if (!perceived) return null;
+                    return (
+                      <span
+                        data-testid="token-attr"
+                        data-attr-kind="disguise"
+                        style={{
+                          position: 'absolute',
+                          bottom: -10,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          maxWidth: `${Math.max(82, tokenDiameter + 22)}px`,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          fontSize: '8.5px',
+                          fontWeight: 700,
+                          letterSpacing: '0.02em',
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          background: 'rgba(26, 19, 14, 0.94)',
+                          color: '#f0cf88',
+                          border: '1px solid var(--border-brass)',
+                          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.7)',
+                          zIndex: 8,
+                          pointerEvents: 'none',
+                        }}
+                        title={`Player believes they are ${perceived.name}`}
+                      >
+                        Sees: {perceived.name}
+                      </span>
+                    );
+                  })()}
+
+                  {/* Alignment pill when a role's alignment is flipped or Wanderer alignment is visible */}
+                  {isAlignmentFlipped && explicitAlignment && (
+                    <span
+                      data-testid="token-attr"
+                      data-attr-kind="alignment"
+                      className="display-title"
+                      style={{
+                        position: 'absolute',
+                        top: isFollowed ? 8 : p.isDead ? 6 : -9,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        fontSize: '7.5px',
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        textTransform: 'uppercase',
+                        padding: '1px 5px',
+                        borderRadius: '999px',
+                        background: explicitAlignment === 'good' ? '#1c5385' : '#961920',
+                        color: '#f5ebd8',
+                        border: '1px solid rgba(255,245,228,0.45)',
+                        boxShadow: '0 2px 5px rgba(0, 0, 0, 0.65)',
+                        pointerEvents: 'none',
+                        zIndex: 8,
+                      }}
+                      title={`Alignment: ${explicitAlignment === 'good' ? 'Good' : 'Evil'}`}
+                    >
+                      {explicitAlignment}
+                    </span>
+                  )}
+
+                  {/* Alignment-only pill when marked Good (Blue) or Evil (Red) without a specific role */}
+                  {!displayRole && guess?.alignment && (
+                    <span
+                      className="display-title"
+                      style={{
+                        position: 'absolute',
+                        bottom: 4,
+                        fontSize: '7.5px',
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        textTransform: 'uppercase',
+                        padding: '1px 5px',
+                        borderRadius: '999px',
+                        background: guess.alignment === 'good' ? '#1c5385' : '#961920',
+                        color: '#f5ebd8',
+                        border: '1px solid rgba(255,245,228,0.4)',
                         pointerEvents: 'none',
                       }}
-                      title={`Player believes they are ${perceived.name}`}
                     >
-                      Sees: {perceived.name}
+                      {guess.alignment}
                     </span>
-                  );
-                })()}
+                  )}
 
-                {/* Alignment pill when a role's alignment is flipped or Wanderer alignment is visible */}
-                {isAlignmentFlipped && explicitAlignment && (
-                  <span
-                    className="display-title"
-                    style={{
-                      position: 'absolute',
-                      top: isFollowed ? 8 : -9,
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      fontSize: '7.5px',
-                      fontWeight: 700,
-                      letterSpacing: '0.06em',
-                      textTransform: 'uppercase',
-                      padding: '1px 5px',
-                      borderRadius: '999px',
-                      background: explicitAlignment === 'good' ? '#1c5385' : '#961920',
-                      color: '#f5ebd8',
-                      border: '1px solid rgba(255,245,228,0.45)',
-                      boxShadow: '0 2px 5px rgba(0, 0, 0, 0.65)',
-                      pointerEvents: 'none',
-                      zIndex: 8,
-                    }}
-                    title={`Alignment: ${explicitAlignment === 'good' ? 'Good' : 'Evil'}`}
-                  >
-                    {explicitAlignment}
-                  </span>
-                )}
+                  {/* Subtle player-note badge when role is a personal guess */}
+                  {isGuess && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        bottom: -3,
+                        left: -3,
+                        width: 18,
+                        height: 18,
+                        borderRadius: '999px',
+                        background: '#241b15',
+                        border: '1px solid var(--border-brass)',
+                        color: '#e6cfa3',
+                        display: 'grid',
+                        placeItems: 'center',
+                        boxShadow: '0 2px 5px rgba(0,0,0,0.6)',
+                        zIndex: 7,
+                      }}
+                      title="Your private note"
+                    >
+                      <Pencil size={9} />
+                    </div>
+                  )}
 
-                {/* Alignment-only pill when marked Good (Blue) or Evil (Red) without a specific role */}
-                {!displayRole && guess?.alignment && (
-                  <span
-                    className="display-title"
-                    style={{
-                      position: 'absolute',
-                      bottom: 4,
-                      fontSize: '7.5px',
-                      fontWeight: 700,
-                      letterSpacing: '0.06em',
-                      textTransform: 'uppercase',
-                      padding: '1px 5px',
-                      borderRadius: '999px',
-                      background: guess.alignment === 'good' ? '#1c5385' : '#961920',
-                      color: '#f5ebd8',
-                      border: '1px solid rgba(255,245,228,0.4)',
-                      pointerEvents: 'none',
-                    }}
-                  >
-                    {guess.alignment}
-                  </span>
-                )}
+                  {/* Storyteller indicator showing this token is currently revealed to all players */}
+                  {isStoryteller && p.roleRevealed && !state.grimRevealed && (
+                    <div
+                      data-testid="token-attr"
+                      data-attr-kind="revealed"
+                      style={{
+                        position: 'absolute',
+                        top: p.isSilentWitness ? 16 : -4,
+                        left: -4,
+                        width: 19,
+                        height: 19,
+                        borderRadius: '999px',
+                        background: '#241b15',
+                        border: '1.5px solid #c49852',
+                        color: '#e6cfa3',
+                        display: 'grid',
+                        placeItems: 'center',
+                        boxShadow: '0 2px 5px rgba(0,0,0,0.65)',
+                        zIndex: 8,
+                      }}
+                      title="Token revealed to all players"
+                    >
+                      <Eye size={10} />
+                    </div>
+                  )}
 
-                {/* Subtle player-note badge when role is a personal guess */}
-                {isGuess && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      bottom: -3,
-                      left: -3,
-                      width: 18,
-                      height: 18,
-                      borderRadius: '999px',
-                      background: '#241b15',
-                      border: '1px solid var(--border-brass)',
-                      color: '#e6cfa3',
-                      display: 'grid',
-                      placeItems: 'center',
-                      boxShadow: '0 2px 5px rgba(0,0,0,0.6)',
-                      zIndex: 7,
-                    }}
-                    title="Your private note"
-                  >
-                    <Pencil size={9} />
-                  </div>
-                )}
+                  {/* Engraved gravestone marker at the top of dead tokens */}
+                  {p.isDead && (
+                    <span data-testid="token-attr" data-attr-kind="gravestone" style={{ display: 'contents' }}>
+                      <GravestoneMarker tokenDiameter={tokenDiameter} />
+                    </span>
+                  )}
 
-                {/* Storyteller indicator showing this token is currently revealed to all players */}
-                {isStoryteller && p.roleRevealed && !state.grimRevealed && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: -4,
-                      left: -4,
-                      width: 19,
-                      height: 19,
-                      borderRadius: '999px',
-                      background: '#241b15',
-                      border: '1.5px solid #c49852',
-                      color: '#e6cfa3',
-                      display: 'grid',
-                      placeItems: 'center',
-                      boxShadow: '0 2px 5px rgba(0,0,0,0.65)',
-                      zIndex: 8,
-                    }}
-                    title="Token revealed to all players"
-                  >
-                    <Eye size={10} />
-                  </div>
-                )}
+                  {/* Stamped wax seal for raised hand / active vote / counted vote */}
+                  {handUp && (
+                    <div
+                      data-testid="token-attr"
+                      data-attr-kind="hand"
+                      className="wt-hand-badge wt-wax-seal"
+                      style={{
+                        position: 'absolute',
+                        top: -7,
+                        right: -7,
+                        width: 26,
+                        height: 26,
+                        borderRadius: '999px',
+                        background:
+                          isSweepMode && isCounted && voted
+                            ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
+                            : customWax
+                              ? customWax.background
+                              : undefined,
+                        border: `1.5px solid ${isSweepMode && isCounted && voted
+                            ? '#d8f0cf'
+                            : customWax
+                              ? customWax.border
+                              : '#f3d89c'
+                          }`,
+                        boxShadow: `0 0 12px ${isSweepMode && isCounted && voted
+                            ? 'rgba(141, 181, 130, 0.85)'
+                            : customWax
+                              ? customWax.glow
+                              : 'rgba(217, 76, 70, 0.85)'
+                          }, 0 3px 8px rgba(0, 0, 0, 0.7)`,
+                        display: 'grid',
+                        placeItems: 'center',
+                        zIndex: 9,
+                      }}
+                      title={
+                        isSweepMode
+                          ? isCounted && voted
+                            ? 'Vote counted'
+                            : 'Hand raised (awaiting dial)'
+                          : voted
+                            ? 'Vote cast'
+                            : 'Hand raised'
+                      }
+                    >
+                      {isSweepMode && isCounted && voted ? (
+                        <Check size={13} strokeWidth={2.8} color="#f5fff2" />
+                      ) : (
+                        <Hand size={13} strokeWidth={2.5} color="#fff4df" />
+                      )}
+                    </div>
+                  )}
 
-                {/* Engraved gravestone marker at the top of dead tokens */}
-                {p.isDead && <GravestoneMarker tokenDiameter={tokenDiameter} />}
+                  {/* Dead vote indicator (red with skull when available, black when spent) */}
+                  {p.isDead && (
+                    <span data-testid="token-attr" data-attr-kind="dead-vote" style={{ display: 'contents' }}>
+                      <DeadVoteBadge hasGhostVote={p.hasGhostVote} />
+                    </span>
+                  )}
 
-                {/* Stamped wax seal for raised hand / active vote / counted vote */}
-                {handUp && (
-                  <div
-                    className="wt-hand-badge wt-wax-seal"
-                    style={{
-                      position: 'absolute',
-                      top: -7,
-                      right: -7,
-                      width: 26,
-                      height: 26,
-                      borderRadius: '999px',
-                      background:
-                        isSweepMode && isCounted && voted
-                          ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
-                          : customWax
-                          ? customWax.background
-                          : undefined,
-                      border: `1.5px solid ${
-                        isSweepMode && isCounted && voted
-                          ? '#d8f0cf'
-                          : customWax
-                          ? customWax.border
-                          : '#f3d89c'
-                      }`,
-                      boxShadow: `0 0 12px ${
-                        isSweepMode && isCounted && voted
-                          ? 'rgba(141, 181, 130, 0.85)'
-                          : customWax
-                          ? customWax.glow
-                          : 'rgba(217, 76, 70, 0.85)'
-                      }, 0 3px 8px rgba(0, 0, 0, 0.7)`,
-                      display: 'grid',
-                      placeItems: 'center',
-                      zIndex: 9,
-                    }}
-                    title={
-                      isSweepMode
-                        ? isCounted && voted
-                          ? 'Vote counted'
-                          : 'Hand raised (awaiting dial)'
-                        : voted
-                        ? 'Vote cast'
-                        : 'Hand raised'
-                    }
-                  >
-                    {isSweepMode && isCounted && voted ? (
-                      <Check size={13} strokeWidth={2.8} color="#f5fff2" />
-                    ) : (
-                      <Hand size={13} strokeWidth={2.5} color="#fff4df" />
-                    )}
-                  </div>
-                )}
+                  {/* Silent Witness public badge (text-only participant) */}
+                  {p.isSilentWitness && !p.isEmpty && (
+                    <div
+                      data-testid="token-attr"
+                      data-attr-kind="silent-witness"
+                      title="Silent Witness: communicates via text chat or Storyteller relay"
+                      style={{
+                        position: 'absolute',
+                        top: -5,
+                        left: -5,
+                        width: 22,
+                        height: 22,
+                        borderRadius: '999px',
+                        background: 'linear-gradient(180deg, #3c3248, #221b2b)',
+                        border: '1.5px solid #d7c0f2',
+                        display: 'grid',
+                        placeItems: 'center',
+                        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.65)',
+                        zIndex: 6,
+                      }}
+                    >
+                      <Feather size={11} color="#f1e4ff" />
+                    </div>
+                  )}
 
-                {/* Dead vote indicator (red with skull when available, black when spent) */}
-                {p.isDead && <DeadVoteBadge hasGhostVote={p.hasGhostVote} />}
-
-                {/* Silent Witness public badge (text-only participant) */}
-                {p.isSilentWitness && !p.isEmpty && (
-                  <div
-                    title="Silent Witness: communicates via text chat or Storyteller relay"
-                    style={{
-                      position: 'absolute',
-                      top: -5,
-                      left: -5,
-                      width: 22,
-                      height: 22,
-                      borderRadius: '999px',
-                      background: 'linear-gradient(180deg, #3c3248, #221b2b)',
-                      border: '1.5px solid #d7c0f2',
-                      display: 'grid',
-                      placeItems: 'center',
-                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.65)',
-                      zIndex: 6,
-                    }}
-                  >
-                    <Feather size={11} color="#f1e4ff" />
-                  </div>
-                )}
-
-                {/* Departed Guest public badge */}
-                {p.isDeparted && !p.isEmpty && (
-                  <div
-                    title="Departed Guest: player left early"
-                    style={{
-                      position: 'absolute',
-                      bottom: -7,
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      padding: '0.04rem 0.34rem',
-                      borderRadius: '999px',
-                      background: 'linear-gradient(180deg, #4b3928, #281d14)',
-                      border: '1px solid #d4a66a',
-                      color: '#f5dfc0',
-                      fontSize: '0.54rem',
-                      fontWeight: 700,
-                      letterSpacing: '0.05em',
-                      textTransform: 'uppercase',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.16rem',
-                      whiteSpace: 'nowrap',
-                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.7)',
-                      zIndex: 7,
-                    }}
-                  >
-                    <DoorOpen size={9} /> Departed
-                  </div>
-                )}
-              </button>
+                  {/* Departed Guest public badge */}
+                  {p.isDeparted && !p.isEmpty && (
+                    <div
+                      data-testid="token-attr"
+                      data-attr-kind="departed"
+                      title="Departed Guest: player left early"
+                      style={{
+                        position: 'absolute',
+                        bottom:
+                          canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
+                            ? 6
+                            : -7,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        padding: '0.04rem 0.34rem',
+                        borderRadius: '999px',
+                        background: 'linear-gradient(180deg, #4b3928, #281d14)',
+                        border: '1px solid #d4a66a',
+                        color: '#f5dfc0',
+                        fontSize: '0.54rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.05em',
+                        textTransform: 'uppercase',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.16rem',
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.7)',
+                        zIndex: 7,
+                      }}
+                    >
+                      <DoorOpen size={9} /> Departed
+                    </div>
+                  )}
+                </button>
               </RoleTooltip>
 
               {/* Compact role label right below token when token is small (<56px) */}
@@ -1426,43 +1568,58 @@ export const TownCircle: React.FC<Props> = ({
                 </RoleTooltip>
               )}
 
-              {/* Visual Reminder Tokens (positioned absolutely below the token so adding reminders never shifts the role token up) */}
+              {/* Visual Reminder Tokens (clustered inward along the seat's radius into the circle) */}
               {(() => {
                 const visibleReminders = canSeeGrim
                   ? p.reminders || []
                   : playerReminders?.[p.id] || [];
                 if (visibleReminders.length === 0) return null;
-                const remDiscSize = count <= 10 ? 26 : 22;
+                const remDiscSize = Math.round((count <= 10 ? 24 : 22) * Math.max(0.92, Math.min(2.4, scale)));
                 const hasPerceivedPill = Boolean(
                   canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
                 );
+                // Top-arc seats point inward straight down where the "Sees:" pill sits; give a little extra clearance there.
+                const extraClearance = hasPerceivedPill && sin < -0.5 ? 11 : 0;
+                const offsets = computeReminderClusterOffsets(
+                  visibleReminders.length,
+                  tokenDiameter / 2,
+                  remDiscSize,
+                  count,
+                  extraClearance
+                );
+                const inX = -cos;
+                const inY = -sin;
+                const tanX = -sin;
+                const tanY = cos;
                 return (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: hasPerceivedPill ? 'calc(100% + 14px)' : 'calc(100% + 4px)',
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      display: 'flex',
-                      gap: '0.24rem',
-                      flexWrap: 'wrap',
-                      justifyContent: 'center',
-                      width: 'max-content',
-                      maxWidth: '132px',
-                      pointerEvents: 'auto',
-                    }}
-                  >
-                    {visibleReminders.map((rem) => (
-                      <ReminderTokenBadge
-                        key={rem.id}
-                        token={rem}
-                        role={rem.roleId ? roleMap.get(rem.roleId) : undefined}
-                        variant="circle"
-                        size={remDiscSize}
-                        isPrivateNote={!canSeeGrim}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    {visibleReminders.map((rem, rIdx) => {
+                      const pt = offsets[rIdx] || { d: tokenDiameter / 2 + remDiscSize / 2 + 5, t: 0 };
+                      const dx = inX * pt.d + tanX * pt.t;
+                      const dy = inY * pt.d + tanY * pt.t;
+                      return (
+                        <div
+                          key={rem.id}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(50% + ${dx.toFixed(1)}px)`,
+                            top: `calc(50% + ${dy.toFixed(1)}px)`,
+                            transform: 'translate(-50%, -50%)',
+                            zIndex: 6,
+                            pointerEvents: 'auto',
+                          }}
+                        >
+                          <ReminderTokenBadge
+                            token={rem}
+                            role={rem.roleId ? roleMap.get(rem.roleId) : undefined}
+                            variant="circle"
+                            size={remDiscSize}
+                            isPrivateNote={!canSeeGrim}
+                          />
+                        </div>
+                      );
+                    })}
+                  </>
                 );
               })()}
             </div>
@@ -1487,443 +1644,554 @@ export const TownCircle: React.FC<Props> = ({
                 !p.isEmpty && whisperNeighborIds?.has(p.id) && onWhisperNeighbor
               );
               return (
-            <div
-              className="wt-seat"
-              style={{
-                position: 'absolute',
-                left: `${podX}%`,
-                top: `${podY}%`,
-                transform: 'translate(-50%, -50%)',
-                animationDelay: `${idx * 35 + 40}ms`,
-                zIndex: showWhisperBubble
-                  ? 26
-                  : selected || isNominee || isNominator || isPickAnchor
-                  ? 18
-                  : isSpeaking
-                  ? 12
-                  : hasVideo
-                  ? 9
-                  : 7,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: '0.2rem',
-              }}
-            >
-              {showWhisperBubble && (
-                <button
-                  type="button"
-                  data-testid="neighbor-whisper-bubble"
-                  className="wt-tab-content"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onWhisperNeighbor?.(p);
-                  }}
-                  title={`Whisper ${p.name}`}
+                <div
+                  className="wt-seat"
                   style={{
                     position: 'absolute',
-                    bottom: 'calc(100% + 6px)',
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    zIndex: 28,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.3rem',
-                    padding: '0.26rem 0.62rem',
-                    borderRadius: '999px',
-                    background: 'linear-gradient(180deg, #b88836, #7d571c)',
-                    border: '1.5px solid #f5dfa4',
-                    color: '#fff8ea',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    letterSpacing: '0.02em',
-                    whiteSpace: 'nowrap',
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.75), 0 0 14px rgba(230, 194, 120, 0.55)',
-                  }}
-                >
-                  <MessageCircle size={13} strokeWidth={2.4} />
-                  <span>Whisper</span>
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      top: 'calc(100% - 1px)',
-                      left: '50%',
-                      transform: 'translateX(-50%)',
-                      width: 0,
-                      height: 0,
-                      borderLeft: '5px solid transparent',
-                      borderRight: '5px solid transparent',
-                      borderTop: '6px solid #f5dfa4',
-                    }}
-                  />
-                </button>
-              )}
-              <button
-                type="button"
-                data-testid="player-pod"
-                data-has-video={hasVideo ? 'true' : 'false'}
-                data-name-position={nameAbove ? 'above' : 'below'}
-                className={usePodOutline && !isDropTarget ? 'wt-nameplate-shimmer-border' : undefined}
-                onClick={() => handleSeatClick(p)}
-                {...seatPointerHandlers}
-                style={{
-                  display: 'flex',
-                  flexDirection: nameAbove ? 'column-reverse' : 'column',
-                  alignItems: 'center',
-                  gap: '0.18rem',
-                  padding: nameAbove ? '0.24rem 0.34rem 0.2rem' : '0.2rem 0.34rem 0.24rem',
-                  borderRadius: '18px',
-                  cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
-                  touchAction: canDragSeats ? 'none' : undefined,
-                  userSelect: canDragSeats ? 'none' : undefined,
-                  transform: isDropTarget ? 'scale(1.06)' : undefined,
-                  background: usePodOutline && nameplateTheme && !isDropTarget
-                    ? `linear-gradient(180deg, var(--pod-bg-top), var(--pod-bg-bottom)) padding-box, ${nameplateTheme.gradient} border-box`
-                    : p.isEmpty
-                    ? 'rgba(20, 16, 14, 0.72)'
-                    : 'linear-gradient(180deg, var(--pod-bg-top), var(--pod-bg-bottom))',
-                  border: isDropTarget
-                    ? '2px solid #f0cb75'
-                    : usePodOutline
-                    ? '2px solid transparent'
-                    : `1.5px ${p.isEmpty ? 'dashed' : 'solid'} ${
-                        handUp
-                          ? (customWax ? customWax.ring : '#d94c46')
-                          : isNominee
-                          ? 'var(--accent-brass)'
-                          : isSpeaking
-                          ? speakingPalette.hex
-                          : selected
-                          ? 'var(--accent-brass)'
-                          : isYou
-                          ? 'var(--border-brass)'
-                          : p.isEmpty
-                          ? 'var(--border-subtle)'
-                          : 'var(--border-strong)'
-                      }`,
-                  boxShadow: isDropTarget
-                    ? '0 0 20px rgba(240, 203, 117, 0.85), 0 4px 14px rgba(0, 0, 0, 0.75)'
-                    : handUp
-                    ? `0 0 16px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.55)'}, 0 4px 12px rgba(0, 0, 0, 0.7)`
-                    : isSpeaking
-                    ? `0 0 14px rgba(${speakingPalette.rgb}, 0.45), 0 4px 12px rgba(0, 0, 0, 0.65)`
-                    : usePodOutline && nameplateTheme
-                    ? `0 0 12px ${nameplateTheme.glow}, 0 4px 12px rgba(0, 0, 0, 0.68)`
-                    : '0 4px 12px rgba(0, 0, 0, 0.65)',
-                  opacity: isDraggingSeat ? 0.45 : p.isDead ? 0.72 : p.isEmpty ? 0.8 : 1,
-                  transition: 'border-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease, opacity 0.16s ease',
-                }}
-                title={
-                  p.isEmpty
-                    ? isStoryteller
-                      ? canDragSeats
-                        ? `Seat ${p.seat + 1} (open seat; click to manage, drag to move or swap)`
-                        : `Seat ${p.seat + 1} (open seat; click to manage)`
-                      : `Seat ${p.seat + 1} (open seat; click to claim)`
-                    : canDragSeats
-                    ? `${p.name}${p.pronouns ? ` (${p.pronouns})` : ''} (drag to move or swap)`
-                    : `${p.name}${p.pronouns ? ` (${p.pronouns})` : ''}`
-                }
-              >
-                {/* Circular Portrait, Live Camera, or Initials */}
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <div
-                    data-testid="player-avatar"
-                    data-speaking={isSpeaking ? 'true' : 'false'}
-                    className={`display-title${isSpeaking ? ' wt-portrait-speaking' : ''}`}
-                    style={
-                      {
-                        '--speaking-rgb': speakingPalette.rgb,
-                        width: portraitDiameter,
-                        height: portraitDiameter,
-                        borderRadius: '999px',
-                        overflow: 'hidden',
-                        background: p.isEmpty
-                          ? 'rgba(18, 14, 12, 0.6)'
-                          : 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
-                        border: `2px ${p.isEmpty ? 'dashed' : 'solid'} ${
-                          isSpeaking ? speakingPalette.bright : isYou ? 'var(--accent-brass)' : 'var(--pod-avatar-border)'
-                        }`,
-                        color: p.isEmpty ? 'var(--text-muted)' : 'var(--text-primary)',
-                        fontSize: avatarSize >= 60 ? '1.05rem' : avatarSize >= 50 ? '0.92rem' : '0.8rem',
-                        fontWeight: 700,
-                        display: 'grid',
-                        placeItems: 'center',
-                        transition: 'width 0.22s ease, height 0.22s ease, border-color 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease',
-                      } as React.CSSProperties
-                    }
-                  >
-                    {p.isEmpty ? (
-                      p.seat + 1
-                    ) : videoTrack ? (
-                      <VideoTile track={videoTrack} mirrored={isYou} />
-                    ) : p.avatarUrl ? (
-                      <img
-                        src={p.avatarUrl}
-                        alt={p.name}
-                        draggable={false}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      />
-                    ) : (
-                      getInitials(p.name)
-                    )}
-                  </div>
-                  {inVoice && (
-                    <span
-                      title="In voice room"
-                      style={{
-                        position: 'absolute',
-                        bottom: 2,
-                        right: 2,
-                        width: 10,
-                        height: 10,
-                        borderRadius: '999px',
-                        background: isSpeaking ? speakingPalette.hex : '#a5c79b',
-                        border: '1.5px solid #18120e',
-                      }}
-                    />
-                  )}
-                  <ConnectionQualityBadge
-                    quality={connectionQualities?.[p.id]}
-                    size="sm"
-                    style={{ position: 'absolute', top: -2, right: -2, zIndex: 3 }}
-                  />
-                </div>
-
-                {/* Name + Pronouns */}
-                <div
-                  className={`serif-body${useHaloPill ? ' wt-nameplate-shimmer-border' : ''}`}
-                  style={{
-                    position: useBarPill ? 'relative' : undefined,
-                    overflow: useBarPill ? 'hidden' : undefined,
+                    left: `${podX}%`,
+                    top: `${podY}%`,
+                    transform: 'translate(-50%, -50%)',
+                    animationDelay: `${idx * 35 + 40}ms`,
+                    zIndex: showWhisperBubble
+                      ? 26
+                      : selected || isNominee || isNominator || isPickAnchor
+                        ? 14
+                        : isSpeaking
+                          ? 12
+                          : hasVideo
+                            ? 9
+                            : 7,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
-                    lineHeight: 1.12,
-                    textAlign: 'center',
-                    padding: useHaloPill
-                      ? '0.18rem 0.55rem'
-                      : useBarPill
-                      ? '0.26rem 0.55rem 0.16rem'
-                      : undefined,
-                    borderRadius: useHaloPill ? '10px' : useBarPill ? '8px' : undefined,
-                    border: useHaloPill
-                      ? '2px solid transparent'
-                      : useBarPill && nameplateTheme
-                      ? `1px solid ${nameplateTheme.borderTint}`
-                      : undefined,
-                    background: useHaloPill && nameplateTheme
-                      ? `linear-gradient(180deg, rgba(26, 19, 14, 0.96), rgba(16, 12, 9, 0.98)) padding-box, ${nameplateTheme.gradient} border-box`
-                      : useBarPill
-                      ? 'rgba(18, 13, 10, 0.94)'
-                      : undefined,
-                    boxShadow: useHaloPill && nameplateTheme
-                      ? `0 0 10px ${nameplateTheme.glow}, inset 0 1px 0 rgba(255, 255, 255, 0.08)`
-                      : undefined,
+                    gap: '0.2rem',
                   }}
                 >
-                  {useBarPill && nameplateTheme && (
-                    <span
-                      className="wt-nameplate-shimmer-bar"
-                      aria-hidden="true"
+                  {showWhisperBubble && (
+                    <button
+                      type="button"
+                      data-testid="neighbor-whisper-bubble"
+                      className="wt-tab-content"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onWhisperNeighbor?.(p);
+                      }}
+                      title={`Whisper ${p.name}`}
                       style={{
                         position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: 3,
-                        background: nameplateTheme.gradient,
-                      }}
-                    />
-                  )}
-                  <div
-                    style={{
-                      fontSize: count > 12 ? '0.76rem' : '0.84rem',
-                      fontWeight: 600,
-                      color: '#efe5d1',
-                      whiteSpace: 'nowrap',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.24rem',
-                    }}
-                  >
-                    <span style={{ color: p.isEmpty ? 'var(--text-secondary)' : undefined }}>
-                      {p.isEmpty ? `Seat ${p.seat + 1}` : p.name}
-                    </span>
-                    {p.isEmpty && (
-                      <span
-                        style={{
-                          color: isStoryteller ? 'var(--text-muted)' : 'var(--accent-brass)',
-                          fontSize: '0.64rem',
-                          fontStyle: 'italic',
-                        }}
-                      >
-                        {isStoryteller ? '(open)' : '(claim)'}
-                      </span>
-                    )}
-                    {!p.isEmpty && p.supporterTier === 'storyteller' && (
-                      <span
-                        title="Storyteller Supporter"
-                        style={{ display: 'inline-flex', alignItems: 'center', color: '#e6c278' }}
-                      >
-                        <BookOpen size={10} />
-                      </span>
-                    )}
-                    {!p.isEmpty && p.supporterTier === 'player_pro' && (
-                      <span
-                        title="Inner Circle Supporter"
-                        style={{ display: 'inline-flex', alignItems: 'center', color: '#d99a52' }}
-                      >
-                        <Flame size={10} />
-                      </span>
-                    )}
-                    {isSpeaking && (
-                      <span className="wt-eq" aria-label="Speaking" style={{ color: speakingPalette.bright }}>
-                        <span />
-                        <span />
-                        <span />
-                      </span>
-                    )}
-                    {isYou && (
-                      <span style={{ color: '#d4aa5a', fontSize: '0.66rem', fontStyle: 'italic' }}>
-                        (you)
-                      </span>
-                    )}
-                    {!p.isEmpty && !p.connected && (
-                      <span
-                        style={{ color: '#e08d87', fontSize: '0.62rem', fontStyle: 'italic' }}
-                        title="Player disconnected"
-                      >
-                        (offline)
-                      </span>
-                    )}
-                  </div>
-                  {p.pronouns && (
-                    <div
-                      style={{
-                        fontSize: '0.66rem',
-                        fontStyle: 'italic',
-                        color: '#bfa980',
+                        bottom: 'calc(100% + 6px)',
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        zIndex: 28,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.3rem',
+                        padding: '0.26rem 0.62rem',
+                        borderRadius: '999px',
+                        background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                        border: '1.5px solid #f5dfa4',
+                        color: '#fff8ea',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.02em',
                         whiteSpace: 'nowrap',
-                        maxWidth: '88px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 14px rgba(0, 0, 0, 0.75), 0 0 14px rgba(230, 194, 120, 0.55)',
                       }}
                     >
-                      {p.pronouns}
-                    </div>
+                      <MessageCircle size={13} strokeWidth={2.4} />
+                      <span>Whisper</span>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% - 1px)',
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          width: 0,
+                          height: 0,
+                          borderLeft: '5px solid transparent',
+                          borderRight: '5px solid transparent',
+                          borderTop: '6px solid #f5dfa4',
+                        }}
+                      />
+                    </button>
                   )}
-                </div>
-
-                {/* Unmistakable Raised Hand / Counted Vote badge directly on the player pod */}
-                {handUp && (
-                  <span
-                    className="wt-wax-seal"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.18rem',
-                      padding: '0.14rem 0.38rem',
-                      borderRadius: '999px',
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      color: '#fff4df',
-                      background:
-                        isSweepMode && isCounted && voted
-                          ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
-                          : customWax
-                          ? customWax.background
-                          : undefined,
-                      border: `1px solid ${
-                        isSweepMode && isCounted && voted
-                          ? '#d8f0cf'
-                          : customWax
-                          ? customWax.border
-                          : '#f3d89c'
-                      }`,
-                      flexShrink: 0,
-                    }}
+                  <button
+                    type="button"
+                    data-testid="player-pod"
+                    data-seat-index={idx}
+                    data-has-video={hasVideo ? 'true' : 'false'}
+                    data-name-position={nameAbove ? 'above' : 'below'}
+                    className={[
+                      usePodOutline && !isDropTarget ? 'wt-nameplate-shimmer-border' : '',
+                      isSpeaking ? 'wt-portrait-speaking' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined}
+                    onClick={() => handleSeatClick(p)}
+                    {...seatPointerHandlers}
+                    style={
+                      {
+                        '--speaking-rgb': speakingPalette.rgb,
+                        position: 'relative',
+                        width: portraitDiameter,
+                        height: portraitDiameter,
+                        padding: 0,
+                        borderRadius: '999px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
+                        touchAction: canDragSeats ? 'none' : undefined,
+                        userSelect: canDragSeats ? 'none' : undefined,
+                        transform: isDropTarget ? 'scale(1.06)' : undefined,
+                        background: usePodOutline && nameplateTheme && !isDropTarget
+                          ? `radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom)) padding-box, ${nameplateTheme.gradient} border-box`
+                          : p.isEmpty
+                            ? 'rgba(20, 16, 14, 0.72)'
+                            : 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
+                        border: isDropTarget
+                          ? '2.5px solid #f0cb75'
+                          : usePodOutline
+                            ? '3px solid transparent'
+                            : `2.5px ${p.isEmpty ? 'dashed' : 'solid'} ${handUp
+                              ? (customWax ? customWax.ring : '#d94c46')
+                              : isNominee
+                                ? 'var(--accent-brass)'
+                                : isSpeaking
+                                  ? speakingPalette.bright
+                                  : selected
+                                    ? 'var(--accent-brass)'
+                                    : isYou
+                                      ? 'var(--border-brass)'
+                                      : p.isEmpty
+                                        ? 'var(--border-subtle)'
+                                        : 'var(--pod-avatar-border)'
+                            }`,
+                        boxShadow: isDropTarget
+                          ? '0 0 20px rgba(240, 203, 117, 0.85), 0 6px 16px rgba(0, 0, 0, 0.75)'
+                          : isSpeaking
+                            ? `0 0 18px rgba(${speakingPalette.rgb}, 0.65), 0 6px 14px rgba(0, 0, 0, 0.68)`
+                            : handUp
+                              ? `0 0 18px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.58)'}, 0 6px 14px rgba(0, 0, 0, 0.7)`
+                              : usePodOutline && nameplateTheme
+                                ? `0 0 14px ${nameplateTheme.glow}, 0 6px 14px rgba(0, 0, 0, 0.68)`
+                                : '0 6px 16px rgba(0, 0, 0, 0.68)',
+                        opacity: isDraggingSeat ? 0.45 : p.isDead ? 0.72 : p.isEmpty ? 0.82 : 1,
+                        transition: 'width 0.22s ease, height 0.22s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease, opacity 0.16s ease',
+                      } as React.CSSProperties
+                    }
                     title={
-                      isSweepMode
-                        ? isCounted && voted
-                          ? 'Vote counted'
-                          : 'Hand raised (awaiting dial)'
-                        : voted
-                        ? 'Vote cast'
-                        : 'Hand raised'
+                      p.isEmpty
+                        ? isStoryteller
+                          ? canDragSeats
+                            ? `Seat ${p.seat + 1} (open seat; click to manage, drag to move or swap)`
+                            : `Seat ${p.seat + 1} (open seat; click to manage)`
+                          : `Seat ${p.seat + 1} (open seat; click to claim)`
+                        : canDragSeats
+                          ? `${p.name}${p.pronouns ? ` (${p.pronouns})` : ''} (drag to move or swap)`
+                          : `${p.name}${p.pronouns ? ` (${p.pronouns})` : ''}`
                     }
                   >
-                    {isSweepMode && isCounted && voted ? (
-                      <>
-                        <Check size={11} strokeWidth={2.8} />
-                        Counted
-                      </>
-                    ) : (
-                      <>
-                        <Hand size={11} strokeWidth={2.5} />
-                        {isSweepMode ? 'Ready' : voted ? 'Vote' : 'Up'}
-                      </>
+                    {/* Circular Video Medallion + Internal Bottom Name Bar */}
+                    <div
+                      data-testid="player-avatar"
+                      data-speaking={isSpeaking ? 'true' : 'false'}
+                      className="display-title"
+                      style={{
+                        position: 'relative',
+                        width: '100%',
+                        height: '100%',
+                        borderRadius: '999px',
+                        overflow: 'hidden',
+                        color: p.isEmpty ? 'var(--text-muted)' : 'var(--text-primary)',
+                        fontSize:
+                          portraitDiameter >= 110
+                            ? '1.35rem'
+                            : portraitDiameter >= 85
+                              ? '1.1rem'
+                              : portraitDiameter >= 65
+                                ? '0.95rem'
+                                : '0.82rem',
+                        fontWeight: 700,
+                        display: 'grid',
+                        placeItems: 'center',
+                        paddingBottom: videoTrack || p.avatarUrl ? 0 : '22%',
+                      }}
+                    >
+                      {p.isEmpty ? (
+                        p.seat + 1
+                      ) : videoTrack ? (
+                        <VideoTile track={videoTrack} mirrored={isYou} />
+                      ) : p.avatarUrl ? (
+                        <img
+                          src={p.avatarUrl}
+                          alt={p.name}
+                          draggable={false}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
+                      ) : (
+                        getInitials(p.name)
+                      )}
+
+                      {/* Internal Bottom Name + Pronouns Bar inside the circular medallion (non-halo styles) */}
+                      {!(useHaloPill && nameplateTheme) && (
+                      <div
+                        className="serif-body"
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          padding:
+                            portraitDiameter >= 110
+                              ? '12px 10px 8px'
+                              : portraitDiameter >= 85
+                                ? '9px 8px 6px'
+                                : '7px 6px 5px',
+                          background:
+                            'linear-gradient(180deg, rgba(14, 10, 7, 0) 0%, rgba(14, 10, 7, 0.84) 36%, rgba(12, 8, 6, 0.96) 100%)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'flex-end',
+                          lineHeight: 1.08,
+                          textAlign: 'center',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        {useBarPill && nameplateTheme && (
+                          <span
+                            className="wt-nameplate-shimmer-bar"
+                            aria-hidden="true"
+                            style={{
+                              width: '62%',
+                              height: 3,
+                              borderRadius: '999px',
+                              marginBottom: 3,
+                              background: nameplateTheme.gradient,
+                            }}
+                          />
+                        )}
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            maxWidth: '86%',
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize:
+                                portraitDiameter >= 110
+                                  ? '0.8rem'
+                                  : portraitDiameter >= 85
+                                    ? '0.73rem'
+                                    : '0.66rem',
+                              fontWeight: 600,
+                              color: '#f4e8d2',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '100%',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.18rem',
+                              textShadow: '0 1px 4px rgba(0, 0, 0, 0.9)',
+                            }}
+                          >
+                            <span
+                              style={{
+                                color: p.isEmpty ? 'var(--text-secondary)' : undefined,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {p.isEmpty ? `Seat ${p.seat + 1}` : p.name}
+                            </span>
+                            {!p.isEmpty && p.supporterTier === 'storyteller' && (
+                              <span
+                                title="Storyteller Supporter"
+                                style={{ display: 'inline-flex', alignItems: 'center', color: '#e6c278', flexShrink: 0 }}
+                              >
+                                <BookOpen size={9} />
+                              </span>
+                            )}
+                            {!p.isEmpty && p.supporterTier === 'player_pro' && (
+                              <span
+                                title="Inner Circle Supporter"
+                                style={{ display: 'inline-flex', alignItems: 'center', color: '#d99a52', flexShrink: 0 }}
+                              >
+                                <Flame size={9} />
+                              </span>
+                            )}
+                            {isSpeaking && (
+                              <span className="wt-eq" aria-label="Speaking" style={{ color: speakingPalette.bright, flexShrink: 0 }}>
+                                <span />
+                                <span />
+                                <span />
+                              </span>
+                            )}
+                            {isYou && (
+                              <span style={{ color: '#d4aa5a', fontSize: '0.62rem', fontStyle: 'italic', flexShrink: 0 }}>
+                                (you)
+                              </span>
+                            )}
+                            {!p.isEmpty && !p.connected && (
+                              <span
+                                style={{ color: '#e08d87', fontSize: '0.58rem', fontStyle: 'italic', flexShrink: 0 }}
+                                title="Player disconnected"
+                              >
+                                (off)
+                              </span>
+                            )}
+                          </div>
+                          {p.pronouns && (
+                            <div
+                              style={{
+                                fontSize: portraitDiameter >= 100 ? '0.64rem' : '0.58rem',
+                                fontStyle: 'italic',
+                                color: '#cbb48a',
+                                whiteSpace: 'nowrap',
+                                maxWidth: '100%',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                textShadow: '0 1px 3px rgba(0, 0, 0, 0.9)',
+                              }}
+                            >
+                              {p.pronouns}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      )}
+                    </div>
+
+                    {/* Halo Pill Nameplate: overlaps the bottom edge of the circular medallion & speaking ring */}
+                    {useHaloPill && nameplateTheme && (
+                      <div
+                        className="serif-body wt-nameplate-shimmer-border"
+                        style={{
+                          position: 'absolute',
+                          bottom: -7,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          zIndex: 5,
+                          display: 'inline-flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          lineHeight: 1.08,
+                          textAlign: 'center',
+                          maxWidth: `${Math.max(88, Math.round(portraitDiameter * 0.96))}px`,
+                          padding: portraitDiameter >= 100 ? '3px 9px' : '2px 7px',
+                          borderRadius: '10px',
+                          border: '2px solid transparent',
+                          background: `linear-gradient(180deg, rgba(24, 17, 12, 0.96), rgba(14, 10, 8, 0.98)) padding-box, ${nameplateTheme.gradient} border-box`,
+                          boxShadow: `0 0 10px ${nameplateTheme.glow}, 0 3px 8px rgba(0, 0, 0, 0.78)`,
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize:
+                              portraitDiameter >= 110
+                                ? '0.78rem'
+                                : portraitDiameter >= 85
+                                  ? '0.72rem'
+                                  : '0.65rem',
+                            fontWeight: 600,
+                            color: '#f4e8d2',
+                            whiteSpace: 'nowrap',
+                            maxWidth: '100%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '0.18rem',
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {p.name}
+                          </span>
+                          {p.supporterTier === 'storyteller' && (
+                            <span title="Storyteller Supporter" style={{ display: 'inline-flex', alignItems: 'center', color: '#e6c278', flexShrink: 0 }}>
+                              <BookOpen size={9} />
+                            </span>
+                          )}
+                          {p.supporterTier === 'player_pro' && (
+                            <span title="Inner Circle Supporter" style={{ display: 'inline-flex', alignItems: 'center', color: '#d99a52', flexShrink: 0 }}>
+                              <Flame size={9} />
+                            </span>
+                          )}
+                          {isSpeaking && (
+                            <span className="wt-eq" aria-label="Speaking" style={{ color: speakingPalette.bright, flexShrink: 0 }}>
+                              <span />
+                              <span />
+                              <span />
+                            </span>
+                          )}
+                          {isYou && (
+                            <span style={{ color: '#d4aa5a', fontSize: '0.6rem', fontStyle: 'italic', flexShrink: 0 }}>
+                              (you)
+                            </span>
+                          )}
+                        </div>
+                        {p.pronouns && (
+                          <div
+                            style={{
+                              fontSize: portraitDiameter >= 100 ? '0.62rem' : '0.56rem',
+                              fontStyle: 'italic',
+                              color: '#cbb48a',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '100%',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {p.pronouns}
+                          </div>
+                        )}
+                      </div>
                     )}
-                  </span>
-                )}
-              </button>
 
-              {isDropTarget && (
-                <span
-                  data-testid="seat-swap-badge"
-                  style={{
-                    fontSize: '0.6rem',
-                    fontWeight: 700,
-                    letterSpacing: '0.07em',
-                    textTransform: 'uppercase',
-                    padding: '0.08rem 0.44rem',
-                    borderRadius: '999px',
-                    color: '#fff6e6',
-                    background: 'linear-gradient(180deg, #b38637, #7d5a1f)',
-                    border: '1px solid rgba(245, 217, 150, 0.75)',
-                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.55)',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  Swap Seat
-                </span>
-              )}
+                    {inVoice && (
+                      <span
+                        title="In voice room"
+                        style={{
+                          position: 'absolute',
+                          top: '10%',
+                          right: '8%',
+                          width: 10,
+                          height: 10,
+                          borderRadius: '999px',
+                          background: isSpeaking ? speakingPalette.hex : '#a5c79b',
+                          border: '1.5px solid #18120e',
+                          zIndex: 4,
+                        }}
+                      />
+                    )}
+                    <ConnectionQualityBadge
+                      quality={connectionQualities?.[p.id]}
+                      size="sm"
+                      style={{ position: 'absolute', top: 0, right: 0, zIndex: 4 }}
+                    />
 
-              {(isNominee || isNominator || isPickAnchor) && (
-                <span
-                  data-testid="nomination-role-badge"
-                  style={{
-                    fontSize: '0.6rem',
-                    fontWeight: 700,
-                    letterSpacing: '0.07em',
-                    textTransform: 'uppercase',
-                    padding: '0.08rem 0.42rem',
-                    borderRadius: '999px',
-                    color: '#fff6e6',
-                    background:
-                      isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
-                        ? 'linear-gradient(180deg, #b8322e, #851d1b)'
-                        : 'linear-gradient(180deg, #b38637, #7d5a1f)',
-                    border: `1px solid ${
-                      isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
-                        ? 'rgba(242, 165, 160, 0.65)'
-                        : 'rgba(245, 217, 150, 0.65)'
-                    }`,
-                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.55)',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  {isNominee && isNominator
-                    ? 'Self-Nominated'
-                    : isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
-                    ? 'Nominee'
-                    : 'Nominator'}
-                </span>
-              )}
-            </div>
+                    {/* Unmistakable Raised Hand / Counted Vote badge anchored at top of medallion */}
+                    {handUp && (
+                      <span
+                        className="wt-wax-seal"
+                        style={{
+                          position: 'absolute',
+                          top: -9,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.18rem',
+                          padding: '0.14rem 0.42rem',
+                          borderRadius: '999px',
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          color: '#fff4df',
+                          background:
+                            isSweepMode && isCounted && voted
+                              ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
+                              : customWax
+                                ? customWax.background
+                                : undefined,
+                          border: `1px solid ${isSweepMode && isCounted && voted
+                              ? '#d8f0cf'
+                              : customWax
+                                ? customWax.border
+                                : '#f3d89c'
+                            }`,
+                          boxShadow: '0 3px 8px rgba(0, 0, 0, 0.7)',
+                          whiteSpace: 'nowrap',
+                          zIndex: 5,
+                          flexShrink: 0,
+                        }}
+                        title={
+                          isSweepMode
+                            ? isCounted && voted
+                              ? 'Vote counted'
+                              : 'Hand raised (awaiting dial)'
+                            : voted
+                              ? 'Vote cast'
+                              : 'Hand raised'
+                        }
+                      >
+                        {isSweepMode && isCounted && voted ? (
+                          <>
+                            <Check size={11} strokeWidth={2.8} />
+                            Counted
+                          </>
+                        ) : (
+                          <>
+                            <Hand size={11} strokeWidth={2.5} />
+                            {isSweepMode ? 'Ready' : voted ? 'Vote' : 'Up'}
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </button>
+
+                  {isDropTarget && (
+                    <span
+                      data-testid="seat-swap-badge"
+                      style={{
+                        fontSize: '0.6rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        padding: '0.08rem 0.44rem',
+                        borderRadius: '999px',
+                        color: '#fff6e6',
+                        background: 'linear-gradient(180deg, #b38637, #7d5a1f)',
+                        border: '1px solid rgba(245, 217, 150, 0.75)',
+                        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.55)',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      Swap Seat
+                    </span>
+                  )}
+
+                  {(isNominee || isNominator || isPickAnchor) && (
+                    <span
+                      data-testid="nomination-role-badge"
+                      style={{
+                        fontSize: '0.6rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        padding: '0.08rem 0.42rem',
+                        borderRadius: '999px',
+                        color: '#fff6e6',
+                        background:
+                          isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
+                            ? 'linear-gradient(180deg, #b8322e, #851d1b)'
+                            : 'linear-gradient(180deg, #b38637, #7d5a1f)',
+                        border: `1px solid ${isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
+                            ? 'rgba(242, 165, 160, 0.65)'
+                            : 'rgba(245, 217, 150, 0.65)'
+                          }`,
+                        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.55)',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {isNominee && isNominator
+                        ? 'Self-Nominated'
+                        : isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
+                          ? 'Nominee'
+                          : 'Nominator'}
+                    </span>
+                  )}
+                </div>
               );
             })()}
           </React.Fragment>

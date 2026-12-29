@@ -80,13 +80,25 @@ func (r *Room) prunePrivateRoomAccessLocked() {
 
 // CheckVoiceAccess evaluates whether the given identity is allowed to mint a LiveKit
 // token for the requested subroom in this game.
-func (r *Room) CheckVoiceAccess(identity, subroom string) VoiceAccessResult {
-	res := VoiceAccessResult{RoomExists: true}
+func (r *Room) CheckVoiceAccess(identity, subroom string) (res VoiceAccessResult) {
+	res = VoiceAccessResult{RoomExists: true}
 	if identity == "" {
 		return res
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() {
+		if res.Member && !res.Banned && res.CanJoinSubroom {
+			r.voiceTokenIssued = true
+			r.lastActivity = time.Now()
+			if r.voiceIdleWarned {
+				r.voiceIdleWarned = false
+				r.broadcastEventLocked(map[string]any{
+					"type": "voice_idle_extended",
+				})
+			}
+		}
+	}()
 
 	res.WhisperCurfewActive = r.State.WhisperCurfewActive
 
@@ -365,6 +377,7 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if r.State.VoicePresence == nil {
 			r.State.VoicePresence = make(map[string]string)
 		}
+		r.voiceTokenIssued = true
 		if r.State.VoicePresence[c.ID] != roomID {
 			r.State.VoicePresence[c.ID] = roomID
 			// Clear any pending join request from this user for the room they just entered.
@@ -506,6 +519,15 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		r.privateRoomAccess = make(map[string]map[string]bool)
 		r.State.VoiceJoinRequests = nil
 		dirty = true
+
+	case "extend_voice_session":
+		r.lastActivity = time.Now()
+		r.voiceIdleWarned = false
+		r.broadcastEventLocked(map[string]any{
+			"type": "voice_idle_extended",
+			"by":   r.displayNameForLocked(c.ID, c.Name),
+		})
+		return false, true
 
 	default:
 		return false, false

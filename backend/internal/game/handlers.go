@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"freegrim/backend/internal/auth"
+	gameroom "freegrim/backend/internal/game/room"
 	"freegrim/backend/internal/scripts"
 )
 
@@ -190,6 +191,10 @@ func (h *Handler) ServeWS(c *gin.Context) {
 	clientSupporterTier := ""
 	if !claims.IsGuest {
 		clientAvatar, clientWaxSeal, clientSpeakingColor, clientNameplateTheme, clientNameplateStyle, clientSupporterTier = h.hub.GetUserCosmetics(c.Request.Context(), claims.UserID, claims)
+	} else {
+		clientAvatar = gameroom.NormalizeBaseAvatarURL(c.Query("avatarUrl"))
+		clientNameplateTheme = gameroom.NormalizeNameplateTheme(c.Query("nameplateTheme"))
+		clientNameplateStyle = gameroom.NormalizeNameplateStyle(c.Query("nameplateStyle"))
 	}
 
 	if room.IsCoHost(clientID) {

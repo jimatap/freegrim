@@ -190,8 +190,8 @@ export const RoleIcon: React.FC<Props> = ({
               width: iconPx,
               height: iconPx,
               backgroundColor: inkColor,
-              maskImage: `url(/tokens/woodcut/${iconKey}.webp)`,
-              WebkitMaskImage: `url(/tokens/woodcut/${iconKey}.webp)`,
+              maskImage: `url(/images/tokens/woodcut/${iconKey}.webp)`,
+              WebkitMaskImage: `url(/images/tokens/woodcut/${iconKey}.webp)`,
               maskSize: 'contain',
               WebkitMaskSize: 'contain',
               maskRepeat: 'no-repeat',
@@ -202,7 +202,7 @@ export const RoleIcon: React.FC<Props> = ({
           />
         ) : usePainted ? (
           <img
-            src={`/tokens/painted/${iconKey}.webp`}
+            src={`/images/tokens/painted/${iconKey}.webp`}
             alt=""
             draggable={false}
             style={{

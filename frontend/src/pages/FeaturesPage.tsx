@@ -12,10 +12,10 @@ import {
   MessageSquare,
   Moon,
   Palette,
-  ScrollText,
   Shield,
   Sparkles,
   Users,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
@@ -61,7 +61,7 @@ interface PersonalizationShowcase extends LightboxItem {
   icon: React.ReactNode;
 }
 
-const SCREENSHOT_REV = '10';
+const SCREENSHOT_REV = '13';
 
 const ART_PREVIEW_ROLES: Role[] = [
   {
@@ -180,21 +180,6 @@ const SHOWCASES: FeatureShowcase[] = [
     imageSrc: `/features/script-editor.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Script Editor showing the live parchment token preview, icon picker, role roster, and Script Forge panel',
     icon: <Feather size={18} color="#c49852" />,
-  },
-  {
-    id: 'reference',
-    eyebrow: 'Reference & Voice',
-    title: 'Script Sheet, Chat & Voice Always Within Reach',
-    description:
-      'Keep the Town Circle front and center while every ability, chat thread, and voice room stays a glance away. Peek at side drawers on hover or pin them open alongside built-in voice, video, and private Whisper Rooms.',
-    highlights: [
-      'Full Script Reference Sheet grouped by team with abilities and icons',
-      'Built-in Town Square voice and video plus private Whisper Rooms',
-      'Clean, distraction-free interface that keeps you immersed in the game',
-    ],
-    imageSrc: `/features/script-sheet.png?v=${SCREENSHOT_REV}`,
-    imageAlt: 'Workspace with the pinned Script Reference drawer showing Citizen, Stranger, Accomplice, and Fiend roles alongside the Town Circle',
-    icon: <ScrollText size={18} color="#c49852" />,
   },
 ];
 
@@ -342,6 +327,7 @@ export const FeaturesPage: React.FC<Props> = ({
             viewAsBusy={viewAsBusy}
             patreonCampaignUrl={effectivePatreonUrl}
             onOpenJoin={onOpenJoin}
+            onOpenSignIn={onOpenSignIn}
             onOpenScriptEditor={onOpenScriptEditor}
             onOpenBuildingScripts={onOpenBuildingScripts}
             onOpenContact={onOpenContact}
@@ -544,6 +530,83 @@ export const FeaturesPage: React.FC<Props> = ({
           );
         })}
       </div>
+
+      {/* Built-In Video, Voice & Whisper Rooms (No Screenshot) */}
+      <section
+        aria-label="Built-In Video and Voice"
+        style={{
+          borderTop: '1px solid var(--border-subtle)',
+          paddingTop: '2.5rem',
+          marginBottom: '3rem',
+        }}
+      >
+        <div style={{ textAlign: 'center', maxWidth: '700px', margin: '0 auto 1.75rem' }}>
+          <div
+            className="badge"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              marginBottom: '0.65rem',
+              color: '#e6cfa3',
+              background: 'var(--accent-brass-dim)',
+              borderColor: 'var(--border-brass)',
+            }}
+          >
+            <Video size={12} /> Built-In Video &amp; Voice
+          </div>
+          <h2 className="display-title" style={{ margin: '0 0 0.55rem', fontSize: 'clamp(1.35rem, 2.8vw, 1.85rem)', lineHeight: 1.2 }}>
+            Face-to-Face Video Chat, Right Around the Circle
+          </h2>
+          <p className="serif-body" style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+            No extra voice apps or split-screen juggling. Every table includes live Town Square video, voice, and private Whisper Rooms built straight into the seats.
+          </p>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+            gap: '1.15rem',
+          }}
+        >
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Video size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Town Square Video &amp; Voice
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Join on camera or mic right inside your circular seat medallion for up to 15 seated players plus Storytellers, complete with live speaking glows and Push-to-Talk.
+            </p>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <MessageSquare size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Private Whisper Rooms
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Slip into private voice and video rooms for secret side conversations, or let the Storyteller ring the Clocktower Bell to pull everyone back to Town Square together.
+            </p>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Users size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Camera-Off Portraits
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Playing voice-only? Choose from 16 free hand-illustrated portraits on any account (including guests), or upload custom static and animated GIF portraits as a Supporter.
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* Three Token Art Styles Showcase */}
       <section

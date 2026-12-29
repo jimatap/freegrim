@@ -217,17 +217,7 @@ func (h *Handler) Token(c *gin.Context) {
 	})
 }
 
-// KickParticipant removes the given identity from all active LiveKit subrooms for a game.
-func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []string) {
-	if !h.Configured() {
-		return
-	}
-	code := strings.ToUpper(strings.TrimSpace(gameCode))
-	identity = strings.TrimSpace(identity)
-	if !safeRoomCodeRe.MatchString(code) || identity == "" {
-		return
-	}
-
+func collectSubrooms(activeSubrooms []string) []string {
 	seen := make(map[string]struct{}, len(defaultSubrooms)+len(activeSubrooms))
 	subrooms := make([]string, 0, len(defaultSubrooms)+len(activeSubrooms))
 	add := func(sr string) {
@@ -247,6 +237,21 @@ func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []st
 	for _, sr := range defaultSubrooms {
 		add(sr)
 	}
+	return subrooms
+}
+
+// KickParticipant removes the given identity from all active LiveKit subrooms for a game.
+func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []string) {
+	if !h.Configured() {
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	identity = strings.TrimSpace(identity)
+	if !safeRoomCodeRe.MatchString(code) || identity == "" {
+		return
+	}
+
+	subrooms := collectSubrooms(activeSubrooms)
 
 	httpURL := livekitHTTPURL(h.url)
 	if httpURL == "" {
@@ -288,6 +293,65 @@ func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []st
 					return
 				}
 				log.Printf("[voice] failed to remove participant %s from %s: %v", identity, roomName, err)
+			}
+		}(lkRoom)
+	}
+	wg.Wait()
+}
+
+// DisconnectRoom deletes all active LiveKit subrooms for a game so idle participants
+// are cleanly disconnected from voice/video while the game table itself remains open.
+func (h *Handler) DisconnectRoom(gameCode string, activeSubrooms []string) {
+	if !h.Configured() {
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	if !safeRoomCodeRe.MatchString(code) {
+		return
+	}
+
+	subrooms := collectSubrooms(activeSubrooms)
+
+	httpURL := livekitHTTPURL(h.url)
+	if httpURL == "" {
+		return
+	}
+	client := livekit.NewRoomServiceProtobufClient(httpURL, h.httpClient)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for _, sr := range subrooms {
+		lkRoom := fmt.Sprintf("grimcircle_%s_%s", code, sr)
+		wg.Add(1)
+		go func(roomName string) {
+			defer wg.Done()
+			at := lkauth.NewAccessToken(h.apiKey, h.apiSecret)
+			at.SetVideoGrant(&lkauth.VideoGrant{
+				RoomCreate: true,
+				RoomAdmin:  true,
+				Room:       roomName,
+			}).SetValidFor(2 * time.Minute)
+			jwt, err := at.ToJWT()
+			if err != nil {
+				return
+			}
+			reqCtx, err := twirp.WithHTTPRequestHeaders(ctx, http.Header{
+				"Authorization": []string{"Bearer " + jwt},
+			})
+			if err != nil {
+				return
+			}
+			_, err = client.DeleteRoom(reqCtx, &livekit.DeleteRoomRequest{
+				Room: roomName,
+			})
+			if err != nil {
+				var twErr twirp.Error
+				if errors.As(err, &twErr) && twErr.Code() == twirp.NotFound {
+					return
+				}
+				log.Printf("[voice] failed to delete idle room %s: %v", roomName, err)
 			}
 		}(lkRoom)
 	}

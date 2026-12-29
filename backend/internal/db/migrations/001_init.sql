@@ -56,6 +56,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS nameplate_theme TEXT NOT NULL DEFAULT
 ALTER TABLE users ADD COLUMN IF NOT EXISTS nameplate_style TEXT NOT NULL DEFAULT 'halo';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS table_visibility JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS keybinds JSONB;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS compact_script_drawer BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_users_verification_token
     ON users (email_verification_token)
@@ -128,3 +129,14 @@ CREATE TABLE IF NOT EXISTS player_game_stats (
 
 CREATE INDEX IF NOT EXISTS idx_player_game_stats_user
     ON player_game_stats (user_id, recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_avatars (
+    id TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_avatars_user
+    ON user_avatars (user_id, created_at DESC);

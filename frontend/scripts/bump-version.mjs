@@ -79,17 +79,21 @@ if (fs.existsSync(goVersionFile)) {
   fs.writeFileSync(goVersionFile, updatedGo, 'utf8');
 }
 
-// 5. Promote [Unreleased] in CHANGELOG.md to [nextVersion] - YYYY-MM-DD
+// 5. Stamp the undated next-version heading in CHANGELOG.md with YYYY-MM-DD
 if (fs.existsSync(changelogFile)) {
   const today = new Date().toISOString().slice(0, 10);
   const changelog = fs.readFileSync(changelogFile, 'utf8');
-  const marker = '## [Unreleased]';
-  if (changelog.includes(marker) && !changelog.includes(`## [${nextVersion}]`)) {
-    const updated = changelog.replace(
-      marker,
-      `${marker}\n\n## [${nextVersion}] - ${today}`
-    );
-    fs.writeFileSync(changelogFile, updated, 'utf8');
+  const datedHeading = `## [${nextVersion}] - ${today}`;
+  if (!changelog.includes(datedHeading)) {
+    const exactUndatedRe = new RegExp(`^## \\[${nextVersion.replace(/\./g, '\\.')}\\]\\s*$`, 'm');
+    const anyUndatedTopRe = /^## \[\d+\.\d+\.\d+\]\s*$/m;
+    if (exactUndatedRe.test(changelog)) {
+      fs.writeFileSync(changelogFile, changelog.replace(exactUndatedRe, datedHeading), 'utf8');
+    } else if (anyUndatedTopRe.test(changelog)) {
+      fs.writeFileSync(changelogFile, changelog.replace(anyUndatedTopRe, datedHeading), 'utf8');
+    } else if (changelog.includes('## [')) {
+      fs.writeFileSync(changelogFile, changelog.replace('## [', `${datedHeading}\n\n## [`), 'utf8');
+    }
   }
 }
 

@@ -15,6 +15,7 @@ export interface NewReminderInput {
   color: string;
   iconKey: string;
   roleId?: string;
+  isCustom?: boolean;
 }
 
 interface Props {
@@ -115,6 +116,7 @@ export const ReminderTokenPicker: React.FC<Props> = ({
       label: trimmed,
       color: customColor,
       iconKey: customIcon,
+      isCustom: true,
     });
     setCustomLabel('');
   };
@@ -124,6 +126,7 @@ export const ReminderTokenPicker: React.FC<Props> = ({
     label: customLabel.trim() || 'Preview',
     color: customColor,
     iconKey: customIcon,
+    isCustom: true,
   };
 
   return (

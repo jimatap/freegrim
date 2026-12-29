@@ -335,7 +335,7 @@ export const NightOrderModal: React.FC<Props> = ({
   };
 
   const targetPromptsThisNight = notices
-    .filter((n) => n.kind === 'prompt' && n.targetId === targetPlayerId && n.night === dayNumber)
+    .filter((n) => n.targetId === targetPlayerId && n.night === dayNumber)
     .slice(-3)
     .reverse();
   const playerMap = new Map(players.map((p) => [p.id, p]));

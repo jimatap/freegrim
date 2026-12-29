@@ -190,26 +190,43 @@ func TestAddAndRemoveVisualReminderToken(t *testing.T) {
 		t.Fatalf("expected 1 reminder, got %d", len(r.State.Players[1].Reminders))
 	}
 	rem := r.State.Players[1].Reminders[0]
-	if rem.Label != "Shielded" || rem.Color != "#24629c" || rem.IconKey != "shield" || rem.RoleID != "friar" {
+	if rem.Label != "Shielded" || rem.Color != "#24629c" || rem.IconKey != "shield" || rem.RoleID != "friar" || rem.IsCustom {
 		t.Fatalf("unexpected reminder token metadata: %+v", rem)
+	}
+
+	// Storyteller adds a custom reminder token.
+	sendAction(r, st, ActionMessage{
+		Type:     "add_reminder",
+		TargetID: "p1",
+		Label:    "Custom Note",
+		Color:    "#b01c24",
+		IconKey:  "feather",
+		IsCustom: true,
+	})
+	if len(r.State.Players[1].Reminders) != 2 {
+		t.Fatalf("expected 2 reminders, got %d", len(r.State.Players[1].Reminders))
+	}
+	customRem := r.State.Players[1].Reminders[1]
+	if !customRem.IsCustom || customRem.Label != "Custom Note" {
+		t.Fatalf("expected custom reminder token with IsCustom=true, got %+v", customRem)
 	}
 
 	// Privacy check: seated player does not see Storyteller reminders; ST does.
 	if len(r.State.ViewFor("p1", false).Players[1].Reminders) != 0 {
 		t.Fatalf("seated player must not see storyteller reminders")
 	}
-	if len(r.State.ViewFor("st", true).Players[1].Reminders) != 1 {
-		t.Fatalf("storyteller must see reminder token")
+	if len(r.State.ViewFor("st", true).Players[1].Reminders) != 2 {
+		t.Fatalf("storyteller must see reminder tokens")
 	}
 
-	// Storyteller removes the reminder.
+	// Storyteller removes the first reminder.
 	sendAction(r, st, ActionMessage{
 		Type:       "remove_reminder",
 		TargetID:   "p1",
 		ReminderID: rem.ID,
 	})
-	if len(r.State.Players[1].Reminders) != 0 {
-		t.Fatalf("expected reminder to be removed")
+	if len(r.State.Players[1].Reminders) != 1 || r.State.Players[1].Reminders[0].ID != customRem.ID {
+		t.Fatalf("expected first reminder to be removed")
 	}
 }
 
@@ -796,8 +813,8 @@ func TestClearGrimoireResetsRoundStateAndKeepsSeats(t *testing.T) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	if r.State.Phase != "day" || r.State.DayNumber != 1 {
-		t.Fatalf("expected day 1 after clear, got %s %d", r.State.Phase, r.State.DayNumber)
+	if r.State.Phase != "day" || r.State.DayNumber != 0 {
+		t.Fatalf("expected day 0 after clear, got %s %d", r.State.Phase, r.State.DayNumber)
 	}
 	if r.State.GrimRevealed || r.State.Winner != "" || r.State.Nomination != nil {
 		t.Fatalf("expected reveal/winner/nomination cleared")
@@ -1685,5 +1702,122 @@ func TestPlatformMythMechanics(t *testing.T) {
 	relayed := r.State.Whispers[len(r.State.Whispers)-1]
 	if !relayed.IsPublic || relayed.SenderName != "Alice (relayed)" || relayed.Body != "I nominate Bob!" {
 		t.Fatalf("unexpected relayed message: %+v", relayed)
+	}
+}
+
+func drainClientEvents(c *Client) []string {
+	var types []string
+	for {
+		select {
+		case raw := <-c.Send:
+			var msg struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &msg); err == nil && msg.Type != "" {
+				types = append(types, msg.Type)
+			}
+		default:
+			return types
+		}
+	}
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func TestVoiceIdleWarningExtendAndDisconnect(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "IDLE01",
+		HostUserID: "st1",
+		HostName:   "Storyteller",
+		Phase:      "day",
+		Players:    []*Player{},
+	}, nil)
+
+	st := &Client{ID: "st1", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 32)}
+	p1 := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 32)}
+	r.AddClient(st)
+	r.AddClient(p1)
+	drainClientEvents(st)
+	drainClientEvents(p1)
+
+	disconnectCh := make(chan []string, 2)
+	r.SetVoiceDisconnectRoomHook(func(gameCode string, activeSubrooms []string) {
+		if gameCode == "IDLE01" {
+			disconnectCh <- activeSubrooms
+		}
+	})
+
+	// 1. With no one in voice, idle check does nothing.
+	r.SetLastActivity(time.Now().Add(-35 * time.Minute))
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected no voice idle action when nobody is in voice, got %q", res)
+	}
+
+	// 2. Player joins voice -> idle for 26 minutes -> warning sent once.
+	sendAction(r, p1, ActionMessage{Type: "set_voice_room", RoomID: "town-square"})
+	drainClientEvents(p1)
+	r.SetLastActivity(time.Now().Add(-26 * time.Minute))
+
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "warned" {
+		t.Fatalf("expected warned at 26m idle, got %q", res)
+	}
+	if evs := drainClientEvents(p1); !containsString(evs, "voice_idle_warning") {
+		t.Fatalf("expected voice_idle_warning event, got %v", evs)
+	}
+	// Second check during grace window does not re-warn.
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected no duplicate warning, got %q", res)
+	}
+
+	// 3. Any user can extend by 30 minutes, dismissing warning for everyone.
+	sendAction(r, p1, ActionMessage{Type: "extend_voice_session"})
+	if evs := drainClientEvents(st); !containsString(evs, "voice_idle_extended") {
+		t.Fatalf("expected voice_idle_extended broadcast to other clients, got %v", evs)
+	}
+	drainClientEvents(p1)
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected idle timer to be reset after extend, got %q", res)
+	}
+
+	// 4. Leaving voice does not extend another player's idle timer.
+	sendAction(r, st, ActionMessage{Type: "set_voice_room", RoomID: "whisper-1"})
+	drainClientEvents(p1)
+	drainClientEvents(st)
+	r.SetLastActivity(time.Now().Add(-27 * time.Minute))
+	sendAction(r, st, ActionMessage{Type: "set_voice_room", RoomID: ""})
+	drainClientEvents(p1)
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "warned" {
+		t.Fatalf("expected leaving voice not to reset idle timer, got %q", res)
+	}
+	drainClientEvents(p1)
+
+	// 5. At 30+ minutes idle, voice disconnects and LiveKit hook fires while table stays intact.
+	r.SetLastActivity(time.Now().Add(-31 * time.Minute))
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "disconnected" {
+		t.Fatalf("expected disconnected at 31m idle, got %q", res)
+	}
+	if evs := drainClientEvents(p1); !containsString(evs, "voice_idle_disconnect") {
+		t.Fatalf("expected voice_idle_disconnect event, got %v", evs)
+	}
+	if len(r.State.VoicePresence) != 0 {
+		t.Fatalf("expected VoicePresence cleared after idle disconnect, got %+v", r.State.VoicePresence)
+	}
+	if len(r.State.Players) != 1 || r.State.Players[0].ID != "p1" {
+		t.Fatalf("expected game table players to remain intact, got %+v", r.State.Players)
+	}
+	select {
+	case subrooms := <-disconnectCh:
+		if !containsString(subrooms, "town-square") {
+			t.Fatalf("expected town-square in disconnected subrooms, got %v", subrooms)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("expected onVoiceDisconnectRoom hook to be invoked")
 	}
 }

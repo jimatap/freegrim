@@ -14,6 +14,7 @@ const userProfileColumns = `
 	COALESCE(table_theme, 'parchment_wax'), COALESCE(token_art_style, 'woodcut'), COALESCE(avatar_url, ''),
 	COALESCE(wax_seal_color, 'crimson'), COALESCE(speaking_color, 'amber'),
 	COALESCE(nameplate_theme, 'none'), COALESCE(nameplate_style, 'halo'), table_visibility, keybinds,
+	COALESCE(compact_script_drawer, FALSE),
 	role, plan_tier, subscription_status,
 	COALESCE(email_verified, FALSE), (patreon_user_id IS NOT NULL), COALESCE(patreon_tier, 'none'), COALESCE(gratis_tier, 'none')
 `
@@ -34,9 +35,10 @@ type userRow struct {
 	SpeakingColor      string
 	NameplateTheme     string
 	NameplateStyle     string
-	TableVisibilityRaw []byte
-	KeybindsRaw        []byte
-	Role               string
+	TableVisibilityRaw  []byte
+	KeybindsRaw         []byte
+	CompactScriptDrawer bool
+	Role                string
 	PlanTier           string
 	SubscriptionStatus string
 	EmailVerified      bool
@@ -53,6 +55,7 @@ func scanUserRow(row pgx.Row) (userRow, error) {
 		&u.TableTheme, &u.TokenArtStyle, &u.AvatarURL,
 		&u.WaxSealColor, &u.SpeakingColor,
 		&u.NameplateTheme, &u.NameplateStyle, &u.TableVisibilityRaw, &u.KeybindsRaw,
+		&u.CompactScriptDrawer,
 		&u.Role, &u.PlanTier, &u.SubscriptionStatus,
 		&u.EmailVerified, &u.PatreonLinked, &u.PatreonTier, &u.GratisTier,
 	)
@@ -88,5 +91,6 @@ func (u userRow) toUserResponse(viewAs string) userResponse {
 	resp.NameplateStyle = normalizeNameplateStyle(u.NameplateStyle)
 	resp.TableVisibility = parseTableVisibility(u.TableVisibilityRaw)
 	resp.Keybinds = parseKeybinds(u.KeybindsRaw)
+	resp.CompactScriptDrawer = u.CompactScriptDrawer
 	return resp
 }

@@ -110,6 +110,7 @@ export const api = {
     nameplateStyle?: NameplateStyleId;
     tableVisibility?: TableVisibility;
     keybinds?: Record<string, string>;
+    compactScriptDrawer?: boolean;
   }) => {
     const res = await apiFetch<{ token: string; user: UserSession }>('/api/auth/me', {
       method: 'PATCH',
@@ -117,6 +118,23 @@ export const api = {
     });
     setStoredToken(res.token);
     return res;
+  },
+
+  uploadAvatar: async (file: Blob, filename = 'avatar.webp'): Promise<{ avatarUrl: string }> => {
+    const token = getStoredToken();
+    const formData = new FormData();
+    formData.append('file', file, filename);
+    const res = await fetch('/api/auth/me/avatar', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: formData,
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return data as { avatarUrl: string };
   },
 
   verifyEmail: (token: string) =>
@@ -332,5 +350,17 @@ export function wsGameUrl(
   if (coHostToken) params.set('cost', coHostToken);
   if (playerId) params.set('playerId', playerId);
   if (pronouns) params.set('pronouns', pronouns);
+  try {
+    const npTheme = localStorage.getItem('wt_nameplate_theme');
+    const npStyle = localStorage.getItem('wt_nameplate_style');
+    const localAvatar = localStorage.getItem('wt_avatar_url');
+    if (npTheme && npTheme !== 'none') params.set('nameplateTheme', npTheme);
+    if (npStyle) params.set('nameplateStyle', npStyle);
+    if (localAvatar && localAvatar.startsWith('/images/avatars/')) {
+      params.set('avatarUrl', localAvatar);
+    }
+  } catch {
+    // ignore storage errors
+  }
   return `${proto}//${window.location.host}/ws/games/${encodeURIComponent(code)}?${params.toString()}`;
 }

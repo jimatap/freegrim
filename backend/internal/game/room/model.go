@@ -7,11 +7,12 @@ import (
 )
 
 type ReminderToken struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Color   string `json:"color"`
-	IconKey string `json:"iconKey,omitempty"`
-	RoleID  string `json:"roleId,omitempty"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Color    string `json:"color"`
+	IconKey  string `json:"iconKey,omitempty"`
+	RoleID   string `json:"roleId,omitempty"`
+	IsCustom bool   `json:"isCustom,omitempty"`
 }
 
 type Player struct {
@@ -50,6 +51,16 @@ type WhisperMessage struct {
 	IsPublic     bool     `json:"isPublic,omitempty"`
 	Body         string   `json:"body"`
 	Timestamp    int64    `json:"timestamp"`
+}
+
+// WhisperPulse is a privacy-safe visual signal broadcast to everyone at the table
+// when two seated neighbors exchange a private whisper (zero message text exposed).
+type WhisperPulse struct {
+	ID         string  `json:"id"`
+	FromSeatID string  `json:"fromSeatId"`
+	ToSeatID   string  `json:"toSeatId"`
+	Scale      float64 `json:"scale"`
+	Timestamp  int64   `json:"timestamp"`
 }
 
 type Spectator struct {
@@ -212,7 +223,7 @@ type TableVisibility struct {
 
 func DefaultTableVisibility() TableVisibility {
 	return TableVisibility{
-		ShowVoteHistory:          true,
+		ShowVoteHistory:          false,
 		ShowVoterNames:           true,
 		HideNightDeathsUntilDawn: true,
 		ShowNightOrder:           true,
@@ -238,6 +249,7 @@ type State struct {
 	Players             []*Player            `json:"players"`
 	Spectators          []*Spectator         `json:"spectators,omitempty"`
 	Whispers            []WhisperMessage     `json:"whispers,omitempty"`
+	WhisperPulses       []WhisperPulse       `json:"whisperPulses,omitempty"`
 	SpectatorChat       []SpectatorMessage   `json:"spectatorChat,omitempty"`
 	Notices             []PlayerNotice       `json:"notices,omitempty"`
 	StorytellerPings    []StorytellerPing    `json:"storytellerPings,omitempty"`
@@ -470,6 +482,19 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			}
 		}
 		cp.Whispers = visible
+	}
+	// Expose recent neighbor-to-neighbor whisper pulses to everyone (Day & Night) with zero message text.
+	if len(s.WhisperPulses) > 0 {
+		cutoff := time.Now().UnixMilli() - 12000
+		recent := make([]WhisperPulse, 0, len(s.WhisperPulses))
+		for _, wp := range s.WhisperPulses {
+			if wp.Timestamp >= cutoff {
+				recent = append(recent, wp)
+			}
+		}
+		if len(recent) > 0 {
+			cp.WhisperPulses = recent
+		}
 	}
 	// Filter private Storyteller notices: Storytellers and Spectators see all;
 	// seated players only ever see notices addressed to them.

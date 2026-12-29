@@ -8,6 +8,7 @@ import {
   Download,
   Feather,
   FolderOpen,
+  KeyRound,
   Link2,
   Lock,
   Plus,
@@ -23,6 +24,7 @@ import {
 import { MAX_SCRIPT_BYTES, api } from '../api/client';
 import { parseScriptJson, toParlorSpec } from '../utils/parlorspec';
 import { ConfirmModal, type ConfirmConfig } from '../components/ConfirmModal';
+import { HelpTip } from '../components/HelpTip';
 import {
   ICON_CATEGORIES,
   TOKEN_ICON_LIBRARY,
@@ -54,6 +56,7 @@ interface Props {
   user: UserSession | null;
   initialScriptId?: string;
   onBack: () => void;
+  onOpenSignIn?: (mode?: 'login' | 'register') => void;
 }
 
 interface ChatTurn {
@@ -264,7 +267,7 @@ function makeNewRole(team: TeamType, count: number): Role {
   };
 }
 
-export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBack }) => {
+export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBack, onOpenSignIn }) => {
   const tokenArtStyle = useTokenArtStyle();
   const [script, setScript] = useState<Script>(() => createStarterScript());
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
@@ -684,7 +687,11 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
     setError('');
     setNotice('');
     if (!user || user.isGuest) {
-      setError('Sign in on the Lobby to save scripts to your account, or use Download .json anytime.');
+      if (onOpenSignIn) {
+        onOpenSignIn('login');
+        return;
+      }
+      setError('Sign in to save scripts to your account, or use Download .json anytime.');
       return;
     }
     if (!script.name.trim()) {
@@ -1080,6 +1087,16 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
             <Save size={14} /> {busy ? 'Saving...' : 'Save to Library'}
             <SupporterBadge tier="inner_circle" locked={!isSubscriber} compact />
           </button>
+
+          {(!user || user.isGuest) && onOpenSignIn && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onOpenSignIn('login')}
+            >
+              <KeyRound size={14} /> Sign In
+            </button>
+          )}
         </div>
       </header>
 
@@ -1198,8 +1215,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
             Difficulty
+            <HelpTip
+              label="Difficulty"
+              title="Script Difficulty"
+              text="A complexity guide shown to players in the Lobby and Script Reference so groups know what to expect."
+            />
           </label>
           <select
             className="input"
@@ -1215,8 +1237,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
             Host / Storyteller Title
+            <HelpTip
+              label="Host / Storyteller Title"
+              title="Custom Host Title"
+              text="Optional flavor title shown for the host at the table (e.g. Narrator, Archivist, Gamemaster). Leave blank to use Storyteller."
+            />
           </label>
           <input
             className="input"
@@ -1227,8 +1254,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
             Seal Accent Color
+            <HelpTip
+              label="Seal Accent Color"
+              title="Seal Accent Color"
+              text="The wax-seal highlight color used for this script's card, header trim, and visual accents."
+            />
           </label>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', height: '38px' }}>
             {ACCENT_SWATCHES.map((hex) => (
@@ -1280,14 +1312,21 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
         {/* Collapsible Script-Level Status Effects (optional progressive disclosure) */}
         <div style={{ gridColumn: '1 / -1', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.55rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
-              onClick={() => setShowStatusesEditor((v) => !v)}
-            >
-              {showStatusesEditor ? 'Hide' : 'Customize'} Script Status Effects ({(script.statuses || []).length})
-            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                onClick={() => setShowStatusesEditor((v) => !v)}
+              >
+                {showStatusesEditor ? 'Hide' : 'Customize'} Script Status Effects ({(script.statuses || []).length})
+              </button>
+              <HelpTip
+                label="Script Status Effects"
+                title="Script Status Effects"
+                text="Optional custom status tokens (such as Cursed or Hexed) that replace the universal Status tab tokens (Drunk, Poisoned, Protected, etc.) when this script is played."
+              />
+            </div>
             <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
               Optional: overrides the default Status tab tokens (Drunk, Poisoned, Protected, etc.) when this script is played.
             </span>
@@ -1394,8 +1433,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 className="display-title" style={{ margin: 0, fontSize: '0.96rem' }}>
+            <h2 className="display-title" style={{ margin: 0, fontSize: '0.96rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
               Roles ({script.roles.length})
+              <HelpTip
+                label="Role Roster"
+                title="Role Roster"
+                text="All characters and modifiers in this script, grouped by team. Use the up/down arrows to change their display order on the Script Reference sheet."
+              />
             </h2>
             <button
               type="button"
@@ -1666,12 +1710,22 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                     onChange={(e) => updateRole(selectedIdx, { setup: e.target.checked })}
                   />
                   Modifies setup
+                  <HelpTip
+                    label="Modifies setup"
+                    title="Modifies Setup"
+                    text="Check this if the role changes which tokens go into the starting bag (for example, adding extra Strangers or swapping roles during setup). Displays a Setup badge."
+                  />
                 </label>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.32rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.32rem' }}>
                   Alignment &amp; Team
+                  <HelpTip
+                    label="Alignment and Team"
+                    title="Alignment & Team"
+                    text="Sets the role's faction and token color: Citizens (Good powers), Strangers (Good with drawbacks), Accomplices (Evil helpers), Fiends (Evil leaders), Wanderers (drop-in guests), and Myths (table-wide rules or variants)."
+                  />
                 </label>
                 <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                   {TEAMS.map((t) => {
@@ -1697,7 +1751,14 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                 </div>
                 {selectedRole.team === 'myth' && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.45rem' }}>
-                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Modifier Type:</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                      Modifier Type:
+                      <HelpTip
+                        label="Modifier Type"
+                        title="Modifier Type"
+                        text="Table Rules add optional mechanics the Storyteller can toggle on or off. Table Variants alter core win conditions or game structure."
+                      />
+                    </span>
                     <button
                       type="button"
                       className={`btn btn-sm ${(selectedRole.subtype || 'rule') === 'rule' ? 'btn-primary' : ''}`}
@@ -1720,8 +1781,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
 
               {/* Ability */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.28rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.28rem' }}>
                   Ability Text
+                  <HelpTip
+                    label="Ability Text"
+                    title="Ability Text"
+                    text="The power description shown on the Script Reference sheet and player tokens. Use 'Each night*' (with an asterisk) when a power skips the first night."
+                  />
                 </label>
                 <textarea
                   className="input serif-body"
@@ -1737,8 +1803,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '0.85rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <label style={{ fontSize: '0.76rem', fontWeight: 600, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', fontWeight: 600, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                       Token Icon ({filteredIcons.length})
+                      <HelpTip
+                        label="Token Icon"
+                        title="Token Icon"
+                        text="Choose the emblem stamped onto this role's token. Icons marked with a gold dot match roles in your saved library so you can reuse them with one click."
+                      />
                     </label>
                     {libraryScripts.length > 0 && (
                       <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
@@ -2014,8 +2085,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               {/* Night Order & Reminder Tokens */}
               <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                  <span style={{ fontSize: '0.74rem', fontWeight: 600, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', fontSize: '0.74rem', fontWeight: 600, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                     Night Order &amp; Guided Prompts
+                    <HelpTip
+                      label="Night Order and Guided Prompts"
+                      title="Night Order & Guided Prompts"
+                      text="Controls when this role wakes during Night and lets the Storyteller send interactive prompts (such as picking players, Yes/No answers, or a Grimoire peek) straight from the Night Sheet."
+                    />
                   </span>
                   {(selectedRole.firstNight > 0 || selectedRole.otherNight > 0) && (
                     <button
@@ -2045,8 +2121,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.24rem' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.24rem' }}>
                       First Night Order (0 = sleeps)
+                      <HelpTip
+                        label="First Night Order"
+                        title="First Night Order"
+                        text="Lower positive numbers wake earlier on Night 1 (for example, 8 wakes before 25). Leave at 0 if this role sleeps on the first night."
+                      />
                     </label>
                     <input
                       type="number"
@@ -2137,8 +2218,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.24rem' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.24rem' }}>
                       Other Nights Order (0 = sleeps)
+                      <HelpTip
+                        label="Other Nights Order"
+                        title="Other Nights Order"
+                        text="Lower positive numbers wake earlier on Night 2 and onward. Leave at 0 if this role never wakes after Night 1."
+                      />
                     </label>
                     <input
                       type="number"
@@ -2231,8 +2317,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
                   Reminder Tokens
+                  <HelpTip
+                    label="Reminder Tokens"
+                    title="Reminder Tokens"
+                    text="Small marker tokens the Storyteller places on seats in the Grimoire to track ongoing effects from this role (such as Poisoned, Protected, or Decoy)."
+                  />
                 </label>
                 <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
                   {(selectedRole.reminders || []).map((rem) => (
@@ -2300,8 +2391,13 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 className="display-title" style={{ margin: 0, fontSize: '0.92rem', color: '#e6cfa3' }}>
+              <h3 className="display-title" style={{ margin: 0, fontSize: '0.92rem', color: '#e6cfa3', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                 Script Jinxes ({(script.jinxes || []).length})
+                <HelpTip
+                  label="Script Jinxes"
+                  title="Script Jinxes"
+                  text="Special ruling notes that clarify edge-case interactions when two specific roles appear together on the same script."
+                />
               </h3>
               <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                 Special rules when two roles share a script
@@ -2422,6 +2518,11 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               <h2 className="display-title" style={{ margin: 0, fontSize: '0.98rem' }}>
                 Script Forge
               </h2>
+              <HelpTip
+                label="Script Forge"
+                title="Script Forge"
+                text="An AI co-designer that can invent roles, balance night orders, and refine your script. Proposals preview before you click Apply, with one-click Undo."
+              />
               <SupporterBadge tier="inner_circle" locked={!isSubscriber} />
             </div>
             {undoSnapshot && (
@@ -2480,8 +2581,18 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               >
                 Included with the <strong>Supporter ($4/mo)</strong> Patreon membership.
               </div>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onBack}>
-                {user && !user.isGuest ? 'Upgrade on Lobby via Patreon' : 'Sign In on Lobby'}
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  if ((!user || user.isGuest) && onOpenSignIn) {
+                    onOpenSignIn('login');
+                  } else {
+                    onBack();
+                  }
+                }}
+              >
+                {user && !user.isGuest ? 'Upgrade on Lobby via Patreon' : 'Sign In'}
               </button>
             </div>
           ) : (

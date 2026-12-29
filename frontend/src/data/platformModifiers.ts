@@ -80,7 +80,7 @@ export const PLATFORM_MODIFIERS: Role[] = [
     otherNightReminder: '',
     reminders: [],
     setup: false,
-    iconKey: 'star',
+    iconKey: 'coin_heads',
   },
 
   // Table Variants (optional gameplay twists)

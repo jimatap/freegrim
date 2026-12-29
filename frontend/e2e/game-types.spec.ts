@@ -302,9 +302,9 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       // While still Night 1, Bram does NOT see Alice as dead (masked until Dawn)
       await expect(p2Page.getByText('4 living · 4 seated')).toBeVisible();
 
-      // 6. Dawn (Day 2): Alice's death is now revealed to players with Ghost Vote available
+      // 6. Dawn (Day 1): Alice's death is now revealed to players with Ghost Vote available
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
-      await expect(p2Page.getByText('Day 2', { exact: true })).toBeVisible();
+      await expect(p2Page.getByText('Day 1', { exact: true })).toBeVisible();
       await expect(p2Page.getByText('3 living · 4 seated')).toBeVisible();
 
       // 7. Nomination & Dead/Ghost Vote by Alice
@@ -337,10 +337,10 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await closeSeatModal(stPage);
       await expect(p1Page.getByText('Night Spark').first()).toBeVisible();
 
-      // 9. Clear Whole Grimoire resets cleanly back to Day 1
+      // 9. Clear Whole Grimoire resets cleanly back to Day 0
       await clickStorytellerMenu(stPage, 'Game', /Clear Whole Grimoire/i);
       await stPage.locator('.modal-panel').getByRole('button', { name: /^Clear Grimoire$/i }).click();
-      await expect(stPage.getByText('Day 1', { exact: true })).toBeVisible();
+      await expect(stPage.getByText('Day 0', { exact: true })).toBeVisible();
       await expect(p2Page.getByText('4 living · 4 seated')).toBeVisible();
     } finally {
       if (scriptName) await deleteUploadedScript(stPage, scriptName);

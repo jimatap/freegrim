@@ -467,6 +467,42 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			dirty = true
 		}
 
+	case "set_nameplate":
+		// Free Pride & Heritage nameplate theme/style: any player (including guests) may update their own seat.
+		if msg.TargetID != "" && msg.TargetID != c.ID {
+			break
+		}
+		theme := normalizeNameplateTheme(msg.NameplateTheme)
+		style := normalizeNameplateStyle(msg.NameplateStyle)
+		c.NameplateTheme = theme
+		c.NameplateStyle = style
+		if p := r.findPlayer(c.ID); p != nil {
+			p.NameplateTheme = theme
+			p.NameplateStyle = style
+			dirty = true
+		}
+
+	case "set_avatar":
+		// Free built-in portraits: any player, Storyteller, or guest may pick one of the 16 base avatars or clear to initials.
+		if msg.TargetID != "" && msg.TargetID != c.ID {
+			break
+		}
+		avatar := normalizeBaseAvatarURL(msg.AvatarURL)
+		c.AvatarURL = avatar
+		if p := r.findPlayer(c.ID); p != nil {
+			p.AvatarURL = avatar
+			dirty = true
+		}
+		if c.IsStoryteller {
+			if r.State.CoHost != nil && r.State.CoHost.ID == c.ID {
+				r.State.CoHost.AvatarURL = avatar
+				dirty = true
+			} else if r.State.HostUserID == "" || r.State.HostUserID == c.ID {
+				r.State.HostAvatarURL = avatar
+				dirty = true
+			}
+		}
+
 	case "set_visibility":
 		if c.IsStoryteller && msg.Visibility != nil {
 			vis := *msg.Visibility

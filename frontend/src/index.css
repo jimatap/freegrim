@@ -958,6 +958,27 @@ button {
   animation: celestialMoonPulse 4.8s ease-in-out infinite;
 }
 
+/* Corner overlays (Storyteller portrait & Active Myths): stay above circle on desktop,
+   backgrounded behind seats on tablet/iPad until hovered or focused. */
+.wt-corner-overlay {
+  z-index: 25;
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+@media (max-width: 1180px) {
+  .wt-corner-overlay {
+    z-index: 2;
+    opacity: 0.45;
+  }
+
+  .wt-corner-overlay:hover,
+  .wt-corner-overlay:focus-within {
+    z-index: 35;
+    opacity: 1;
+  }
+}
+
 .wt-center-aura {
   animation: candleBreathe 4.6s ease-in-out infinite;
 }
