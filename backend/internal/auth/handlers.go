@@ -61,7 +61,7 @@ type TableVisibility struct {
 
 func DefaultTableVisibility() TableVisibility {
 	return TableVisibility{
-		ShowVoteHistory:          true,
+		ShowVoteHistory:          false,
 		ShowVoterNames:           true,
 		HideNightDeathsUntilDawn: true,
 		ShowNightOrder:           true,
@@ -140,9 +140,10 @@ type userResponse struct {
 	SpeakingColor      string            `json:"speakingColor"`
 	NameplateTheme     string            `json:"nameplateTheme"`
 	NameplateStyle     string            `json:"nameplateStyle"`
-	TableVisibility    TableVisibility   `json:"tableVisibility"`
-	Keybinds           map[string]string `json:"keybinds,omitempty"`
-	Role               string `json:"role"`
+	TableVisibility     TableVisibility   `json:"tableVisibility"`
+	Keybinds            map[string]string `json:"keybinds,omitempty"`
+	CompactScriptDrawer bool              `json:"compactScriptDrawer"`
+	Role                string            `json:"role"`
 	PlanTier           string `json:"planTier"`
 	SubscriptionStatus string `json:"subscriptionStatus"`
 	IsGuest            bool   `json:"isGuest"`
@@ -438,8 +439,9 @@ type updateProfileRequest struct {
 	SpeakingColor     *string           `json:"speakingColor"`
 	NameplateTheme    *string           `json:"nameplateTheme"`
 	NameplateStyle    *string           `json:"nameplateStyle"`
-	TableVisibility   *TableVisibility  `json:"tableVisibility"`
-	Keybinds          map[string]string `json:"keybinds"`
+	TableVisibility     *TableVisibility  `json:"tableVisibility"`
+	Keybinds            map[string]string `json:"keybinds"`
+	CompactScriptDrawer *bool             `json:"compactScriptDrawer"`
 }
 
 func normalizePttKey(k string) string {
@@ -499,10 +501,37 @@ func normalizeTableTheme(t string, hasPro bool) string {
 
 const maxAvatarDataURLLen = 120000
 
+var baseAvatarPaths = map[string]bool{
+	"/images/avatars/fox_lantern.webp":      true,
+	"/images/avatars/owl_keys.webp":         true,
+	"/images/avatars/black_cat_glass.webp":  true,
+	"/images/avatars/raven_seal.webp":       true,
+	"/images/avatars/badger_watchman.webp":  true,
+	"/images/avatars/squirrel_scroll.webp":  true,
+	"/images/avatars/hound_alchemist.webp":  true,
+	"/images/avatars/hourglass_seal.webp":   true,
+	"/images/avatars/stag_mist.webp":        true,
+	"/images/avatars/plague_herbalist.webp": true,
+	"/images/avatars/crow_magnifier.webp":   true,
+	"/images/avatars/tarot_stranger.webp":   true,
+	"/images/avatars/tuxedo_cat_cloak.webp": true,
+	"/images/avatars/wolf_tavern.webp":      true,
+	"/images/avatars/hare_bell.webp":        true,
+	"/images/avatars/toad_vial.webp":        true,
+}
+
+// IsBaseAvatarURL reports whether raw is one of the 16 free built-in illustrated portraits.
+func IsBaseAvatarURL(raw string) bool {
+	return baseAvatarPaths[strings.TrimSpace(raw)]
+}
+
 func validateAvatarURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", nil
+	}
+	if IsBaseAvatarURL(trimmed) || IsHostedAvatarURL(trimmed) {
+		return trimmed, nil
 	}
 	if len(trimmed) > maxAvatarDataURLLen {
 		return "", errors.New("portrait image is too large; please choose a smaller image")
@@ -520,7 +549,7 @@ func validateAvatarURL(raw string) (string, error) {
 		}
 	}
 	if matchedPrefix == "" {
-		return "", errors.New("portrait must be a JPEG, PNG, or WebP image")
+		return "", errors.New("portrait must be a built-in avatar or a JPEG, PNG, or WebP image")
 	}
 	encoded := trimmed[len(matchedPrefix):]
 	if len(encoded) == 0 {
@@ -532,15 +561,24 @@ func validateAvatarURL(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func normalizeAvatarURL(raw string, hasPro bool) string {
+// NormalizeAvatarURL returns raw if it is a free built-in portrait, or a valid custom upload when hasPro is true.
+func NormalizeAvatarURL(raw string, hasPro bool) string {
+	trimmed := strings.TrimSpace(raw)
+	if IsBaseAvatarURL(trimmed) {
+		return trimmed
+	}
 	if !hasPro {
 		return ""
 	}
-	cleaned, err := validateAvatarURL(raw)
+	cleaned, err := validateAvatarURL(trimmed)
 	if err != nil {
 		return ""
 	}
 	return cleaned
+}
+
+func normalizeAvatarURL(raw string, hasPro bool) string {
+	return NormalizeAvatarURL(raw, hasPro)
 }
 
 func parseWaxSealColor(c string) (string, bool) {
@@ -656,6 +694,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	curNameplateStyle := u.NameplateStyle
 	curVisibilityRaw := u.TableVisibilityRaw
 	curKeybindsRaw := u.KeybindsRaw
+	curCompactScriptDrawer := u.CompactScriptDrawer
 	role := u.Role
 	planTier := u.PlanTier
 	subscriptionStatus := u.SubscriptionStatus
@@ -728,8 +767,8 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": avatarErr.Error()})
 			return
 		}
-		if cleanedAvatar != "" && !hasPro {
-			c.JSON(http.StatusForbidden, gin.H{"error": "custom portraits require a Supporter ($4/mo) Patreon membership"})
+		if cleanedAvatar != "" && !IsBaseAvatarURL(cleanedAvatar) && !hasPro {
+			c.JSON(http.StatusForbidden, gin.H{"error": "custom uploaded portraits require a Supporter ($4/mo) Patreon membership"})
 			return
 		}
 		nextAvatar = cleanedAvatar
@@ -813,11 +852,16 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
+	nextCompactScriptDrawer := curCompactScriptDrawer
+	if req.CompactScriptDrawer != nil {
+		nextCompactScriptDrawer = *req.CompactScriptDrawer
+	}
+
 	_, err = h.pool.Exec(c.Request.Context(), `
 		UPDATE users
-		SET display_name = $2, pronouns = $3, ptt_key = $4, nomination_pointer = $5, pointer_preference = $6, table_theme = $7, token_art_style = $8, avatar_url = $9, wax_seal_color = $10, speaking_color = $11, nameplate_theme = $12, nameplate_style = $13, table_visibility = $14, keybinds = $15, updated_at = NOW()
+		SET display_name = $2, pronouns = $3, ptt_key = $4, nomination_pointer = $5, pointer_preference = $6, table_theme = $7, token_art_style = $8, avatar_url = $9, wax_seal_color = $10, speaking_color = $11, nameplate_theme = $12, nameplate_style = $13, table_visibility = $14, keybinds = $15, compact_script_drawer = $16, updated_at = NOW()
 		WHERE id = $1
-	`, claims.UserID, nextName, nextPronouns, nextPttKey, nextPointer, nextPointerPref, storedTheme, nextTokenArtStyle, nextAvatar, storedWaxSeal, storedSpeakingColor, nextNameplateTheme, nextNameplateStyle, nextVisibilityJSON, nextKeybindsJSON)
+	`, claims.UserID, nextName, nextPronouns, nextPttKey, nextPointer, nextPointerPref, storedTheme, nextTokenArtStyle, nextAvatar, storedWaxSeal, storedSpeakingColor, nextNameplateTheme, nextNameplateStyle, nextVisibilityJSON, nextKeybindsJSON, nextCompactScriptDrawer)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
 		return
@@ -866,6 +910,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	resp.NameplateStyle = nextNameplateStyle
 	resp.TableVisibility = nextVisibility
 	resp.Keybinds = nextKeybinds
+	resp.CompactScriptDrawer = nextCompactScriptDrawer
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user":  resp,

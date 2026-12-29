@@ -186,6 +186,7 @@ interface Props {
   /** Compact circular token for the Town Circle vs. slightly larger interactive token for panels/modals. */
   variant?: 'circle' | 'chip';
   size?: number;
+  /** Override whether to display the text label beneath a circle token (defaults to true only for custom tokens). */
   showLabel?: boolean;
   isPrivateNote?: boolean;
   /** Show rich hover tooltip explaining the reminder token (default: true). */
@@ -200,7 +201,7 @@ export const ReminderTokenBadge: React.FC<Props> = ({
   role,
   variant = 'circle',
   size,
-  showLabel = true,
+  showLabel,
   isPrivateNote = false,
   showTooltip = true,
   description,
@@ -211,6 +212,7 @@ export const ReminderTokenBadge: React.FC<Props> = ({
   const removeHint = onRemove ? 'Click to remove from this seat' : undefined;
   const resolvedDescription =
     description?.trim() || role?.reminderDescriptions?.[token.label]?.trim() || undefined;
+  const shouldShowLabel = showLabel ?? Boolean(token.isCustom);
 
   if (variant === 'circle') {
     const discPx = size ?? 26;
@@ -258,7 +260,7 @@ export const ReminderTokenBadge: React.FC<Props> = ({
             style={{ filter: 'drop-shadow(0 1px 0 rgba(255, 248, 232, 0.65))' }}
           />
         </div>
-        {showLabel && (
+        {shouldShowLabel && (
           <span
             style={{
               fontSize: '0.56rem',

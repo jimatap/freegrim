@@ -117,6 +117,8 @@ interface AuthModalProps {
   mode: 'login' | 'register';
   providers: AuthProvidersStatus;
   busy: boolean;
+  error?: string;
+  notice?: string;
   email: string;
   password: string;
   displayName: string;
@@ -136,6 +138,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   mode,
   providers,
   busy,
+  error,
+  notice,
   email,
   password,
   displayName,
@@ -180,10 +184,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </h2>
           {mode === 'register' && activeOAuthProviders.length > 0 && !useMagicLink && (
             <p style={{ margin: '0.25rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              You&apos;ll choose your own table display name before joining; no real name required.
+              You&apos;ll choose your own display name/handle shown to other players; no real name required.
             </p>
           )}
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: '0.55rem 0.72rem',
+              borderRadius: '7px',
+              background: 'rgba(138, 35, 35, 0.25)',
+              border: '1px solid var(--border-wax)',
+              color: '#f2b8ad',
+              fontSize: '0.8rem',
+              lineHeight: 1.4,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {notice && (
+          <div
+            style={{
+              padding: '0.55rem 0.72rem',
+              borderRadius: '7px',
+              background: 'rgba(63, 138, 92, 0.2)',
+              border: '1px solid rgba(118, 185, 139, 0.5)',
+              color: '#c8f0d2',
+              fontSize: '0.8rem',
+              lineHeight: 1.4,
+            }}
+          >
+            {notice}
+          </div>
+        )}
 
         {activeOAuthProviders.length > 0 && !useMagicLink && (
           <>
@@ -230,7 +267,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <form onSubmit={(e) => void handleMagicSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <p className="serif-body" style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
               Enter your email and we&apos;ll send a one-time sign-in link, no password needed.
-              New accounts will pick their table display name after clicking the link.
+              New accounts will pick the display name/handle shown to other players after clicking the link.
             </p>
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
@@ -259,17 +296,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {mode === 'register' && (
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
-                  Display Name
+                  Display Name / Handle
                 </label>
                 <input
                   className="input"
+                  autoComplete="nickname"
                   required
                   minLength={2}
                   maxLength={40}
                   value={displayName}
                   onChange={(e) => onDisplayNameChange(e.target.value)}
-                  placeholder="e.g. Archivist"
+                  placeholder="e.g. Archivist, Clara, Midnight"
                 />
+                <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                  Shown to other players at the table. No real name required, and you can change it anytime.
+                </div>
               </div>
             )}
 
@@ -444,11 +485,12 @@ export const OAuthOnboardingModal: React.FC<OnboardingModalProps> = ({
             htmlFor="oauth-display-name"
             style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}
           >
-            Display Name
+            Display Name / Handle
           </label>
           <input
             id="oauth-display-name"
             className="input"
+            autoComplete="nickname"
             autoFocus
             required
             minLength={2}

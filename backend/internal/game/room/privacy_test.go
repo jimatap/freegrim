@@ -227,8 +227,8 @@ func TestClearGrimoireResetsGameState(t *testing.T) {
 	stClient := &Client{ID: "host1", IsStoryteller: true}
 	room.HandleAction(stClient, []byte(`{"type":"clear_grimoire"}`))
 
-	if room.State.Phase != "day" || room.State.DayNumber != 1 {
-		t.Errorf("expected day 1, got %s %d", room.State.Phase, room.State.DayNumber)
+	if room.State.Phase != "day" || room.State.DayNumber != 0 {
+		t.Errorf("expected day 0, got %s %d", room.State.Phase, room.State.DayNumber)
 	}
 	if room.State.GrimRevealed || room.State.Winner != "" || room.State.Nomination != nil {
 		t.Errorf("expected reveal, winner, and nomination cleared")
@@ -266,17 +266,17 @@ func TestTableVisibilityControls(t *testing.T) {
 		},
 	}, nil)
 
-	// Defaults: all 5 options opted-in.
+	// Defaults: vote history hidden from players by default, other visibility options enabled.
 	def := room.State.EffectiveVisibility()
-	if !def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers {
-		t.Fatalf("expected all visibility defaults to be true, got %+v", def)
+	if def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers {
+		t.Fatalf("unexpected visibility defaults: %+v", def)
 	}
 
 	// Non-Storyteller cannot change visibility.
 	p1 := &Client{ID: "p1", Name: "Alice"}
 	st := &Client{ID: "host1", Name: "Storyteller", IsStoryteller: true}
-	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":false,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false}}`))
-	if !room.State.EffectiveVisibility().ShowVoteHistory {
+	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false}}`))
+	if room.State.EffectiveVisibility().ShowVoteHistory || !room.State.EffectiveVisibility().ShowVoterNames {
 		t.Fatalf("non-storyteller must not be able to update visibility")
 	}
 

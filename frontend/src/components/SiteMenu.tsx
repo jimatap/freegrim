@@ -7,6 +7,7 @@ import {
   Eye,
   Feather,
   Flame,
+  KeyRound,
   Link2,
   LogOut,
   Mail,
@@ -20,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, setStoredToken } from '../api/client';
+import { isBaseAvatarUrl, loadLocalBaseAvatarUrl, saveLocalBaseAvatarUrl } from '../baseAvatars';
 import { useAppConfig } from '../config/appConfig';
 import { resolveKeybinds, saveLocalKeybinds } from '../keybinds';
 import { applyTokenArtStyle, getTokenArtStyle } from '../tokenArt';
@@ -95,6 +97,7 @@ export interface SiteMenuProps {
   onOpenBuildingScripts?: () => void;
   onOpenContact?: () => void;
   onOpenAdmin?: () => void;
+  onOpenSignIn?: () => void;
   onOpenPreferences?: () => void;
   preferencesOpen?: boolean;
   onPreferencesOpenChange?: (open: boolean) => void;
@@ -119,6 +122,7 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({
   onOpenBuildingScripts,
   onOpenContact,
   onOpenAdmin,
+  onOpenSignIn,
   onOpenPreferences,
   preferencesOpen,
   onPreferencesOpenChange,
@@ -197,7 +201,10 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({
           pointerPreference: values.pointerPreference,
           tableTheme: user.hasPro ? values.tableTheme : undefined,
           tokenArtStyle: values.tokenArtStyle,
-          avatarUrl: user.hasPro ? values.avatarUrl : undefined,
+          avatarUrl:
+            user.hasPro || isBaseAvatarUrl(values.avatarUrl) || values.avatarUrl === ''
+              ? values.avatarUrl
+              : undefined,
           waxSealColor: user.hasPro ? values.waxSealColor : undefined,
           speakingColor: user.hasPro ? values.speakingColor : undefined,
           nameplateTheme: values.nameplateTheme,
@@ -216,6 +223,7 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({
       localStorage.setItem('wt_ptt_key', cleanedPttKey);
       localStorage.setItem('wt_nomination_pointer', values.nominationPointer);
       localStorage.setItem('wt_pointer_preference', values.pointerPreference);
+      saveLocalBaseAvatarUrl(values.avatarUrl);
       applyTokenArtStyle(values.tokenArtStyle);
       saveLocalKeybinds(values.keybinds);
       setPrefsOpen(false);
@@ -391,6 +399,21 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({
 
             <div className="nav-menu-sep" />
             <div className="nav-menu-label">Account &amp; Settings</div>
+            {(!user || user.isGuest) && onOpenSignIn && (
+              <button
+                type="button"
+                className="nav-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSignIn();
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <KeyRound size={13} color="#c49852" /> Sign In
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="nav-menu-item"
@@ -621,7 +644,8 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({
               'storyteller',
             tableTheme: user?.tableTheme || 'parchment_wax',
             tokenArtStyle: (user && !user.isGuest ? user.tokenArtStyle : undefined) || getTokenArtStyle(),
-            avatarUrl: user?.avatarUrl || '',
+            avatarUrl:
+              (user && !user.isGuest ? user.avatarUrl : undefined) || loadLocalBaseAvatarUrl(),
             waxSealColor: user?.waxSealColor || 'crimson',
             speakingColor: user?.speakingColor || 'amber',
             nameplateTheme: user?.nameplateTheme || 'none',

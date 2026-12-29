@@ -29,6 +29,14 @@ import {
   WAX_SEAL_COLORS,
 } from '../themes';
 import { DEFAULT_TOKEN_ART_STYLE, TOKEN_ART_STYLES } from '../tokenArt';
+import {
+  getWhisperTrailStyle,
+  saveWhisperTrailStyle,
+  WHISPER_TRAIL_STYLES,
+  type WhisperTrailStyle,
+} from '../whisperTrail';
+import { api } from '../api/client';
+import { BASE_AVATARS, isBaseAvatarUrl } from '../baseAvatars';
 import type { NameplateStyleId, NameplateThemeId, PointerPreference, PointerStyle, Role, SpeakingColorId, TableThemeId, TokenArtStyle, WaxSealColorId } from '../types/game';
 
 export interface UserPreferencesValues {
@@ -39,6 +47,7 @@ export interface UserPreferencesValues {
   pointerPreference: PointerPreference;
   tableTheme: TableThemeId;
   tokenArtStyle: TokenArtStyle;
+  whisperTrailStyle?: WhisperTrailStyle;
   avatarUrl: string;
   waxSealColor: WaxSealColorId;
   speakingColor: SpeakingColorId;
@@ -187,7 +196,13 @@ export const UserPreferencesModal: React.FC<Props> = ({
   const [tokenArtStyle, setTokenArtStyle] = useState<TokenArtStyle>(
     initialValues.tokenArtStyle || DEFAULT_TOKEN_ART_STYLE
   );
-  const [avatarUrl, setAvatarUrl] = useState<string>(hasPro ? initialValues.avatarUrl || '' : '');
+  const [whisperTrailStyle, setWhisperTrailStyle] = useState<WhisperTrailStyle>(() =>
+    initialValues.whisperTrailStyle || getWhisperTrailStyle()
+  );
+  const [avatarUrl, setAvatarUrl] = useState<string>(() => {
+    const val = (initialValues.avatarUrl || '').trim();
+    return val && (hasPro || isBaseAvatarUrl(val)) ? val : '';
+  });
   const [waxSealColor, setWaxSealColor] = useState<WaxSealColorId>(
     hasPro ? initialValues.waxSealColor || DEFAULT_WAX_SEAL_COLOR : DEFAULT_WAX_SEAL_COLOR
   );
@@ -231,7 +246,12 @@ export const UserPreferencesModal: React.FC<Props> = ({
     setPointerPref(initialValues.pointerPreference || 'storyteller');
     setTableTheme(hasPro ? initialValues.tableTheme || DEFAULT_TABLE_THEME : DEFAULT_TABLE_THEME);
     setTokenArtStyle(initialValues.tokenArtStyle || DEFAULT_TOKEN_ART_STYLE);
-    setAvatarUrl(hasPro ? initialValues.avatarUrl || '' : '');
+    setWhisperTrailStyle(initialValues.whisperTrailStyle || getWhisperTrailStyle());
+    setAvatarUrl(
+      initialValues.avatarUrl && (hasPro || isBaseAvatarUrl(initialValues.avatarUrl))
+        ? initialValues.avatarUrl
+        : ''
+    );
     setWaxSealColor(hasPro ? initialValues.waxSealColor || DEFAULT_WAX_SEAL_COLOR : DEFAULT_WAX_SEAL_COLOR);
     setSpeakingColor(hasPro ? initialValues.speakingColor || DEFAULT_SPEAKING_COLOR : DEFAULT_SPEAKING_COLOR);
     setNameplateTheme(initialValues.nameplateTheme || DEFAULT_NAMEPLATE_THEME);
@@ -302,6 +322,42 @@ export const UserPreferencesModal: React.FC<Props> = ({
     onClose();
   };
 
+const MAX_ANIMATED_AVATAR_BYTES = 1024 * 1024; // 1 MB
+
+async function isAnimatedImageFile(file: File): Promise<boolean> {
+  if (file.type === 'image/gif' || /\.gif$/i.test(file.name)) return true;
+  if (file.type === 'image/webp' || /\.webp$/i.test(file.name)) {
+    try {
+      const header = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+      for (let i = 0; i + 4 <= header.length; i++) {
+        if (
+          header[i] === 0x41 && // 'A'
+          header[i + 1] === 0x4e && // 'N'
+          header[i + 2] === 0x49 && // 'I'
+          header[i + 3] === 0x4d // 'M'
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [meta, b64] = dataUrl.split(',');
+  const mimeMatch = /data:([^;]+);base64/.exec(meta || '');
+  const mime = mimeMatch ? mimeMatch[1] : 'image/webp';
+  const binary = atob(b64 || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
   const handlePortraitPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -309,8 +365,30 @@ export const UserPreferencesModal: React.FC<Props> = ({
     setAvatarError(null);
     setAvatarBusy(true);
     try {
-      const processed = await processPortraitFile(file);
-      setAvatarUrl(processed);
+      const animated = await isAnimatedImageFile(file);
+      if (animated) {
+        if (file.size > MAX_ANIMATED_AVATAR_BYTES) {
+          throw new Error('Animated portraits must be 1 MB or smaller. Try a shorter or smaller GIF/WebP.');
+        }
+        const uploaded = await api.uploadAvatar(file, file.name || 'avatar.gif');
+        setAvatarUrl(uploaded.avatarUrl);
+      } else {
+        const processed = await processPortraitFile(file);
+        try {
+          const blob = dataUrlToBlob(processed);
+          const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+          const uploaded = await api.uploadAvatar(blob, `avatar.${ext}`);
+          setAvatarUrl(uploaded.avatarUrl);
+        } catch (uploadErr) {
+          // Fallback to inline data URL only when running without a database in dev mode
+          const msg = uploadErr instanceof Error ? uploadErr.message : '';
+          if (/database unavailable/i.test(msg)) {
+            setAvatarUrl(processed);
+          } else {
+            throw uploadErr;
+          }
+        }
+      }
     } catch (err) {
       setAvatarError(err instanceof Error ? err.message : 'Could not process image.');
     } finally {
@@ -327,6 +405,7 @@ export const UserPreferencesModal: React.FC<Props> = ({
       return;
     }
     const resolvedPtt = pttKey && pttKey !== 'Space' ? pttKey : 'KeyV';
+    saveWhisperTrailStyle(whisperTrailStyle);
     void onSave({
       displayName: trimmedName,
       pronouns: pronouns.trim(),
@@ -335,7 +414,8 @@ export const UserPreferencesModal: React.FC<Props> = ({
       pointerPreference: pointerPref,
       tableTheme: hasPro ? tableTheme : DEFAULT_TABLE_THEME,
       tokenArtStyle,
-      avatarUrl: hasPro ? avatarUrl : '',
+      whisperTrailStyle,
+      avatarUrl: hasPro || isBaseAvatarUrl(avatarUrl) ? avatarUrl : '',
       waxSealColor: hasPro ? waxSealColor : DEFAULT_WAX_SEAL_COLOR,
       speakingColor: hasPro ? speakingColor : DEFAULT_SPEAKING_COLOR,
       nameplateTheme,
@@ -448,17 +528,21 @@ export const UserPreferencesModal: React.FC<Props> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
         <div>
           <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
-            Display Name
+            Display Name / Handle
           </label>
           <input
             className="input"
+            autoComplete="nickname"
             required={!allowEmptyDisplayName}
             minLength={2}
             maxLength={40}
-            placeholder={allowEmptyDisplayName ? 'Optional guest name (e.g. Clara)' : undefined}
+            placeholder={allowEmptyDisplayName ? 'Optional guest name/handle (e.g. Clara)' : undefined}
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
+          <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+            Shown to other players at the table.
+          </div>
         </div>
 
         <div>
@@ -542,7 +626,7 @@ export const UserPreferencesModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Custom Player Portrait (Inner Circle & Storyteller Supporter Perk) */}
+        {/* Player Portrait: 16 Free Illustrated Avatars + Supporter Custom Upload */}
         <div>
           <label
             style={{
@@ -559,61 +643,62 @@ export const UserPreferencesModal: React.FC<Props> = ({
               <ImagePlus size={13} style={{ color: 'var(--accent-brass)' }} />
               Player Portrait
             </span>
-            <SupporterBadge tier="inner_circle" locked={!hasPro} />
+            <span style={{ fontSize: '0.68rem', color: 'var(--accent-brass)', fontWeight: 600 }}>
+              16 Free Illustrated
+            </span>
           </label>
           <div
             style={{
               display: 'flex',
-              alignItems: 'center',
-              gap: '0.75rem',
-              padding: '0.55rem 0.65rem',
+              flexDirection: 'column',
+              gap: '0.65rem',
+              padding: '0.6rem 0.68rem',
               borderRadius: '8px',
               border: '1px solid var(--border-subtle)',
               background: 'var(--bg-elevated)',
-              opacity: hasPro ? 1 : 0.78,
             }}
           >
-            <div
-              className="display-title"
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: '999px',
-                overflow: 'hidden',
-                flexShrink: 0,
-                background: 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
-                border: '1.5px solid var(--border-brass)',
-                color: 'var(--text-primary)',
-                fontSize: '0.95rem',
-                fontWeight: 700,
-                display: 'grid',
-                placeItems: 'center',
-              }}
-            >
-              {hasPro && avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt={displayName || 'Portrait preview'}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                />
-              ) : (
-                getInitials(displayName || '?')
-              )}
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-                Shown on your seat pod when your camera is off. Free accounts show initials.
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div
+                className="display-title"
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: '999px',
+                  overflow: 'hidden',
+                  flexShrink: 0,
+                  background: 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
+                  border: '1.5px solid var(--border-brass)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.95rem',
+                  fontWeight: 700,
+                  display: 'grid',
+                  placeItems: 'center',
+                }}
+              >
+                {avatarUrl && (hasPro || isBaseAvatarUrl(avatarUrl)) ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName || 'Portrait preview'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                ) : (
+                  getInitials(displayName || '?')
+                )}
               </div>
-              <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.42rem', flexWrap: 'wrap' }}>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  style={{ display: 'none' }}
-                  onChange={(e) => void handlePortraitPick(e)}
-                />
-                {hasPro ? (
-                  <>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                  Shown on your seat pod when your camera is off. Pick any of the 16 illustrated portraits free, or upload a custom image or animated GIF (up to 1 MB) with Supporter.
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.42rem', flexWrap: 'wrap' }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handlePortraitPick(e)}
+                  />
+                  {hasPro ? (
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -621,33 +706,81 @@ export const UserPreferencesModal: React.FC<Props> = ({
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <ImagePlus size={12} />
-                      {avatarBusy ? 'Processing…' : avatarUrl ? 'Change Portrait' : 'Upload Portrait'}
+                      {avatarBusy ? 'Processing…' : 'Upload Custom'}
                     </button>
-                    {avatarUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={avatarBusy || busy}
-                        onClick={() => {
-                          setAvatarUrl('');
-                          setAvatarError(null);
-                        }}
-                      >
-                        <Trash2 size={12} /> Remove
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ cursor: 'not-allowed', opacity: 0.85 }}
-                    onClick={() => setLockedPortraitNotice(true)}
-                  >
-                    <Lock size={11} /> Supporter Perk
-                  </button>
-                )}
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ cursor: 'not-allowed', opacity: 0.85 }}
+                      onClick={() => setLockedPortraitNotice(true)}
+                    >
+                      <Lock size={11} /> Upload Custom (Supporter)
+                    </button>
+                  )}
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={avatarBusy || busy}
+                      onClick={() => {
+                        setAvatarUrl('');
+                        setAvatarError(null);
+                      }}
+                    >
+                      <Trash2 size={12} /> Use Initials
+                    </button>
+                  )}
+                </div>
               </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Free illustrated portraits"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
+                gap: '0.38rem',
+              }}
+            >
+              {BASE_AVATARS.map((av) => {
+                const selected = avatarUrl === av.url;
+                return (
+                  <button
+                    key={av.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    title={av.label}
+                    disabled={avatarBusy || busy}
+                    onClick={() => {
+                      setAvatarUrl(av.url);
+                      setAvatarError(null);
+                      setLockedPortraitNotice(false);
+                    }}
+                    style={{
+                      padding: 0,
+                      borderRadius: '999px',
+                      aspectRatio: '1 / 1',
+                      overflow: 'hidden',
+                      border: selected
+                        ? '2px solid var(--accent-brass)'
+                        : '1.5px solid var(--border-subtle)',
+                      boxShadow: selected ? '0 0 0 2px rgba(196, 152, 82, 0.35)' : 'none',
+                      background: 'var(--bg-panel)',
+                      cursor: 'pointer',
+                      transition: 'border-color 0.14s ease, transform 0.12s ease',
+                    }}
+                  >
+                    <img
+                      src={av.url}
+                      alt={av.label}
+                      draggable={false}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                  </button>
+                );
+              })}
             </div>
           </div>
           {avatarError && (
@@ -1267,6 +1400,57 @@ export const UserPreferencesModal: React.FC<Props> = ({
               : 'Follows each table Storyteller\'s pointer. Switch to My Personal Style to always see your own.'}
           </div>
         </div>
+
+        {/* Neighbor Whisper Trail Style (Free for everyone) */}
+        <div>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.4rem',
+              fontSize: '0.78rem',
+              color: 'var(--text-secondary)',
+              marginBottom: '0.38rem',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Sparkles size={13} style={{ color: 'var(--accent-brass)' }} />
+              Neighbor Whisper Trail
+            </span>
+            <span style={{ fontSize: '0.68rem', color: 'var(--accent-brass)', fontWeight: 600 }}>
+              Free
+            </span>
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.38rem' }}>
+            {WHISPER_TRAIL_STYLES.map((opt) => {
+              const active = whisperTrailStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setWhisperTrailStyle(opt.id)}
+                  style={{
+                    padding: '0.46rem 0.48rem',
+                    borderRadius: '7px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                    color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                  }}
+                >
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '0.63rem', color: 'var(--text-muted)', lineHeight: 1.25 }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginTop: '0.32rem', lineHeight: 1.35 }}>
+            Animates between two neighbors whenever they exchange a whisper. Longer whispers travel larger (capped).
+          </div>
+        </div>
           </div>
 
           {/* Right-side Live Appearance Preview */}
@@ -1318,116 +1502,147 @@ export const UserPreferencesModal: React.FC<Props> = ({
 
               <div style={{ minHeight: 118, display: 'grid', placeItems: 'center', width: '100%' }}>
               <div
-                className={usePodOutline ? 'wt-nameplate-shimmer-border' : undefined}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '0.24rem',
-                  padding: '0.32rem 0.55rem 0.36rem',
-                  borderRadius: '18px',
-                  background: usePodOutline && previewNameplate
-                    ? `linear-gradient(180deg, ${previewTheme.swatches.panel}, ${previewTheme.swatches.table}) padding-box, ${previewNameplate.gradient} border-box`
-                    : `linear-gradient(180deg, ${previewTheme.swatches.panel}, ${previewTheme.swatches.table})`,
-                  border: usePodOutline
-                    ? '2px solid transparent'
-                    : `2px solid ${previewSpeaking.hex}`,
-                  boxShadow: usePodOutline && previewNameplate
-                    ? `0 0 12px ${previewNameplate.glow}, 0 4px 12px rgba(0, 0, 0, 0.65)`
-                    : `0 0 14px rgba(${previewSpeaking.rgb}, 0.45), 0 4px 12px rgba(0, 0, 0, 0.65)`,
-                }}
+                className={[
+                  usePodOutline ? 'wt-nameplate-shimmer-border' : '',
+                  'wt-portrait-speaking',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={
+                  {
+                    '--speaking-rgb': previewSpeaking.rgb,
+                    position: 'relative',
+                    width: 106,
+                    height: 106,
+                    borderRadius: '999px',
+                    background: usePodOutline && previewNameplate
+                      ? `radial-gradient(circle at 35% 30%, ${previewTheme.swatches.panel}, ${previewTheme.swatches.table}) padding-box, ${previewNameplate.gradient} border-box`
+                      : `radial-gradient(circle at 35% 30%, ${previewTheme.swatches.panel}, ${previewTheme.swatches.table})`,
+                    border: usePodOutline
+                      ? '3px solid transparent'
+                      : `2.5px solid ${previewSpeaking.bright}`,
+                    boxShadow: `0 0 16px rgba(${previewSpeaking.rgb}, 0.55), 0 6px 14px rgba(0, 0, 0, 0.68)`,
+                  } as React.CSSProperties
+                }
               >
-                <div style={{ position: 'relative' }}>
-                  <div
-                    className="display-title wt-portrait-speaking"
-                    style={
-                      {
-                        '--speaking-rgb': previewSpeaking.rgb,
-                        width: 54,
-                        height: 54,
-                        borderRadius: '999px',
-                        overflow: 'hidden',
-                        background: 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
-                        border: `2px solid ${previewSpeaking.bright}`,
-                        color: 'var(--text-primary)',
-                        fontSize: '0.96rem',
-                        fontWeight: 700,
-                        display: 'grid',
-                        placeItems: 'center',
-                      } as React.CSSProperties
-                    }
-                  >
-                    {hasPro && avatarUrl ? (
-                      <img
-                        src={avatarUrl}
-                        alt={previewDisplayName}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      />
-                    ) : (
-                      getInitials(previewDisplayName)
-                    )}
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      bottom: 2,
-                      right: 2,
-                      width: 10,
-                      height: 10,
-                      borderRadius: '999px',
-                      background: previewSpeaking.hex,
-                      border: '1.5px solid #18120e',
-                    }}
-                  />
-                </div>
-
                 <div
-                  className={`serif-body${useHaloPill ? ' wt-nameplate-shimmer-border' : ''}`}
+                  className="display-title"
                   style={{
                     position: 'relative',
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: '999px',
                     overflow: 'hidden',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    lineHeight: 1.15,
-                    textAlign: 'center',
-                    padding: '0.18rem 0.55rem',
-                    borderRadius: useHaloPill ? '10px' : '8px',
-                    border: '2px solid transparent',
-                    background: useHaloPill && previewNameplate
-                      ? `linear-gradient(180deg, rgba(26, 19, 14, 0.96), rgba(16, 12, 9, 0.98)) padding-box, ${previewNameplate.gradient} border-box`
-                      : useBarPill
-                      ? 'rgba(18, 13, 10, 0.94)'
-                      : 'transparent',
-                    boxShadow: useHaloPill && previewNameplate
-                      ? `0 0 10px ${previewNameplate.glow}, inset 0 1px 0 rgba(255, 255, 255, 0.08)`
-                      : useBarPill && previewNameplate
-                      ? `inset 0 0 0 1px ${previewNameplate.borderTint}`
-                      : undefined,
+                    color: 'var(--text-primary)',
+                    fontSize: '1.25rem',
+                    fontWeight: 700,
+                    display: 'grid',
+                    placeItems: 'center',
+                    paddingBottom: avatarUrl && (hasPro || isBaseAvatarUrl(avatarUrl)) ? 0 : '24%',
                   }}
                 >
-                  {useBarPill && previewNameplate && (
-                    <span
-                      className="wt-nameplate-shimmer-bar"
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        height: 3,
-                        background: previewNameplate.gradient,
-                      }}
+                  {avatarUrl && (hasPro || isBaseAvatarUrl(avatarUrl)) ? (
+                    <img
+                      src={avatarUrl}
+                      alt={previewDisplayName}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
+                  ) : (
+                    getInitials(previewDisplayName)
                   )}
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#efe5d1', whiteSpace: 'nowrap' }}>
-                    {previewDisplayName}
-                  </span>
-                  <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
-                    {previewPronouns}
-                  </span>
+
+                  {!(useHaloPill && previewNameplate) && (
+                  <div
+                    className="serif-body"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      padding: '10px 8px 7px',
+                      background:
+                        'linear-gradient(180deg, rgba(14, 10, 7, 0) 0%, rgba(14, 10, 7, 0.84) 36%, rgba(12, 8, 6, 0.96) 100%)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      lineHeight: 1.08,
+                      textAlign: 'center',
+                    }}
+                  >
+                    {useBarPill && previewNameplate && (
+                      <span
+                        className="wt-nameplate-shimmer-bar"
+                        aria-hidden="true"
+                        style={{
+                          width: '62%',
+                          height: 3,
+                          borderRadius: '999px',
+                          marginBottom: 3,
+                          background: previewNameplate.gradient,
+                        }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        maxWidth: '86%',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#f4e8d2', whiteSpace: 'nowrap' }}>
+                        {previewDisplayName}
+                      </span>
+                      <span style={{ fontSize: '0.6rem', fontStyle: 'italic', color: '#cbb48a' }}>
+                        {previewPronouns}
+                      </span>
+                    </div>
+                  </div>
+                  )}
                 </div>
+                {useHaloPill && previewNameplate && (
+                  <div
+                    className="serif-body wt-nameplate-shimmer-border"
+                    style={{
+                      position: 'absolute',
+                      bottom: -7,
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      zIndex: 5,
+                      display: 'inline-flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      lineHeight: 1.08,
+                      textAlign: 'center',
+                      padding: '3px 9px',
+                      borderRadius: '10px',
+                      border: '2px solid transparent',
+                      background: `linear-gradient(180deg, rgba(24, 17, 12, 0.96), rgba(14, 10, 8, 0.98)) padding-box, ${previewNameplate.gradient} border-box`,
+                      boxShadow: `0 0 10px ${previewNameplate.glow}, 0 3px 8px rgba(0, 0, 0, 0.78)`,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#f4e8d2' }}>
+                      {previewDisplayName}
+                    </span>
+                    <span style={{ fontSize: '0.6rem', fontStyle: 'italic', color: '#cbb48a' }}>
+                      {previewPronouns}
+                    </span>
+                  </div>
+                )}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: '10%',
+                    right: '8%',
+                    width: 10,
+                    height: 10,
+                    borderRadius: '999px',
+                    background: previewSpeaking.hex,
+                    border: '1.5px solid #18120e',
+                  }}
+                />
               </div>
               </div>
 

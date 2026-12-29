@@ -133,15 +133,18 @@ test.describe('Auth, Profile & Legal Pages', () => {
 
     await prefsModal.locator('input.input').first().fill('Guest Clara');
     await prefsModal.getByPlaceholder('e.g. she/her, he/him, they/them').fill('she/her');
+    await prefsModal.getByRole('radio', { name: 'Lantern Fox' }).click();
+    await expect(prefsModal.getByRole('radio', { name: 'Lantern Fox' })).toHaveAttribute('aria-checked', 'true');
     await prefsModal.getByRole('button', { name: /Save Changes/i }).click();
     await expect(prefsModal).toBeHidden();
 
-    // Verify guest display name and pronouns populate the Lobby Join form and persist on reload
-    await expect(page.getByPlaceholder('e.g. Clara')).toHaveValue('Guest Clara');
+    // Verify guest display name, pronouns, and free base avatar persist on reload
+    await expect(page.getByPlaceholder(/Clara/i)).toHaveValue('Guest Clara');
     await expect(page.getByPlaceholder('e.g. she/her, he/him, they/them')).toHaveValue('she/her');
     await page.reload();
-    await expect(page.getByPlaceholder('e.g. Clara')).toHaveValue('Guest Clara');
+    await expect(page.getByPlaceholder(/Clara/i)).toHaveValue('Guest Clara');
     await expect(page.getByPlaceholder('e.g. she/her, he/him, they/them')).toHaveValue('she/her');
+    expect(await page.evaluate(() => localStorage.getItem('wt_avatar_url'))).toBe('/images/avatars/fox_lantern.webp');
   });
 
   test('email magic-link, invite-link, and #oauth root URLs open onboarding instead of marketing page', async ({
@@ -239,5 +242,82 @@ test.describe('Auth, Profile & Legal Pages', () => {
     } finally {
       await oauthContext.close();
     }
+  });
+
+  test('hosted avatar endpoint supports animated GIF uploads for Supporters and blocks free uploads', async ({
+    page,
+    request,
+  }) => {
+    // 1x1 valid GIF89a binary
+    const tinyGif = Buffer.from(
+      'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+      'base64'
+    );
+
+    // 1. Free account cannot upload custom hosted avatars (403)
+    const freeEmail = `e2e_free_av_${Date.now()}_${Math.floor(Math.random() * 10000)}@grimcircle.test`;
+    const regRes = await request.post('/api/auth/register', {
+      data: {
+        email: freeEmail,
+        password: 'FreePassword123!',
+        displayName: 'Free Av Player',
+        pttKey: 'KeyV',
+      },
+    });
+    expect(regRes.ok()).toBeTruthy();
+    const freeToken = ((await regRes.json()) as { token: string }).token;
+
+    const freeUpload = await request.post('/api/auth/me/avatar', {
+      headers: { Authorization: `Bearer ${freeToken}` },
+      multipart: {
+        file: { name: 'anim.gif', mimeType: 'image/gif', buffer: tinyGif },
+      },
+    });
+    expect(freeUpload.status()).toBe(403);
+
+    // Free account CAN save one of the 16 built-in base avatars
+    const freeBaseRes = await request.patch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${freeToken}` },
+      data: { avatarUrl: '/images/avatars/crow_magnifier.webp' },
+    });
+    expect(freeBaseRes.ok()).toBeTruthy();
+    const freeBaseBody = (await freeBaseRes.json()) as { user: { avatarUrl?: string } };
+    expect(freeBaseBody.user.avatarUrl).toBe('/images/avatars/crow_magnifier.webp');
+
+    // 2. Supporter / Admin account can upload an animated GIF and serve it with immutable cache headers
+    await signInAsAdmin(page);
+    const adminToken = await page.evaluate(() => localStorage.getItem('wt_auth_token') || '');
+    expect(adminToken.length).toBeGreaterThan(10);
+
+    const proUpload = await request.post('/api/auth/me/avatar', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      multipart: {
+        file: { name: 'lantern.gif', mimeType: 'image/gif', buffer: tinyGif },
+      },
+    });
+    expect(proUpload.ok()).toBeTruthy();
+    const { avatarUrl } = (await proUpload.json()) as { avatarUrl: string };
+    expect(avatarUrl).toMatch(/^\/api\/avatars\/[a-f0-9]{16}$/);
+
+    // Verify public GET /api/avatars/:id serves image/gif with immutable Cache-Control
+    const serveRes = await request.get(avatarUrl);
+    expect(serveRes.ok()).toBeTruthy();
+    expect(serveRes.headers()['content-type']).toBe('image/gif');
+    expect(serveRes.headers()['cache-control']).toContain('immutable');
+    expect(await serveRes.body()).toEqual(tinyGif);
+
+    // Verify Supporter can persist the hosted URL to their profile, then clear it back to ''
+    const saveRes = await request.patch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: { avatarUrl },
+    });
+    expect(saveRes.ok()).toBeTruthy();
+    const saveBody = (await saveRes.json()) as { user: { avatarUrl?: string } };
+    expect(saveBody.user.avatarUrl).toBe(avatarUrl);
+
+    await request.patch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: { avatarUrl: '' },
+    });
   });
 });

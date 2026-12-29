@@ -45,8 +45,10 @@ import {
   Video,
   VideoOff,
   Volume2,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { isBaseAvatarUrl, loadLocalBaseAvatarUrl, saveLocalBaseAvatarUrl } from '../baseAvatars';
 import { AmbiencePopover } from '../components/AmbiencePopover';
 import { formatKeyCode } from '../components/AuthModals';
 import { BluffPickerModal } from '../components/BluffPickerModal';
@@ -74,6 +76,7 @@ import { NightOrderModal } from '../components/NightOrderModal';
 import { PlayerNoticeModal } from '../components/PlayerNoticeModal';
 import { ModifiersPanel } from '../components/ModifiersPanel';
 import { applyTokenArtStyle, getTokenArtStyle } from '../tokenArt';
+import { getWhisperTrailStyle, saveWhisperTrailStyle, type WhisperTrailStyle } from '../whisperTrail';
 import {
   loadLocalKeybinds,
   resolveKeybinds,
@@ -155,6 +158,10 @@ export const GamePage: React.FC<Props> = ({
 }) => {
   const { appName } = useAppConfig();
   const mediaLeaveRef = useRef<() => Promise<void>>(async () => {});
+  const mediaJoinedRef = useRef(false);
+  const [voiceIdlePrompt, setVoiceIdlePrompt] = useState<'warning' | 'disconnected' | null>(null);
+  const voiceIdlePromptRef = useRef<'warning' | 'disconnected' | null>(null);
+  voiceIdlePromptRef.current = voiceIdlePrompt;
   const {
     state,
     youId,
@@ -173,6 +180,22 @@ export const GamePage: React.FC<Props> = ({
     playerId,
     onKicked: () => {
       void mediaLeaveRef.current();
+    },
+    onVoiceIdleWarning: () => {
+      if (mediaJoinedRef.current) {
+        setVoiceIdlePrompt('warning');
+      }
+    },
+    onVoiceIdleExtended: () => {
+      if (voiceIdlePromptRef.current === 'warning') {
+        setVoiceIdlePrompt(null);
+      }
+    },
+    onVoiceIdleDisconnect: () => {
+      if (mediaJoinedRef.current || voiceIdlePromptRef.current === 'warning') {
+        void mediaLeaveRef.current();
+        setVoiceIdlePrompt('disconnected');
+      }
     },
   });
   const mySpectator = isSpectator
@@ -198,6 +221,7 @@ export const GamePage: React.FC<Props> = ({
     const saved = user?.nominationPointer || (localStorage.getItem('wt_nomination_pointer') as PointerStyle | null);
     return saved === 'axe' || saved === 'dagger' || saved === 'clock_hand' ? saved : 'clock_hand';
   });
+  const [whisperTrailStyle, setWhisperTrailStyle] = useState<WhisperTrailStyle>(() => getWhisperTrailStyle());
   const [localPointerPreference, setLocalPointerPreference] = useState<PointerPreference>(() => {
     const saved =
       user?.pointerPreference || (localStorage.getItem('wt_pointer_preference') as PointerPreference | null);
@@ -208,6 +232,33 @@ export const GamePage: React.FC<Props> = ({
       ? resolveKeybinds(user.keybinds, user.pttKey)
       : loadLocalKeybinds(localStorage.getItem('wt_ptt_key') || undefined)
   );
+  const [compactScriptDrawer, setCompactScriptDrawer] = useState<boolean>(() => {
+    if (user && !user.isGuest) {
+      return Boolean(user.compactScriptDrawer);
+    }
+    return localStorage.getItem('wt_compact_script_drawer') === '1';
+  });
+
+  useEffect(() => {
+    if (user && !user.isGuest) {
+      setCompactScriptDrawer(Boolean(user.compactScriptDrawer));
+    }
+  }, [user?.id, user?.isGuest, user?.compactScriptDrawer]);
+
+  const handleToggleCompactScriptDrawer = (next: boolean) => {
+    setCompactScriptDrawer(next);
+    try {
+      localStorage.setItem('wt_compact_script_drawer', next ? '1' : '0');
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+    if (user && !user.isGuest) {
+      api
+        .updateProfile({ compactScriptDrawer: next })
+        .then((res) => onUserChange(res.user))
+        .catch(() => {});
+    }
+  };
   const [videoGridDismissed, setVideoGridDismissed] = useState(false);
   const [followedPlayerId, setFollowedPlayerId] = useState<string | null>(null);
   const lastFollowSyncRef = useRef<{ playerId: string; roomId: string } | null>(null);
@@ -325,9 +376,13 @@ export const GamePage: React.FC<Props> = ({
     isSpectator,
   });
   mediaLeaveRef.current = media.leave;
+  mediaJoinedRef.current = media.joined;
 
   useEffect(() => {
     setVideoGridDismissed(false);
+    if (media.joined && voiceIdlePromptRef.current === 'disconnected') {
+      setVoiceIdlePrompt(null);
+    }
   }, [media.activeRoom, media.joined]);
 
   const prevVoicePhaseRef = useRef<'day' | 'night' | null>(null);
@@ -481,9 +536,7 @@ export const GamePage: React.FC<Props> = ({
   // Show a time-fading dismissible notification to the Storyteller when a player answers a prompt.
   useEffect(() => {
     if (!state) return;
-    const responded = (state.notices || []).filter(
-      (n) => n.kind === 'prompt' && Boolean(n.response)
-    );
+    const responded = (state.notices || []).filter((n) => Boolean(n.response));
     if (!promptResponseInitRef.current) {
       for (const n of responded) {
         seenPromptResponseIdsRef.current.add(n.id);
@@ -1169,7 +1222,7 @@ export const GamePage: React.FC<Props> = ({
   );
 
   const tableVisibility: TableVisibility = {
-    showVoteHistory: state.visibility?.showVoteHistory ?? true,
+    showVoteHistory: state.visibility?.showVoteHistory ?? false,
     showVoterNames: state.visibility?.showVoterNames ?? true,
     hideNightDeathsUntilDawn: state.visibility?.hideNightDeathsUntilDawn ?? true,
     showNightOrder: state.visibility?.showNightOrder ?? true,
@@ -1269,6 +1322,7 @@ export const GamePage: React.FC<Props> = ({
         color: input.color,
         iconKey: input.iconKey,
         roleId: input.roleId,
+        isCustom: input.isCustom,
       };
       const next = { ...prev, [targetId]: [...existing, token] };
       localStorage.setItem(`wt_reminders_${code.toUpperCase()}`, JSON.stringify(next));
@@ -1309,7 +1363,10 @@ export const GamePage: React.FC<Props> = ({
           pointerPreference: values.pointerPreference,
           tableTheme: user.hasPro ? values.tableTheme : undefined,
           tokenArtStyle: values.tokenArtStyle,
-          avatarUrl: user.hasPro ? values.avatarUrl : undefined,
+          avatarUrl:
+            user.hasPro || isBaseAvatarUrl(values.avatarUrl) || values.avatarUrl === ''
+              ? values.avatarUrl
+              : undefined,
           waxSealColor: user.hasPro ? values.waxSealColor : undefined,
           speakingColor: user.hasPro ? values.speakingColor : undefined,
           nameplateTheme: values.nameplateTheme,
@@ -1320,9 +1377,16 @@ export const GamePage: React.FC<Props> = ({
       }
 
       localStorage.setItem('wt_pronouns', cleanedPronouns);
+      localStorage.setItem('wt_nameplate_theme', values.nameplateTheme);
+      localStorage.setItem('wt_nameplate_style', values.nameplateStyle);
       localStorage.setItem('wt_nomination_pointer', values.nominationPointer);
       localStorage.setItem('wt_pointer_preference', values.pointerPreference);
+      saveLocalBaseAvatarUrl(values.avatarUrl);
       applyTokenArtStyle(values.tokenArtStyle);
+      if (values.whisperTrailStyle) {
+        saveWhisperTrailStyle(values.whisperTrailStyle);
+        setWhisperTrailStyle(values.whisperTrailStyle);
+      }
       saveLocalKeybinds(values.keybinds);
       setLocalPointerStyle(values.nominationPointer);
       setLocalPointerPreference(values.pointerPreference);
@@ -1336,6 +1400,14 @@ export const GamePage: React.FC<Props> = ({
       send({ type: 'rename_self', name: cleanedName });
       if (!isStoryteller && !isSpectator) {
         send({ type: 'set_pronouns', pronouns: cleanedPronouns });
+        send({
+          type: 'set_nameplate',
+          nameplateTheme: values.nameplateTheme,
+          nameplateStyle: values.nameplateStyle,
+        });
+      }
+      if (!isSpectator && (isBaseAvatarUrl(values.avatarUrl) || values.avatarUrl === '')) {
+        send({ type: 'set_avatar', avatarUrl: values.avatarUrl });
       }
       if (isStoryteller) {
         send({ type: 'set_pointer_style', pointerStyle: values.nominationPointer });
@@ -2681,12 +2753,14 @@ export const GamePage: React.FC<Props> = ({
         >
           {/* Upper-Left Corner Stack: Storyteller Portrait + Live Vote Clock */}
           <div
+            data-testid="st-corner-overlay"
+            className={state.nomination?.active ? undefined : 'wt-corner-overlay'}
             style={{
               position: 'absolute',
               top: '0.35rem',
               left: leftPanelPinned ? 'calc(358px - 4rem + 0.35rem)' : '0.35rem',
-              transition: 'left 0.28s var(--ease-spring)',
-              zIndex: 25,
+              transition: 'left 0.28s var(--ease-spring), opacity 0.22s ease',
+              zIndex: state.nomination?.active ? 25 : undefined,
               pointerEvents: 'auto',
               display: 'flex',
               flexDirection: 'column',
@@ -2811,13 +2885,13 @@ export const GamePage: React.FC<Props> = ({
           {/* Active Myths / Fables (Global Table Rules) */}
           {activeMythRoles.length > 0 && (
             <div
-              className="card"
+              data-testid="myths-corner-overlay"
+              className="card wt-corner-overlay"
               style={{
                 position: 'absolute',
                 top: '0.35rem',
                 right: rightPanelPinned ? 'calc(400px - 4rem + 0.35rem)' : '0.35rem',
-                transition: 'right 0.28s var(--ease-spring)',
-                zIndex: 24,
+                transition: 'right 0.28s var(--ease-spring), opacity 0.22s ease',
                 maxWidth: '270px',
                 padding: '0.6rem 0.72rem',
                 borderColor: 'var(--border-brass)',
@@ -3143,6 +3217,7 @@ export const GamePage: React.FC<Props> = ({
                 ? (user && !user.isGuest ? user.nominationPointer || localPointerStyle : localPointerStyle)
                 : state.pointerStyle || 'clock_hand'
             }
+            whisperTrailStyle={whisperTrailStyle}
             whisperNeighborIds={whisperNeighborIds}
             onWhisperNeighbor={handleWhisperNeighbor}
             onSelectPlayer={handleSelectPlayer}
@@ -3584,6 +3659,44 @@ export const GamePage: React.FC<Props> = ({
                   ? 'Spectator Box'
                   : 'Vote History'}
               </span>
+              {sideTab === 'sheet' && (
+                <label
+                  title={
+                    user && !user.isGuest
+                      ? 'Condense script to role tokens (saved to your account)'
+                      : 'Condense script to role tokens'
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    color: compactScriptDrawer ? '#f2e6cf' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    padding: '0.16rem 0.45rem',
+                    borderRadius: '6px',
+                    border: `1px solid ${compactScriptDrawer ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: compactScriptDrawer ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.04)',
+                    transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={compactScriptDrawer}
+                    onChange={(e) => handleToggleCompactScriptDrawer(e.target.checked)}
+                    style={{
+                      margin: 0,
+                      width: 13,
+                      height: 13,
+                      accentColor: '#c49852',
+                      cursor: 'pointer',
+                    }}
+                  />
+                  <span>Advanced</span>
+                </label>
+              )}
             </div>
 
             {sideTab === 'whispers' && (
@@ -3655,47 +3768,149 @@ export const GamePage: React.FC<Props> = ({
                     <span className="team-dot" style={{ background: TEAM_COLORS[team] }} />
                     {TEAM_LABELS[team]}s
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                    {roles.map((r) => (
-                      <div
-                        key={r.id}
-                        style={{
-                          display: 'flex',
-                          gap: '0.55rem',
-                          alignItems: 'flex-start',
-                          padding: '0.45rem 0.5rem',
-                          borderRadius: '7px',
-                          background: 'rgba(212, 195, 160, 0.04)',
-                          border: '1px solid rgba(212, 195, 160, 0.06)',
-                        }}
-                      >
-                        <RoleIcon role={r} size={18} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                            <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{r.name}</span>
-                            {r.team === 'myth' && isStoryteller && (
+                  {compactScriptDrawer ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                        gap: '0.45rem',
+                        justifyItems: 'center',
+                      }}
+                    >
+                      {roles.map((r) => {
+                        const isMyth = r.team === 'myth';
+                        const isMythActive = isMyth && activeMythIds.has(r.id);
+                        const canToggleMyth = isMyth && isStoryteller;
+                        return (
+                          <RoleTooltip
+                            key={r.id}
+                            role={r}
+                            subtitle={
+                              isMyth
+                                ? isMythActive
+                                  ? canToggleMyth
+                                    ? 'Active Myth (click to deactivate)'
+                                    : 'Active Myth'
+                                  : canToggleMyth
+                                  ? 'Click token to activate Myth'
+                                  : undefined
+                                : undefined
+                            }
+                            showStorytellerMeta={isStoryteller}
+                          >
+                            {canToggleMyth ? (
                               <button
                                 type="button"
-                                className={`btn btn-sm ${activeMythIds.has(r.id) ? 'btn-primary' : ''}`}
-                                style={{ fontSize: '0.64rem', padding: '0.12rem 0.42rem' }}
+                                aria-label={`${r.name}${isMythActive ? ' (Active Myth)' : ''}`}
+                                aria-pressed={isMythActive}
                                 onClick={() => send({ type: 'toggle_myth', roleId: r.id })}
+                                style={{
+                                  position: 'relative',
+                                  padding: 0,
+                                  border: 'none',
+                                  background: 'transparent',
+                                  cursor: 'pointer',
+                                  borderRadius: '999px',
+                                  boxShadow: isMythActive
+                                    ? '0 0 0 2px var(--accent-brass), 0 0 12px rgba(196, 152, 82, 0.5)'
+                                    : undefined,
+                                }}
                               >
-                                {activeMythIds.has(r.id) ? 'Active' : 'Activate'}
+                                <RoleIcon role={r} diameter={64} showName />
+                                {isMythActive && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{
+                                      position: 'absolute',
+                                      top: -2,
+                                      right: -2,
+                                      width: 12,
+                                      height: 12,
+                                      borderRadius: '999px',
+                                      background: '#c49852',
+                                      border: '2px solid var(--bg-surface)',
+                                    }}
+                                  />
+                                )}
                               </button>
+                            ) : (
+                              <div
+                                tabIndex={0}
+                                aria-label={r.name}
+                                style={{
+                                  position: 'relative',
+                                  borderRadius: '999px',
+                                  cursor: 'help',
+                                  boxShadow: isMythActive
+                                    ? '0 0 0 2px var(--accent-brass), 0 0 12px rgba(196, 152, 82, 0.5)'
+                                    : undefined,
+                                }}
+                              >
+                                <RoleIcon role={r} diameter={64} showName />
+                                {isMythActive && (
+                                  <span
+                                    aria-hidden="true"
+                                    style={{
+                                      position: 'absolute',
+                                      top: -2,
+                                      right: -2,
+                                      width: 12,
+                                      height: 12,
+                                      borderRadius: '999px',
+                                      background: '#c49852',
+                                      border: '2px solid var(--bg-surface)',
+                                    }}
+                                  />
+                                )}
+                              </div>
                             )}
-                            {r.team === 'myth' && !isStoryteller && activeMythIds.has(r.id) && (
-                              <span className="badge" style={{ fontSize: '0.62rem', color: '#e6cfa3', borderColor: 'var(--border-brass)' }}>
-                                Active
-                              </span>
-                            )}
-                          </div>
-                          <div className="serif-body" style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.32 }}>
-                            {r.ability}
+                          </RoleTooltip>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      {roles.map((r) => (
+                        <div
+                          key={r.id}
+                          style={{
+                            display: 'flex',
+                            gap: '0.55rem',
+                            alignItems: 'flex-start',
+                            padding: '0.45rem 0.5rem',
+                            borderRadius: '7px',
+                            background: 'rgba(212, 195, 160, 0.04)',
+                            border: '1px solid rgba(212, 195, 160, 0.06)',
+                          }}
+                        >
+                          <RoleIcon role={r} size={18} />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                              <span style={{ fontWeight: 600, fontSize: '0.84rem' }}>{r.name}</span>
+                              {r.team === 'myth' && isStoryteller && (
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm ${activeMythIds.has(r.id) ? 'btn-primary' : ''}`}
+                                  style={{ fontSize: '0.64rem', padding: '0.12rem 0.42rem' }}
+                                  onClick={() => send({ type: 'toggle_myth', roleId: r.id })}
+                                >
+                                  {activeMythIds.has(r.id) ? 'Active' : 'Activate'}
+                                </button>
+                              )}
+                              {r.team === 'myth' && !isStoryteller && activeMythIds.has(r.id) && (
+                                <span className="badge" style={{ fontSize: '0.62rem', color: '#e6cfa3', borderColor: 'var(--border-brass)' }}>
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="serif-body" style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.32 }}>
+                              {r.ability}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
 
@@ -3999,11 +4214,17 @@ export const GamePage: React.FC<Props> = ({
             (user && !user.isGuest ? user.pointerPreference : undefined) || localPointerPreference,
           tableTheme: user?.tableTheme || 'parchment_wax',
           tokenArtStyle: (user && !user.isGuest ? user.tokenArtStyle : undefined) || getTokenArtStyle(),
-          avatarUrl: user?.avatarUrl || '',
+          whisperTrailStyle,
+          avatarUrl:
+            (user && !user.isGuest ? user.avatarUrl : undefined) || loadLocalBaseAvatarUrl(),
           waxSealColor: user?.waxSealColor || 'crimson',
           speakingColor: user?.speakingColor || 'amber',
-          nameplateTheme: user?.nameplateTheme || 'none',
-          nameplateStyle: user?.nameplateStyle || 'halo',
+          nameplateTheme:
+            (user && !user.isGuest ? user.nameplateTheme : undefined) ||
+            ((localStorage.getItem('wt_nameplate_theme') as typeof user extends { nameplateTheme?: infer T } ? T : never) || 'none'),
+          nameplateStyle:
+            (user && !user.isGuest ? user.nameplateStyle : undefined) ||
+            ((localStorage.getItem('wt_nameplate_style') as typeof user extends { nameplateStyle?: infer S } ? S : never) || 'halo'),
           keybinds: activeKeybinds,
         }}
         showPointerOption={isStoryteller || !!user?.canHost}
@@ -4015,6 +4236,106 @@ export const GamePage: React.FC<Props> = ({
         onSave={handleSavePreferences}
       />
       <ConfirmModal config={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      {voiceIdlePrompt && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 82 }}
+          onClick={() => {
+            if (voiceIdlePrompt === 'disconnected') {
+              setVoiceIdlePrompt(null);
+            }
+          }}
+        >
+          <div
+            className="modal-panel"
+            style={{
+              maxWidth: '430px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.9rem',
+              borderColor: 'var(--border-brass)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem' }}>
+              <h2 className="display-title" style={{ margin: 0, fontSize: '1.2rem', color: '#f2e6cf' }}>
+                {voiceIdlePrompt === 'warning' ? 'Still Playing?' : 'Voice Disconnected'}
+              </h2>
+              {voiceIdlePrompt === 'disconnected' && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setVoiceIdlePrompt(null)}
+                  aria-label="Close"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <p
+              className="serif-body"
+              style={{
+                margin: 0,
+                fontSize: '0.98rem',
+                lineHeight: 1.5,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {voiceIdlePrompt === 'warning'
+                ? 'This table has been quiet for a while, so voice & video will disconnect soon to save resources. Anyone at the table can extend the session by 30 minutes.'
+                : 'Voice & video disconnected after 30 minutes of table inactivity. Your game table is still open whenever you are ready to rejoin.'}
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.2rem' }}>
+              {voiceIdlePrompt === 'warning' ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setVoiceIdlePrompt(null);
+                      void media.leave();
+                    }}
+                  >
+                    Leave Voice
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      send({ type: 'extend_voice_session' });
+                      setVoiceIdlePrompt(null);
+                    }}
+                  >
+                    Extend 30 Minutes
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setVoiceIdlePrompt(null)}
+                  >
+                    Stay Without Voice
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      setVoiceIdlePrompt(null);
+                      void media.join('town-square');
+                    }}
+                  >
+                    Rejoin Voice
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {isStoryteller && (
         <StorytellerSeatModal
           player={selectedPlayer}
@@ -4090,6 +4411,7 @@ export const GamePage: React.FC<Props> = ({
               color: token.color,
               iconKey: token.iconKey,
               roleId: token.roleId,
+              isCustom: token.isCustom,
             })
           }
           onRemoveReminder={(targetId, reminderId) =>

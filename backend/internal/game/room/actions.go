@@ -2,6 +2,7 @@ package room
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"freegrim/backend/internal/scripts"
@@ -21,12 +22,16 @@ type ActionMessage struct {
 	Label           string            `json:"label,omitempty"`
 	Color           string            `json:"color,omitempty"`
 	IconKey         string            `json:"iconKey,omitempty"`
+	IsCustom        bool              `json:"isCustom,omitempty"`
 	ReminderID      string            `json:"reminderId,omitempty"`
 	Vote            *bool             `json:"vote,omitempty"`
 	Script          *scripts.Script   `json:"script,omitempty"`
 	Bluffs          []string          `json:"bluffs,omitempty"`
 	Name            string            `json:"name,omitempty"`
 	Pronouns        string            `json:"pronouns,omitempty"`
+	NameplateTheme  string            `json:"nameplateTheme,omitempty"`
+	NameplateStyle  string            `json:"nameplateStyle,omitempty"`
+	AvatarURL       string            `json:"avatarUrl,omitempty"`
 	PointerStyle    string            `json:"pointerStyle,omitempty"`
 	VoteStepMs      int64             `json:"voteStepMs,omitempty"`
 	RoomID          string            `json:"roomId,omitempty"`
@@ -64,7 +69,18 @@ func (r *Room) HandleAction(c *Client, raw []byte) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.lastActivity = time.Now()
+
+	isLeavingVoice := msg.Type == "set_voice_room" && strings.TrimSpace(msg.RoomID) == ""
+	if !isLeavingVoice {
+		r.lastActivity = time.Now()
+		if r.voiceIdleWarned && msg.Type != "extend_voice_session" {
+			r.voiceIdleWarned = false
+			r.broadcastEventLocked(map[string]any{
+				"type": "voice_idle_extended",
+				"by":   r.displayNameForLocked(c.ID, c.Name),
+			})
+		}
+	}
 
 	dirty := false
 	handlers := []func(*Client, ActionMessage) (bool, bool){

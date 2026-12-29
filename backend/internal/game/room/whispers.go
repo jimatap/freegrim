@@ -1,6 +1,7 @@
 package room
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -86,11 +87,27 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			return false, true
 		}
 		notice := &r.State.Notices[idx]
-		if notice.Kind != "prompt" || notice.TargetID != c.ID || notice.Response != nil {
+		if notice.TargetID != c.ID || notice.Response != nil {
 			return false, true
 		}
 		resp := &PlayerNoticeResponse{
 			SubmittedAt: time.Now().UnixMilli(),
+		}
+		if notice.Kind == "info" || notice.Kind == "grimoire" {
+			ch := strings.TrimSpace(msg.Choice)
+			if ch == "" {
+				return false, true
+			}
+			if len(ch) > 400 {
+				ch = ch[:400]
+			}
+			resp.Choice = ch
+			notice.Response = resp
+			dirty = true
+			break
+		}
+		if notice.Kind != "prompt" {
+			return false, true
 		}
 		switch notice.PromptKind {
 		case "pick_players":
@@ -304,6 +321,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		for _, pid := range participants {
 			names = append(names, r.displayNameForLocked(pid, ""))
 		}
+		nowMs := time.Now().UnixMilli()
 		r.State.Whispers = append(r.State.Whispers, WhisperMessage{
 			ID:           uuid.NewString(),
 			SenderID:     c.ID,
@@ -312,10 +330,33 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			ThreadKey:    threadKey,
 			ThreadLabel:  strings.Join(names, ", "),
 			Body:         body,
-			Timestamp:    time.Now().UnixMilli(),
+			Timestamp:    nowMs,
 		})
 		if len(r.State.Whispers) > 200 {
 			r.State.Whispers = r.State.Whispers[len(r.State.Whispers)-200:]
+		}
+		// Emit a privacy-safe visual pulse when a seated player whispers a seated neighbor.
+		if !c.IsStoryteller && len(recipients) == 1 {
+			if senderSeat := r.findPlayer(c.ID); senderSeat != nil && !senderSeat.IsEmpty {
+				if targetSeat := r.findPlayer(recipients[0]); targetSeat != nil && !targetSeat.IsEmpty {
+					runeLen := float64(len([]rune(body)))
+					ratio := runeLen / 240.0
+					if ratio > 1.0 {
+						ratio = 1.0
+					}
+					scale := math.Round((0.80+ratio*1.05)*100) / 100
+					r.State.WhisperPulses = append(r.State.WhisperPulses, WhisperPulse{
+						ID:         uuid.NewString(),
+						FromSeatID: senderSeat.ID,
+						ToSeatID:   targetSeat.ID,
+						Scale:      scale,
+						Timestamp:  nowMs,
+					})
+					if len(r.State.WhisperPulses) > 16 {
+						r.State.WhisperPulses = r.State.WhisperPulses[len(r.State.WhisperPulses)-16:]
+					}
+				}
+			}
 		}
 		dirty = true
 

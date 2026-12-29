@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Crown, ExternalLink, Eye, Feather, KeyRound, Link2, Mail, Pencil, Play, RefreshCw, Shield, SlidersHorizontal, Sparkles, Trash2, Upload, UserPlus, Users } from 'lucide-react';
 import { MAX_SCRIPT_BYTES, api, setStoredToken } from '../api/client';
+import { isBaseAvatarUrl, loadLocalBaseAvatarUrl, saveLocalBaseAvatarUrl } from '../baseAvatars';
 import { ConfirmModal, type ConfirmConfig } from '../components/ConfirmModal';
 import { FossNotice } from '../components/FossNotice';
 import { SiteMenu, SiteUserStatus } from '../components/SiteMenu';
@@ -644,7 +645,10 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
           pointerPreference: values.pointerPreference,
           tableTheme: user.hasPro ? values.tableTheme : undefined,
           tokenArtStyle: values.tokenArtStyle,
-          avatarUrl: user.hasPro ? values.avatarUrl : undefined,
+          avatarUrl:
+            user.hasPro || isBaseAvatarUrl(values.avatarUrl) || values.avatarUrl === ''
+              ? values.avatarUrl
+              : undefined,
           waxSealColor: user.hasPro ? values.waxSealColor : undefined,
           speakingColor: user.hasPro ? values.speakingColor : undefined,
           nameplateTheme: values.nameplateTheme,
@@ -666,6 +670,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
       localStorage.setItem('wt_ptt_key', cleanedPttKey);
       localStorage.setItem('wt_nomination_pointer', values.nominationPointer);
       localStorage.setItem('wt_pointer_preference', values.pointerPreference);
+      saveLocalBaseAvatarUrl(values.avatarUrl);
       applyTokenArtStyle(values.tokenArtStyle);
       saveLocalKeybinds(values.keybinds);
       setPronouns(cleanedPronouns);
@@ -1207,14 +1212,18 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
 
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-                Your Display Name
+                Display Name / Handle
               </label>
               <input
                 className="input"
-                placeholder="e.g. Clara"
+                autoComplete="nickname"
+                placeholder="e.g. Archivist, Clara"
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
               />
+              <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                Shown to other players at the table.
+              </div>
             </div>
 
             <div>
@@ -1359,20 +1368,23 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                 htmlFor="invite-display-name"
                 style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}
               >
-                Display Name
+                Display Name / Handle
               </label>
               <input
                 id="invite-display-name"
-                name="name"
-                autoComplete="name"
+                name="nickname"
+                autoComplete="nickname"
                 className="input"
                 required
                 minLength={2}
                 maxLength={40}
                 value={inviteDisplayName}
                 onChange={(e) => setInviteDisplayName(e.target.value)}
-                placeholder="e.g. Elena"
+                placeholder="e.g. Archivist, Elena"
               />
+              <div style={{ marginTop: '0.3rem', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                Shown to other players at the table. No real name required, and you can change it anytime.
+              </div>
             </div>
 
             <div>
@@ -1489,7 +1501,8 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
             'storyteller',
           tableTheme: user?.tableTheme || 'parchment_wax',
           tokenArtStyle: (user && !user.isGuest ? user.tokenArtStyle : undefined) || getTokenArtStyle(),
-          avatarUrl: user?.avatarUrl || '',
+          avatarUrl:
+            (user && !user.isGuest ? user.avatarUrl : undefined) || loadLocalBaseAvatarUrl(),
           waxSealColor: user?.waxSealColor || 'crimson',
           speakingColor: user?.speakingColor || 'amber',
           nameplateTheme: user?.nameplateTheme || 'none',

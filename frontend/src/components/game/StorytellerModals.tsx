@@ -499,7 +499,7 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
             className="btn btn-sm"
             onClick={() =>
               onUpdate({
-                showVoteHistory: true,
+                showVoteHistory: false,
                 showVoterNames: true,
                 hideNightDeathsUntilDawn: true,
                 showNightOrder: true,

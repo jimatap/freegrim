@@ -7,8 +7,49 @@ import { parseScriptJson } from '../src/utils/parlorspec';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixturePath = path.join(__dirname, 'fixtures', 'turnip_hollow.json');
+const publicImagesDir = path.resolve(__dirname, '..', 'public', 'images');
 const publicFeaturesDir = path.resolve(__dirname, '..', 'public', 'features');
 const distFeaturesDir = path.resolve(__dirname, '..', 'dist', 'features');
+
+const ARTWORK_BY_NAME: Record<string, string> = {
+  'Arthur Vance': 'raven_seal',
+  Evelyn: 'fox_lantern',
+  Alden: 'owl_keys',
+  Maren: 'black_cat_glass',
+  Theo: 'badger_watchman',
+  Elias: 'squirrel_scroll',
+  Nadia: 'hound_alchemist',
+  Bram: 'wolf_tavern',
+  Sora: 'hourglass_seal',
+  Wren: 'crow_magnifier',
+  Gideon: 'stag_mist',
+  Iris: 'tuxedo_cat_cloak',
+  Callum: 'plague_herbalist',
+  Freya: 'hare_bell',
+  Dorian: 'tarot_stranger',
+  Tessa: 'toad_vial',
+  Clara: 'tuxedo_cat_cloak',
+  Rowan: 'tarot_stranger',
+};
+
+async function loadAvatarDataUrls(
+  nameMap: Record<string, string>
+): Promise<Record<string, string>> {
+  const uniqueKeys = Array.from(new Set(Object.values(nameMap)));
+  const keyToDataUrl = new Map<string, string>();
+  await Promise.all(
+    uniqueKeys.map(async (key) => {
+      const buf = await fs.readFile(path.join(publicImagesDir, 'avatars', `${key}.webp`));
+      keyToDataUrl.set(key, `data:image/webp;base64,${buf.toString('base64')}`);
+    })
+  );
+  const resolved: Record<string, string> = {};
+  for (const [name, key] of Object.entries(nameMap)) {
+    const url = keyToDataUrl.get(key);
+    if (url) resolved[name] = url;
+  }
+  return resolved;
+}
 
 async function publishScreenshot(
   page: import('@playwright/test').Page,
@@ -159,6 +200,63 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await expect(seatModal).toBeHidden();
       await expect(stPage.getByText('7 living · 8 seated')).toBeVisible();
 
+      const artworkAvatars = await loadAvatarDataUrls(ARTWORK_BY_NAME);
+
+      const applyShowcaseAvatars = async (
+        targetPage: typeof stPage,
+        avatarsByName: Record<string, string>
+      ) => {
+        await targetPage.evaluate(
+          ({ map }) => {
+            const names = Object.keys(map).sort((a, b) => b.length - a.length);
+
+            const injectPortrait = (container: HTMLElement, src: string, alt: string) => {
+              // Remove any previously injected showcase portrait and raw initial text nodes
+              container.querySelectorAll('[data-showcase-avatar]').forEach((el) => el.remove());
+              for (const node of Array.from(container.childNodes)) {
+                if (node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim()) {
+                  node.textContent = '';
+                }
+              }
+              container.style.paddingBottom = '0';
+              const img = document.createElement('img');
+              img.setAttribute('data-showcase-avatar', 'true');
+              img.src = src;
+              img.alt = alt;
+              img.draggable = false;
+              img.style.width = '100%';
+              img.style.height = '100%';
+              img.style.objectFit = 'cover';
+              img.style.display = 'block';
+              container.insertBefore(img, container.firstChild);
+            };
+
+            const pods = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="player-pod"]'));
+            for (const pod of pods) {
+              const text = pod.innerText || '';
+              const matchedName = names.find((n) => text.includes(n));
+              if (!matchedName) continue;
+              const avatar = pod.querySelector<HTMLElement>('[data-testid="player-avatar"]');
+              if (avatar) {
+                injectPortrait(avatar, map[matchedName], matchedName);
+              }
+            }
+
+            // Storyteller card circular avatar (Arthur Vance)
+            const stSrc = map['Arthur Vance'];
+            if (stSrc) {
+              const stMedallions = Array.from(
+                document.querySelectorAll<HTMLElement>('div.display-title[data-speaking]')
+              ).filter((el) => !el.closest('[data-testid="player-pod"]'));
+              for (const el of stMedallions) {
+                injectPortrait(el, stSrc, 'Arthur Vance');
+              }
+            }
+          },
+          { map: avatarsByName }
+        );
+      };
+
       // Helper to highlight selected players as actively speaking with lit-up portraits for the showcase
       const applySpeakingHighlight = async (
         targetPage: typeof stPage,
@@ -215,21 +313,12 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       }
       await stPage.locator('body').click({ position: { x: 200, y: 200 } });
       await stPage.mouse.move(200, 200);
+      await applyShowcaseAvatars(stPage, artworkAvatars);
       await applySpeakingHighlight(stPage, showcaseSpeakers);
       await stPage.waitForTimeout(400);
 
-      // SCREENSHOT 1: Storyteller Grimoire & Town Circle
+      // SCREENSHOT 1: Storyteller Grimoire & Town Circle (IP-safe player artwork)
       await publishScreenshot(stPage, 'grimoire-circle.png');
-
-      // SCREENSHOT 2: Pinned Script Reference Drawer alongside Town Circle
-      await clickStorytellerMenu(stPage, 'Table', /Pin Script/i);
-      await stPage.keyboard.press('Escape');
-      await stPage.locator('aside').last().getByRole('button', { name: /^Script$/i }).click();
-      await stPage.waitForTimeout(250);
-      await publishScreenshot(stPage, 'script-sheet.png');
-
-      // Unpin Script drawer before Vote Clock shot
-      await stPage.locator('button[title*="Unpin drawer"]').click();
 
       // SCREENSHOT 3: Live Nomination, Executioner Axe Pointer & Cast Votes
       await stPage.getByRole('button', { name: /\bAlden\b/ }).first().click();
@@ -247,6 +336,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
 
       await stPage.locator('body').click({ position: { x: 200, y: 200 } });
       await stPage.mouse.move(200, 200);
+      await applyShowcaseAvatars(stPage, artworkAvatars);
       await stPage.waitForTimeout(550);
       await publishScreenshot(stPage, 'vote-clock.png');
 
@@ -274,6 +364,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await whisperInput.fill('My lantern flickered near the hollow. Do you trust the Night Baker?');
       await whisperInput.press('Enter');
       await expect(p1Page.getByText(/My lantern flickered/i)).toBeVisible();
+      await applyShowcaseAvatars(p1Page, artworkAvatars);
       await applySpeakingHighlight(p1Page, showcaseSpeakers);
       await p1Page.waitForTimeout(250);
       await publishScreenshot(p1Page, 'player-view.png');
@@ -281,6 +372,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       // SCREENSHOT 5: Night Phase + Guided Night Sheet Modal
       await stPage.locator('header').getByRole('button', { name: /Go to Night/i }).click();
       await expect(stPage.locator('.wt-workspace.is-night')).toBeVisible();
+      await applyShowcaseAvatars(stPage, artworkAvatars);
       await clickStorytellerMenu(stPage, 'Game', /Night Order/i);
       const nightModal = stPage.locator('.modal-panel');
       await expect(nightModal.getByText(/Guided Night Sheet/i)).toBeVisible();
@@ -493,9 +585,10 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await appearanceModal.getByRole('button', { name: /Save Changes/i }).click();
       await expect(appearanceModal).toBeHidden();
 
-      // SCREENSHOT 9 (Personalization 2): Live Town Circle in Velvet & Silver theme with custom glows & outlines
+      // SCREENSHOT 9 (Personalization 2): Live Town Circle in Velvet & Silver theme with custom glows, outlines & player artwork
       await stPage.locator('body').click({ position: { x: 200, y: 200 } });
       await stPage.mouse.move(200, 200);
+      await applyShowcaseAvatars(stPage, artworkAvatars);
       await applySpeakingHighlight(stPage, [
         { name: 'Evelyn', hex: '#b388eb', bright: '#d4b8fa', rgb: '179, 136, 235' },
         { name: 'Maren', hex: '#6ea8e8', bright: '#95c4f7', rgb: '110, 168, 232' },
@@ -521,7 +614,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       try {
         await specPage.goto('/join');
         await specPage.getByPlaceholder('K7M9QP').fill(roomCode);
-        await specPage.getByPlaceholder('e.g. Clara').fill('Iris (Gallery)');
+        await specPage.getByPlaceholder(/Clara/i).fill('Iris (Gallery)');
         await specPage.getByRole('button', { name: /Watch as Spectator/i }).click();
         await expect(specPage.getByText('Turnip Hollow Candlelight')).toBeVisible();
 
@@ -575,6 +668,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
           await ambiencePopover.getByRole('button', { name: /^Off$/i }).first().click();
         }
 
+        await applyShowcaseAvatars(stPage, artworkAvatars);
         await applySpeakingHighlight(stPage, showcaseSpeakers);
         await stPage.waitForTimeout(300);
 
@@ -635,17 +729,18 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.waitForTimeout(250);
       await publishScreenshot(stPage, 'script-editor.png');
 
-      // VERIFY /features PAGE LOADS ALL 6 SCREENSHOTS, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
+      // VERIFY /features PAGE LOADS ALL 5 SCREENSHOTS, BUILT-IN VIDEO SECTION, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
       await stPage.goto('/features');
       await expect(stPage.getByRole('heading', { name: /Inside the Grimoire\./i })).toBeVisible();
+      await expect(stPage.getByRole('heading', { name: /Face-to-Face Video Chat, Right Around the Circle/i })).toBeVisible();
       await expect(stPage.getByRole('heading', { name: /Three Token Art Styles/i })).toBeVisible();
       await expect(stPage.locator('[data-token-art="woodcut"]').first()).toBeVisible();
       await expect(stPage.locator('[data-token-art="painted"]').first()).toBeVisible();
       await expect(stPage.locator('[data-token-art="engraved_svg"]').first()).toBeVisible();
 
       const imgs = stPage.locator('article img');
-      await expect(imgs).toHaveCount(6);
-      for (let i = 0; i < 6; i++) {
+      await expect(imgs).toHaveCount(5);
+      for (let i = 0; i < 5; i++) {
         const img = imgs.nth(i);
         await img.scrollIntoViewIfNeeded();
         await expect

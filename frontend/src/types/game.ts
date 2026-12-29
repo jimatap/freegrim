@@ -105,6 +105,7 @@ export interface ReminderToken {
   color: string;
   iconKey?: string;
   roleId?: string;
+  isCustom?: boolean;
 }
 
 export interface Player {
@@ -142,6 +143,14 @@ export interface WhisperMessage {
   threadLabel: string;
   isPublic?: boolean;
   body: string;
+  timestamp: number;
+}
+
+export interface WhisperPulse {
+  id: string;
+  fromSeatId: string;
+  toSeatId: string;
+  scale: number;
   timestamp: number;
 }
 
@@ -185,6 +194,14 @@ export interface SpectatorMessage {
   senderId: string;
   senderName: string;
   body: string;
+  timestamp: number;
+}
+
+export interface WhisperPulse {
+  id: string;
+  fromSeatId: string;
+  toSeatId: string;
+  scale: number;
   timestamp: number;
 }
 
@@ -357,6 +374,7 @@ export interface GameState {
   players: Player[];
   spectators?: Spectator[];
   whispers?: WhisperMessage[];
+  whisperPulses?: WhisperPulse[];
   spectatorChat?: SpectatorMessage[];
   notices?: PlayerNotice[];
   storytellerPings?: StorytellerPing[];
@@ -402,6 +420,7 @@ export interface UserSession {
   nameplateStyle?: NameplateStyleId;
   tableVisibility?: TableVisibility;
   keybinds?: Partial<Record<string, string>>;
+  compactScriptDrawer?: boolean;
   role: 'guest' | 'player' | 'storyteller' | 'admin';
   planTier: 'free' | 'storyteller_pro';
   subscriptionStatus: string;

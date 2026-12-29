@@ -18,6 +18,7 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "set_phase":
 		if c.IsStoryteller && (msg.Phase == "day" || msg.Phase == "night") {
 			if r.State.Phase != "night" && msg.Phase == "night" {
+				r.State.DayNumber++
 				r.snapshotNightMasksLocked()
 				r.State.OpenGraveReveal = nil
 				// Close daytime whisper/side rooms and clear stale daytime invites/requests.
@@ -32,7 +33,6 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					}
 				}
 			} else if r.State.Phase == "night" && msg.Phase == "day" {
-				r.State.DayNumber++
 				r.State.NightMasks = nil
 				r.State.WhisperCurfewActive = false
 			}
@@ -298,7 +298,7 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if c.IsStoryteller {
 			r.stopVoteTimerLocked()
 			r.State.Phase = "day"
-			r.State.DayNumber = 1
+			r.State.DayNumber = 0
 			r.State.GrimRevealed = false
 			r.State.Winner = ""
 			r.State.Nomination = nil
@@ -398,11 +398,12 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					color = "#c49852"
 				}
 				p.Reminders = append(p.Reminders, ReminderToken{
-					ID:      uuid.NewString(),
-					Label:   label,
-					Color:   color,
-					IconKey: strings.TrimSpace(msg.IconKey),
-					RoleID:  strings.TrimSpace(msg.RoleID),
+					ID:       uuid.NewString(),
+					Label:    label,
+					Color:    color,
+					IconKey:  strings.TrimSpace(msg.IconKey),
+					RoleID:   strings.TrimSpace(msg.RoleID),
+					IsCustom: msg.IsCustom,
 				})
 				dirty = true
 			}

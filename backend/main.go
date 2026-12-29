@@ -76,6 +76,7 @@ func main() {
 	scriptSvc := scripts.NewService(pool)
 	hub := game.NewHub(pool, scriptSvc)
 	hub.StartEvictionLoop(bgCtx, 5*time.Minute, 30*time.Minute)
+	hub.StartVoiceIdleLoop(bgCtx, 30*time.Second, 25*time.Minute, 30*time.Minute)
 
 	authHandler := auth.NewHandler(pool, cfg.JWTSecret, auth.PatreonConfig{
 		AppName:           cfg.AppName,
@@ -136,6 +137,7 @@ func main() {
 		}
 	})
 	hub.SetVoiceKickHook(voiceHandler.KickParticipant)
+	hub.SetVoiceDisconnectRoomHook(voiceHandler.DisconnectRoom)
 	adminHandler := admin.NewHandler(pool, hub, voiceHandler, cfg)
 
 	umamiScriptURL := ""
@@ -206,9 +208,12 @@ func main() {
 	tokenRedeemRL := middleware.NewRateLimiter(bgCtx, 20, 10*time.Minute)
 	scriptURLRL := middleware.NewRateLimiter(bgCtx, 20, 5*time.Minute)
 	scriptUploadRL := middleware.NewRateLimiter(bgCtx, 40, 5*time.Minute)
+	avatarUploadRL := middleware.NewRateLimiter(bgCtx, 20, 5*time.Minute)
 
 	api := r.Group("/api")
 	{
+		api.GET("/avatars/:id", authHandler.ServeAvatar)
+
 		authGroup := api.Group("/auth")
 		{
 			authGroup.POST("/register", registerRL.Middleware(), authHandler.Register)
@@ -216,6 +221,7 @@ func main() {
 			authGroup.POST("/guest", guestRL.Middleware(), authHandler.Guest)
 			authGroup.GET("/me", auth.RequireAuth(cfg.JWTSecret), authHandler.Me)
 			authGroup.PATCH("/me", auth.RequireAccount(cfg.JWTSecret), authHandler.UpdateProfile)
+			authGroup.POST("/me/avatar", avatarUploadRL.Middleware(), auth.RequireAccount(cfg.JWTSecret), authHandler.UploadAvatar)
 			authGroup.GET("/me/stats", auth.RequireAccount(cfg.JWTSecret), authHandler.GetMyStats)
 			authGroup.POST("/view-as", auth.RequireAuth(cfg.JWTSecret), authHandler.SetViewAs)
 			authGroup.POST("/verify-email", tokenRedeemRL.Middleware(), authHandler.VerifyEmail)

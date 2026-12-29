@@ -5,11 +5,25 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0]
 
 ### Added
+- **In-place Sign In on Script Editor, Admin Console, Features & Site Menu**: Added a global `GlobalAuthModal` so users can sign in directly from the Script Editor (via the header Sign In button, Save to Library, or Script Forge without losing unsaved drafts), Admin Console, Features page, and shared Site Menu.
+- **Script Editor hover help tooltips**: Added `?` help icons across the Script Editor (metadata, script status effects, role roster, setup modifier, teams, modifier types, ability text, token icons, night order & guided prompts, reminder tokens, jinxes, and Script Forge) with Parchment & Wax hover/tap explanations.
+- **30-minute voice inactivity disconnect**: Automatically disconnects idle LiveKit voice & video sessions after 30 minutes with no table actions (while keeping the game table open and intact), showing a silent-until-needed "Still Playing?" prompt at 25 minutes so any user can extend by 30 minutes, and a "Voice Disconnected" prompt with a one-click Rejoin button afterward.
+- **16 free built-in illustrated avatars & hosted custom uploads**: Added 16 free illustrated portraits selectable by all players, Storytellers, and guests (with live updates on the table), and moved Supporter custom portrait uploads to `/api/avatars/:id` backed by PostgreSQL.
+- **Privacy-safe Whisper Trails**: Added animated visual whisper pulses traveling between seated neighbors when private neighbor whispers are exchanged (exposing zero message text), with customizable trail styles in Preferences.
+- **Replies on Info and Grimoire night cards**: Players can now send a direct reply to the Storyteller from private Info and Grimoire night cards in addition to interactive prompts.
+- **Illustrated Fair Coin artwork**: Added painted and woodcut Heads/Tails coin artwork for Fair Coin flips matching the active token art style.
+- **Advanced token-only Script Drawer mode**: Added an account-wide `Advanced` checkbox in the Script Reference drawer header that condenses each team into a compact 4-column grid of circular role tokens with curved names, hover tooltips for full ability text, and one-click Myth activation for Storytellers.
 - **Optional Umami Analytics via environment variables**: Added opt-in support for Umami Cloud (or self-hosted Umami) via `UMAMI_WEBSITE_ID` (and optional `UMAMI_SCRIPT_URL`, defaulting to `https://cloud.umami.is/script.js`), with automatic CSP allowlisting and `<script>` injection only when configured.
 - **Privacy Policy update**: Documented cookieless Umami Cloud aggregate usage analytics in `/privacy`.
+
+### Changed
+- **Town Circle layout, guest nameplates & token-pod collision handling**: Refined Town Circle seat layout and reminder token pod spacing to prevent overlaps, and enabled free Pride & Heritage nameplates to update live for guests as well as signed-in players.
+- **Default Vote History visibility**: New tables and accounts now default `ShowVoteHistory` to off (`false`) until enabled by the Storyteller.
+- **Display Name / Handle onboarding clarity**: Updated sign-up, OAuth, and invite forms to clarify that your Display Name / Handle is shown at the table and no real name is required.
+- **Features page & asset organization**: Added a Built-In Video & Voice showcase section to `/features`, refreshed feature screenshots, and consolidated static token, pointer, and avatar images under `/images/`.
 
 ## [0.2.0] - 2026-12-28
 
