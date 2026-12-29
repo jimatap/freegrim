@@ -54,7 +54,7 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       ) => {
         await page.goto('/join');
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
-        await page.getByPlaceholder('e.g. Clara').fill(name);
+        await page.getByPlaceholder(/Clara/i).fill(name);
         if (pronouns) {
           await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(pronouns);
         }

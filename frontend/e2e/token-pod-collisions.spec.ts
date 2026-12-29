@@ -76,7 +76,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
         playerPages.push(page);
         await page.goto('/join');
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
-        await page.getByPlaceholder('e.g. Clara').fill(entry.name);
+        await page.getByPlaceholder(/Clara/i).fill(entry.name);
         await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(entry.pronouns);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('Collision Stress Table')).toBeVisible();
@@ -385,7 +385,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
             forbidNativeDialogs(page);
             await page.goto('/join');
             await page.getByPlaceholder('K7M9QP').fill(roomCode);
-            await page.getByPlaceholder('e.g. Clara').fill(entry.name);
+            await page.getByPlaceholder(/Clara/i).fill(entry.name);
             await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(entry.pronouns);
             await page.getByRole('button', { name: /Join Table/i }).click();
             await expect(page.getByText('15-Player Stress Table')).toBeVisible();

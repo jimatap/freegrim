@@ -43,7 +43,7 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
       // Join as a real player in seat 1
       await p1Page.goto('/join');
       await p1Page.getByPlaceholder('K7M9QP').fill(roomCode);
-      await p1Page.getByPlaceholder('e.g. Clara').fill('Clara');
+      await p1Page.getByPlaceholder(/Clara/i).fill('Clara');
       await p1Page.getByRole('button', { name: /Join Table/i }).click();
       await expect(p1Page.getByText('Responsive Circle Table')).toBeVisible();
       await expect(p1Page.getByTestId('player-pod').first()).toBeVisible();

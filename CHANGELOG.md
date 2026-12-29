@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0]
 
 ### Added
+- **Away-in-voice seat indicator & Request to Join button**: Players and Storytellers who step into a breakout voice/whisper room now show a dimmed portrait, dashed brass ring, and centered room pill (`Whisper 1`-`3`, `Sanctum`, or `Private`) on their Town Circle seat and Storyteller card, with an inline **Request to Join** (or **Requested ×** / **Join**) button when eligible, while preserving Night privacy.
 - **In-place Sign In on Script Editor, Admin Console, Features & Site Menu**: Added a global `GlobalAuthModal` so users can sign in directly from the Script Editor (via the header Sign In button, Save to Library, or Script Forge without losing unsaved drafts), Admin Console, Features page, and shared Site Menu.
 - **Script Editor hover help tooltips**: Added `?` help icons across the Script Editor (metadata, script status effects, role roster, setup modifier, teams, modifier types, ability text, token icons, night order & guided prompts, reminder tokens, jinxes, and Script Forge) with Parchment & Wax hover/tap explanations.
 - **30-minute voice inactivity disconnect**: Automatically disconnects idle LiveKit voice & video sessions after 30 minutes with no table actions (while keeping the game table open and intact), showing a silent-until-needed "Still Playing?" prompt at 25 minutes so any user can extend by 30 minutes, and a "Voice Disconnected" prompt with a one-click Rejoin button afterward.
@@ -20,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Privacy Policy update**: Documented cookieless Umami Cloud aggregate usage analytics in `/privacy`.
 
 ### Changed
+- **Nomination pointer sizing & fade-in sweep copy**: Dynamically sized the Clock Hands, Axe & Mace, and Twin Daggers pointer stage to stay cleanly inside the inner ring of role tokens across all player counts and viewports, and kept both the nominee and nominator pointers anchored during timed votes while spinning a glowing fade-in copy of the nominee pointer that merges back into place at the end of the sweep.
 - **Town Circle layout, guest nameplates & token-pod collision handling**: Refined Town Circle seat layout and reminder token pod spacing to prevent overlaps, and enabled free Pride & Heritage nameplates to update live for guests as well as signed-in players.
 - **Default Vote History visibility**: New tables and accounts now default `ShowVoteHistory` to off (`false`) until enabled by the Storyteller.
 - **Display Name / Handle onboarding clarity**: Updated sign-up, OAuth, and invite forms to clarify that your Display Name / Handle is shown at the table and no real name is required.

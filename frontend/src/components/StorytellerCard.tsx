@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, Crown, MessageSquare, UserMinus, X } from 'lucide-react';
+import { Bell, BellRing, Crown, Headphones, MessageSquare, UserMinus, X } from 'lucide-react';
 import type { Track } from 'livekit-client';
-import type { ParticipantConnectionQuality } from '../hooks/useMediaRoom';
-import type { CoStoryteller, SpeakingColorId, StorytellerPing } from '../types/game';
+import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
+import type { CoStoryteller, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
 import { getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { VideoTile } from './VideoTile';
@@ -19,11 +19,22 @@ interface Props {
   isSpeaking?: boolean;
   inVoice?: boolean;
   connectionQuality?: ParticipantConnectionQuality;
+  hostVoiceRoom?: string;
   coHost?: CoStoryteller;
   coVideoTrack?: Track;
   coIsSpeaking?: boolean;
   coInVoice?: boolean;
   coConnectionQuality?: ParticipantConnectionQuality;
+  coVoiceRoom?: string;
+  activeVoiceRoom?: VoiceRoomId;
+  isSpectator?: boolean;
+  canSeeGrim?: boolean;
+  phase?: 'day' | 'night';
+  whisperCurfewActive?: boolean;
+  voiceJoinRequests?: VoiceJoinRequest[];
+  onRequestJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
+  onCancelVoiceJoinRequest?: (requestId: string) => void;
+  onDirectJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
   canManageCoHost?: boolean;
   isCoHostSelf?: boolean;
   pings: StorytellerPing[];
@@ -46,6 +57,21 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function formatAwayVoiceLabel(roomId: string): string {
+  switch (roomId) {
+    case 'whisper-1':
+      return 'Whisper 1';
+    case 'whisper-2':
+      return 'Whisper 2';
+    case 'whisper-3':
+      return 'Whisper 3';
+    case 'sanctum':
+      return 'Sanctum';
+    default:
+      return 'Private';
+  }
+}
+
 export const StorytellerCard: React.FC<Props> = ({
   hostUserId,
   hostName,
@@ -58,11 +84,22 @@ export const StorytellerCard: React.FC<Props> = ({
   isSpeaking = false,
   inVoice = false,
   connectionQuality,
+  hostVoiceRoom,
   coHost,
   coVideoTrack,
   coIsSpeaking = false,
   coInVoice = false,
   coConnectionQuality,
+  coVoiceRoom,
+  activeVoiceRoom,
+  isSpectator = false,
+  canSeeGrim = false,
+  phase = 'day',
+  whisperCurfewActive = false,
+  voiceJoinRequests,
+  onRequestJoinVoiceRoom,
+  onCancelVoiceJoinRequest,
+  onDirectJoinVoiceRoom,
   canManageCoHost = false,
   isCoHostSelf = false,
   pings,
@@ -125,9 +162,38 @@ export const StorytellerCard: React.FC<Props> = ({
     voice: boolean;
     connected?: boolean;
     connectionQuality?: ParticipantConnectionQuality;
+    awayVoiceRoom?: string;
+    isSelf: boolean;
     mirrored: boolean;
     size: number;
-  }) => (
+  }) => {
+    const awayRoom = opts.awayVoiceRoom || '';
+    const isAwayInVoice = Boolean(awayRoom && awayRoom !== 'town-square');
+    const inSameAwayRoom = Boolean(activeVoiceRoom && awayRoom && activeVoiceRoom === awayRoom);
+    const isPrivateAwayRoom = awayRoom.startsWith('private-');
+    const canPrivilegeJoin = Boolean(isStoryteller || canSeeGrim);
+    const canPlayerEnterBreakout = Boolean(!isSpectator && !whisperCurfewActive && phase !== 'night');
+    const pendingReq =
+      isAwayInVoice && isPrivateAwayRoom
+        ? voiceJoinRequests?.find((r) => r.requesterId === youId && r.roomId === awayRoom)
+        : undefined;
+    const actionKind: 'direct' | 'request' | 'pending' | null =
+      !isAwayInVoice || opts.isSelf || inSameAwayRoom
+        ? null
+        : canPrivilegeJoin && onDirectJoinVoiceRoom
+          ? 'direct'
+          : canPlayerEnterBreakout
+            ? isPrivateAwayRoom
+              ? pendingReq && onCancelVoiceJoinRequest
+                ? 'pending'
+                : onRequestJoinVoiceRoom
+                  ? 'request'
+                  : null
+              : onDirectJoinVoiceRoom
+                ? 'direct'
+                : null
+            : null;
+    return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
       <div
         data-speaking={opts.speaking ? 'true' : 'false'}
@@ -141,7 +207,7 @@ export const StorytellerCard: React.FC<Props> = ({
             overflow: 'hidden',
             background:
               'radial-gradient(circle at 35% 28%, var(--st-avatar-top) 0%, var(--st-avatar-mid) 62%, var(--st-avatar-bottom) 100%)',
-            border: `2px solid ${
+            border: `2px ${isAwayInVoice && !opts.speaking && !hasIncomingPings ? 'dashed' : 'solid'} ${
               hasIncomingPings
                 ? '#e05a54'
                 : opts.speaking
@@ -166,12 +232,126 @@ export const StorytellerCard: React.FC<Props> = ({
           <img
             src={opts.avatarUrl}
             alt={opts.name}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              display: 'block',
+              opacity: isAwayInVoice ? 0.45 : 1,
+              filter: isAwayInVoice ? 'saturate(0.45)' : undefined,
+            }}
           />
         ) : (
-          getInitials(opts.name)
+          <span style={isAwayInVoice ? { opacity: 0.45 } : undefined}>
+            {getInitials(opts.name)}
+          </span>
         )}
       </div>
+
+      {isAwayInVoice && (
+        <div
+          data-testid="st-away-voice-badge"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            zIndex: 6,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '3px',
+            pointerEvents: 'none',
+          }}
+        >
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.2rem',
+              padding: '0.1rem 0.38rem',
+              borderRadius: '999px',
+              background: 'linear-gradient(180deg, rgba(50, 36, 58, 0.96) 0%, rgba(28, 19, 36, 0.98) 100%)',
+              border: '1px solid rgba(196, 152, 82, 0.72)',
+              color: '#f3dfb8',
+              fontSize: '0.58rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+            }}
+          >
+            <Headphones size={9} color="#c49852" />
+            <span>{formatAwayVoiceLabel(awayRoom)}</span>
+          </span>
+          {actionKind === 'request' && onRequestJoinVoiceRoom && (
+            <button
+              type="button"
+              onClick={() => onRequestJoinVoiceRoom(awayRoom as VoiceRoomId)}
+              style={{
+                pointerEvents: 'auto',
+                padding: '0.08rem 0.36rem',
+                borderRadius: '999px',
+                background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                border: '1px solid #f5dfa4',
+                color: '#fff8ea',
+                fontSize: '0.55rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+              }}
+            >
+              Request to Join
+            </button>
+          )}
+          {actionKind === 'pending' && pendingReq && onCancelVoiceJoinRequest && (
+            <button
+              type="button"
+              onClick={() => onCancelVoiceJoinRequest(pendingReq.id)}
+              style={{
+                pointerEvents: 'auto',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.16rem',
+                padding: '0.08rem 0.34rem',
+                borderRadius: '999px',
+                background: 'rgba(34, 24, 18, 0.94)',
+                border: '1px solid rgba(230, 194, 120, 0.72)',
+                color: '#f3d89c',
+                fontSize: '0.55rem',
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+              }}
+            >
+              <span>Requested</span>
+              <X size={9} />
+            </button>
+          )}
+          {actionKind === 'direct' && onDirectJoinVoiceRoom && (
+            <button
+              type="button"
+              onClick={() => onDirectJoinVoiceRoom(awayRoom as VoiceRoomId)}
+              style={{
+                pointerEvents: 'auto',
+                padding: '0.08rem 0.42rem',
+                borderRadius: '999px',
+                background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                border: '1px solid #f5dfa4',
+                color: '#fff8ea',
+                fontSize: '0.55rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+              }}
+            >
+              Join
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Wax-and-brass Storyteller crown crest */}
       <span
@@ -220,7 +400,8 @@ export const StorytellerCard: React.FC<Props> = ({
         style={{ position: 'absolute', bottom: 0, left: 0, zIndex: 3 }}
       />
     </div>
-  );
+    );
+  };
 
   return (
     <div
@@ -293,6 +474,8 @@ export const StorytellerCard: React.FC<Props> = ({
                 voice: inVoice,
                 connected: hostConnected,
                 connectionQuality,
+                awayVoiceRoom: hostVoiceRoom,
+                isSelf: isPrimarySelf,
                 mirrored: isPrimarySelf,
                 size: dualPortraitSize,
               })}
@@ -333,6 +516,8 @@ export const StorytellerCard: React.FC<Props> = ({
                 voice: coInVoice,
                 connected: coHost.connected,
                 connectionQuality: coConnectionQuality,
+                awayVoiceRoom: coVoiceRoom,
+                isSelf: isCoHostSelf,
                 mirrored: isCoHostSelf,
                 size: dualPortraitSize,
               })}
@@ -426,6 +611,8 @@ export const StorytellerCard: React.FC<Props> = ({
               voice: inVoice,
               connected: hostConnected,
               connectionQuality,
+              awayVoiceRoom: hostVoiceRoom,
+              isSelf: isPrimarySelf,
               mirrored: isStoryteller,
               size: portraitSize,
             })}

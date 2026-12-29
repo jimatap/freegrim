@@ -1553,10 +1553,21 @@ export const GamePage: React.FC<Props> = ({
     isSpeaking: state.hostUserId ? media.speakingIds.has(state.hostUserId) : false,
     inVoice: state.hostUserId ? media.connectedIds.has(state.hostUserId) : false,
     connectionQuality: state.hostUserId ? media.connectionQualities[state.hostUserId] : undefined,
+    hostVoiceRoom: state.hostUserId ? state.voicePresence?.[state.hostUserId] : undefined,
     coHost: state.coHost,
     coIsSpeaking: state.coHost?.id ? media.speakingIds.has(state.coHost.id) : false,
     coInVoice: state.coHost?.id ? media.connectedIds.has(state.coHost.id) : false,
     coConnectionQuality: state.coHost?.id ? media.connectionQualities[state.coHost.id] : undefined,
+    coVoiceRoom: state.coHost?.id ? state.voicePresence?.[state.coHost.id] : undefined,
+    activeVoiceRoom: media.joined ? media.activeRoom : undefined,
+    isSpectator,
+    canSeeGrim,
+    phase: state.phase,
+    whisperCurfewActive: Boolean(state.whisperCurfewActive),
+    voiceJoinRequests: state.voiceJoinRequests,
+    onRequestJoinVoiceRoom: !isSpectator ? handleRequestJoinVoiceRoom : undefined,
+    onCancelVoiceJoinRequest: !isSpectator ? handleCancelVoiceJoinRequest : undefined,
+    onDirectJoinVoiceRoom: !isSpectator || spectatorCanSeeGrim ? handleDirectJoinVoiceRoom : undefined,
     canManageCoHost: isPrimaryHost,
     isCoHostSelf,
     pings: state.storytellerPings || [],
@@ -3210,6 +3221,10 @@ export const GamePage: React.FC<Props> = ({
             speakingIds={media.speakingIds}
             connectedVoiceIds={media.connectedIds}
             connectionQualities={media.connectionQualities}
+            activeVoiceRoom={media.joined ? media.activeRoom : undefined}
+            onRequestJoinVoiceRoom={!isSpectator ? handleRequestJoinVoiceRoom : undefined}
+            onCancelVoiceJoinRequest={!isSpectator ? handleCancelVoiceJoinRequest : undefined}
+            onDirectJoinVoiceRoom={!isSpectator || spectatorCanSeeGrim ? handleDirectJoinVoiceRoom : undefined}
             pointerStyleOverride={
               isStoryteller
                 ? state.pointerStyle || (user && !user.isGuest ? user.nominationPointer : undefined) || localPointerStyle
