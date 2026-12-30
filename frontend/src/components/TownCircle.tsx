@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, MessageCircle, Pencil, Sparkles, X } from 'lucide-react';
+import { BookOpen, Check, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, MessageCircle, Moon, Pencil, Sparkles, Sun, X } from 'lucide-react';
 import type { Track } from 'livekit-client';
 import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
@@ -7,7 +7,8 @@ import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '.
 import { useTokenArtStyle } from '../tokenArt';
 import { DEFAULT_WHISPER_TRAIL_STYLE, type WhisperTrailStyle } from '../whisperTrail';
 import { WhisperTrailOverlay } from './WhisperTrailOverlay';
-import type { GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
+import type { GameSlot, GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
+import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { ReminderTokenBadge } from './ReminderTokenBadge';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
@@ -63,6 +64,10 @@ interface Props {
   onDirectJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
   onSwapSeats?: (fromId: string, toId: string) => void;
   onMoveSeat?: (fromId: string, targetIndex: number) => void;
+  hearthShadowMode?: boolean;
+  activeGameSlot?: GameSlot;
+  companionState?: GameState;
+  onToggleGameSlot?: (nextSlot: GameSlot) => void;
 }
 
 function formatAwayVoiceLabel(roomId: string): string {
@@ -461,6 +466,10 @@ export const TownCircle: React.FC<Props> = ({
   onDirectJoinVoiceRoom,
   onSwapSeats,
   onMoveSeat,
+  hearthShadowMode = false,
+  activeGameSlot = 'hearth',
+  companionState,
+  onToggleGameSlot,
 }) => {
   const roleMap = new Map<string, Role>();
   for (const r of PLATFORM_WANDERERS) roleMap.set(r.id, r);
@@ -501,9 +510,9 @@ export const TownCircle: React.FC<Props> = ({
   // Because reminder tokens now cluster inward into the circle, player pods can sit closer and larger while scaling with screen size.
   const maxSize = count <= 6 ? 1840 : count <= 10 ? 1920 : count <= 14 ? 2000 : 2080;
   const scale = Math.max(0.76, Math.min(2.85, circleSize / 680));
-  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : 28.5;
-  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : 46.5;
-  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 52;
+  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : count <= 15 ? 28.5 : 30;
+  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : count <= 15 ? 46.5 : 47.5;
+  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 48;
   const tokenDiameter = Math.round(baseTokenDiameter * scale);
   const ringMidPct = (tokenOrbitPct + podOrbitPct) / 2;
 
@@ -517,7 +526,7 @@ export const TownCircle: React.FC<Props> = ({
   const maxByRadial = Math.floor((radialGap - tokenDiameter / 2 - 8) * 2);
   const maxPortraitFit = Math.max(44, Math.floor(Math.min(maxByChord, maxByRadial)));
 
-  const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : 124) * scale);
+  const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : count <= 15 ? 124 : 104) * scale);
   const avatarSize = Math.min(targetAvatarSize, maxPortraitFit);
   const videoDiameter = avatarSize;
 
@@ -1036,12 +1045,65 @@ export const TownCircle: React.FC<Props> = ({
             fontSize: '1.08rem',
             fontWeight: 700,
             lineHeight: 1.18,
-            color: '#f2e6cf',
+            color: hearthShadowMode
+              ? activeGameSlot === 'shadow'
+                ? '#dce8ff'
+                : '#fce2a6'
+              : '#f2e6cf',
             textShadow: '0 2px 8px rgba(0, 0, 0, 0.78)',
           }}
         >
           {state.script.name}
         </div>
+        {hearthShadowMode && (
+          <div
+            style={{
+              marginTop: '0.25rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              pointerEvents: 'auto',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.24rem',
+                padding: '0.12rem 0.48rem',
+                borderRadius: '999px',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                background: HEARTH_SHADOW_THEMES[activeGameSlot].bgStrong,
+                border: `1px solid ${HEARTH_SHADOW_THEMES[activeGameSlot].border}`,
+                color: HEARTH_SHADOW_THEMES[activeGameSlot].bright,
+              }}
+            >
+              {activeGameSlot === 'shadow' ? <Moon size={10} /> : <Sun size={10} />}
+              {HEARTH_SHADOW_THEMES[activeGameSlot].label}
+            </span>
+            {onToggleGameSlot && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  fontSize: '0.64rem',
+                  padding: '0.12rem 0.45rem',
+                  borderRadius: '999px',
+                  borderColor: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].border,
+                  background: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].bgStrong,
+                  color: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].bright,
+                }}
+                onClick={() => onToggleGameSlot(activeGameSlot === 'hearth' ? 'shadow' : 'hearth')}
+                title="Flip between Hearth and Shadow boards (Tab)"
+              >
+                Flip to {activeGameSlot === 'hearth' ? 'Shadow' : 'Hearth'}
+              </button>
+            )}
+          </div>
+        )}
         <div
           className="serif-body"
           style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.16rem' }}
@@ -1233,6 +1295,7 @@ export const TownCircle: React.FC<Props> = ({
                 gap: '0.18rem',
               }}
             >
+              <div style={{ position: 'relative', display: 'inline-flex' }}>
               <RoleTooltip
                 role={displayRole}
                 subtitle={isGuess ? 'Your speculative guess' : undefined}
@@ -1274,7 +1337,9 @@ export const TownCircle: React.FC<Props> = ({
                                   ? '0 0 14px rgba(212, 170, 90, 0.55)'
                                   : alignmentRing
                                     ? `0 0 12px ${alignmentRing}77`
-                                    : '0 6px 14px rgba(0, 0, 0, 0.65)',
+                                    : hearthShadowMode
+                                      ? HEARTH_SHADOW_THEMES[activeGameSlot].tokenRing
+                                      : '0 6px 14px rgba(0, 0, 0, 0.65)',
                   }}
                   title={
                     isSpectator
@@ -1611,39 +1676,124 @@ export const TownCircle: React.FC<Props> = ({
                 </button>
               </RoleTooltip>
 
-              {/* Compact role label right below token when token is small (<56px) */}
-              {displayRole && tokenDiameter < 56 && (
-                <RoleTooltip
-                  role={displayRole}
-                  subtitle={isGuess ? 'Your speculative guess' : undefined}
-                  showStorytellerMeta={isStoryteller}
-                >
+              {/* Hearth & Shadow companion mini-token with its own rich RoleTooltip */}
+              {hearthShadowMode && companionState && onToggleGameSlot && (() => {
+                const otherSlot: GameSlot = activeGameSlot === 'hearth' ? 'shadow' : 'hearth';
+                const otherTheme = HEARTH_SHADOW_THEMES[otherSlot];
+                const compPlayer = companionState.players.find((cp) => cp.id === p.id);
+                if (!compPlayer) return null;
+                const compRole = compPlayer.roleId
+                  ? (companionState.script.roles.find((r) => r.id === compPlayer.roleId) ||
+                      companionState.customWanderers?.find((r) => r.id === compPlayer.roleId) ||
+                      PLATFORM_WANDERERS.find((r) => r.id === compPlayer.roleId))
+                  : undefined;
+                const compVisible = Boolean(compRole && (showGrim || isYou || companionState.grimRevealed || compPlayer.roleRevealed));
+                const compRemCount = showGrim ? (compPlayer.reminders?.length || 0) : 0;
+                const compStatus = compPlayer.isDead
+                  ? compPlayer.hasGhostVote
+                    ? 'Dead, Ghost Vote'
+                    : 'Dead, No Vote'
+                  : 'Alive';
+                const compRemLabels = showGrim && compPlayer.reminders?.length
+                  ? ` · Reminders: ${compPlayer.reminders.map((r) => r.label).join(', ')}`
+                  : '';
+                const compSubtitle = `${otherTheme.label} (${compStatus})${compRemLabels} · Click to flip`;
+                const badgeSize = Math.max(26, Math.min(32, Math.round(tokenDiameter * 0.45)));
+                const innerDiameter = badgeSize - 4;
+                return (
                   <div
                     style={{
-                      fontSize: '0.62rem',
-                      fontWeight: 700,
-                      color: TEAM_COLORS[displayRole.team],
-                      background: 'rgba(20, 14, 11, 0.85)',
-                      padding: '0 4px',
-                      borderRadius: '3px',
-                      whiteSpace: 'nowrap',
-                      cursor: 'help',
+                      position: 'absolute',
+                      bottom: -6,
+                      right: -7,
+                      zIndex: 14,
+                      display: 'inline-flex',
                     }}
                   >
-                    {displayRole.name}
+                    <RoleTooltip
+                      role={compVisible ? compRole : undefined}
+                      subtitle={compSubtitle}
+                      showStorytellerMeta={isStoryteller}
+                    >
+                      <button
+                        type="button"
+                        data-testid="hearth-shadow-companion-badge"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleGameSlot(otherSlot);
+                        }}
+                        title={
+                          compVisible && compRole
+                            ? undefined
+                            : `${otherTheme.label}: Hidden (${compStatus}) - Click to flip to ${otherTheme.label}`
+                        }
+                        style={{
+                          position: 'relative',
+                          boxSizing: 'border-box',
+                          padding: 0,
+                          width: `${badgeSize}px`,
+                          height: `${badgeSize}px`,
+                          borderRadius: '999px',
+                          background: otherTheme.badgeBg,
+                          border: `2px solid ${otherTheme.accent}`,
+                          color: otherTheme.badgeText,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          overflow: 'hidden',
+                          boxShadow: `0 2px 7px rgba(0, 0, 0, 0.8), 0 0 8px ${otherTheme.ringGlow}`,
+                          opacity: compPlayer.isDead ? 0.62 : 1,
+                          filter: compPlayer.isDead ? 'grayscale(0.7)' : 'none',
+                          cursor: 'pointer',
+                          transition: 'transform 0.16s ease',
+                        }}
+                      >
+                        {compVisible && compRole ? (
+                          <RoleIcon role={compRole} diameter={innerDiameter} />
+                        ) : otherSlot === 'shadow' ? (
+                          <Moon size={Math.max(11, innerDiameter - 8)} />
+                        ) : (
+                          <Sun size={Math.max(11, innerDiameter - 8)} />
+                        )}
+                        {compRemCount > 0 && (
+                          <span
+                            aria-label={`${compRemCount} ${otherTheme.label} reminders`}
+                            style={{
+                              position: 'absolute',
+                              bottom: 0,
+                              right: 0,
+                              minWidth: 11,
+                              height: 11,
+                              padding: '0 2px',
+                              borderRadius: '999px',
+                              background: '#b01c24',
+                              color: '#fff6e6',
+                              fontSize: '7.5px',
+                              fontWeight: 800,
+                              lineHeight: '11px',
+                              textAlign: 'center',
+                              border: '1px solid #f5ebd8',
+                            }}
+                          >
+                            {compRemCount}
+                          </span>
+                        )}
+                      </button>
+                    </RoleTooltip>
                   </div>
-                </RoleTooltip>
-              )}
+                );
+              })()}
+              </div>
 
               {/* Visual Reminder Tokens (clustered inward along the seat's radius into the circle) */}
               {(() => {
-                const visibleReminders = canSeeGrim
+                const visibleReminders = showGrim
                   ? p.reminders || []
                   : playerReminders?.[p.id] || [];
                 if (visibleReminders.length === 0) return null;
                 const remDiscSize = Math.round((count <= 10 ? 24 : 22) * Math.max(0.92, Math.min(2.4, scale)));
                 const hasPerceivedPill = Boolean(
-                  canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
+                  showGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
                 );
                 // Top-arc seats point inward straight down where the "Sees:" pill sits; give a little extra clearance there.
                 const extraClearance = hasPerceivedPill && sin < -0.5 ? 11 : 0;
@@ -1672,7 +1822,7 @@ export const TownCircle: React.FC<Props> = ({
                             left: `calc(50% + ${dx.toFixed(1)}px)`,
                             top: `calc(50% + ${dy.toFixed(1)}px)`,
                             transform: 'translate(-50%, -50%)',
-                            zIndex: 6,
+                            zIndex: 12,
                             pointerEvents: 'auto',
                           }}
                         >

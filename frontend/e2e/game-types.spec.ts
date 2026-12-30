@@ -72,6 +72,7 @@ async function joinPlayer(page: Page, roomCode: string, tableName: string, playe
   await page.getByPlaceholder(/Clara/i).fill(playerName);
   await page.getByRole('button', { name: /Join Table/i }).click();
   await expect(page.getByText(tableName)).toBeVisible();
+  await page.getByTestId('take-seat-btn').click();
 }
 
 async function closeSeatModal(stPage: Page): Promise<void> {

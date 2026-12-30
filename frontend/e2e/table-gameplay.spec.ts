@@ -58,12 +58,11 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
         if (pronouns) {
           await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(pronouns);
         }
-        if (asSpectator) {
-          await page.getByRole('button', { name: /Watch as Spectator/i }).click();
-        } else {
-          await page.getByRole('button', { name: /Join Table/i }).click();
-        }
+        await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Candlelight Table')).toBeVisible();
+        if (!asSpectator) {
+          await page.getByTestId('take-seat-btn').click();
+        }
       };
 
       await joinAs(p1Page, 'Alice', 'she/her');

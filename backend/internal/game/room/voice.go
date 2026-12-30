@@ -23,7 +23,7 @@ func (r *Room) isStorytellerIDLocked(id string) bool {
 		return false
 	}
 	if (r.State.HostUserID != "" && id == r.State.HostUserID) ||
-		(r.State.CoHost != nil && r.State.CoHost.ID == id) {
+		r.State.FindCoHost(id) != nil {
 		return true
 	}
 	for cl := range r.clients {
@@ -44,7 +44,7 @@ func (r *Room) hasOtherNonSTInRoomLocked(subroom, excludeID string) bool {
 }
 
 func (r *Room) grantPrivateSubroomLocked(subroom, userID string) {
-	if !strings.HasPrefix(subroom, "private-") || userID == "" {
+	if (!strings.HasPrefix(subroom, "private-") && subroom != "sanctum") || userID == "" {
 		return
 	}
 	if r.privateRoomAccess == nil {
@@ -62,12 +62,12 @@ func (r *Room) prunePrivateRoomAccessLocked() {
 	}
 	active := make(map[string]bool)
 	for _, rid := range r.State.VoicePresence {
-		if strings.HasPrefix(rid, "private-") {
+		if strings.HasPrefix(rid, "private-") || rid == "sanctum" {
 			active[rid] = true
 		}
 	}
 	for _, inv := range r.State.VoiceInvites {
-		if strings.HasPrefix(inv.RoomID, "private-") {
+		if strings.HasPrefix(inv.RoomID, "private-") || inv.RoomID == "sanctum" {
 			active[inv.RoomID] = true
 		}
 	}
@@ -110,7 +110,7 @@ func (r *Room) CheckVoiceAccess(identity, subroom string) (res VoiceAccessResult
 	}
 
 	isST := (r.State.HostUserID != "" && identity == r.State.HostUserID) ||
-		(r.State.CoHost != nil && r.State.CoHost.ID == identity)
+		r.State.FindCoHost(identity) != nil
 	res.IsStoryteller = isST
 
 	isSeated := false
@@ -148,9 +148,36 @@ func (r *Room) CheckVoiceAccess(identity, subroom string) (res VoiceAccessResult
 		return res
 	}
 
-	// Standard rooms (town-square, whisper-1..3, sanctum)
+	// Storyteller Sanctum: always open Day & Night for Storytellers and Grimoire-approved spectators.
+	// Regular players may only enter if discreetly invited by a Storyteller.
+	if subroom == "sanctum" {
+		if isST || res.CanSeeGrim {
+			res.CanJoinSubroom = true
+			return res
+		}
+		if isSpec {
+			return res
+		}
+		if r.State.Phase == "night" && r.hasOtherNonSTInRoomLocked("sanctum", identity) {
+			return res
+		}
+		if r.State.VoicePresence[identity] == "sanctum" || r.privateRoomAccess["sanctum"][identity] {
+			res.CanJoinSubroom = true
+			return res
+		}
+		for _, inv := range r.State.VoiceInvites {
+			if inv.RoomID == "sanctum" && inv.TargetID == identity && r.isStorytellerIDLocked(inv.SenderID) {
+				r.grantPrivateSubroomLocked("sanctum", identity)
+				res.CanJoinSubroom = true
+				return res
+			}
+		}
+		return res
+	}
+
+	// Standard rooms (town-square, whisper-1..3)
 	if !strings.HasPrefix(subroom, "private-") {
-		// At night, all fixed side rooms (whisper-1..3, sanctum) are closed; only town-square is open.
+		// At night, fixed side rooms (whisper-1..3) are closed; only town-square is open.
 		if r.State.Phase == "night" && subroom != "town-square" {
 			res.CanJoinSubroom = false
 			return res
@@ -269,10 +296,14 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if !targetIsHost && targetPlayer == nil {
 			return false, true
 		}
-		// At night, fixed side rooms are closed and private whispers are strictly
-		// between a single player and Storyteller(s).
+		// Only Storytellers may invite someone into the Storyteller Sanctum.
+		if roomID == "sanctum" && !c.IsStoryteller {
+			return false, true
+		}
+		// At night, fixed whisper rooms are closed; private rooms and Storyteller Sanctum
+		// are strictly between a single player and Storyteller(s).
 		if r.State.Phase == "night" {
-			if !strings.HasPrefix(roomID, "private-") {
+			if !strings.HasPrefix(roomID, "private-") && roomID != "sanctum" {
 				return false, true
 			}
 			if !c.IsStoryteller && !targetIsHost {
@@ -361,10 +392,18 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if !isValidVoiceRoomID(roomID) {
 			return false, true
 		}
-		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" {
+		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" && !(roomID == "sanctum" && r.privateRoomAccess["sanctum"][c.ID]) {
 			return false, true
 		}
-		if r.State.Phase == "night" && roomID != "town-square" {
+		if roomID == "sanctum" && !c.IsStoryteller {
+			if !r.privateRoomAccess["sanctum"][c.ID] {
+				return false, true
+			}
+			if r.State.Phase == "night" && r.hasOtherNonSTInRoomLocked("sanctum", c.ID) {
+				return false, true
+			}
+		}
+		if r.State.Phase == "night" && roomID != "town-square" && roomID != "sanctum" {
 			if !strings.HasPrefix(roomID, "private-") {
 				return false, true
 			}

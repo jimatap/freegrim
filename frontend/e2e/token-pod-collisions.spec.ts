@@ -80,6 +80,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
         await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(entry.pronouns);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('Collision Stress Table')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       }
       await expect(stPage.getByTestId('role-token')).toHaveCount(8);
 
@@ -389,6 +390,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
             await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(entry.pronouns);
             await page.getByRole('button', { name: /Join Table/i }).click();
             await expect(page.getByText('15-Player Stress Table')).toBeVisible();
+            await page.getByTestId('take-seat-btn').click();
           })
         );
       }

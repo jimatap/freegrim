@@ -43,6 +43,8 @@ type ActionMessage struct {
 	PerceivedRoleID string            `json:"perceivedRoleId,omitempty"`
 	PerceivedRoles  map[string]string `json:"perceivedRoles,omitempty"`
 	NoticeID        string            `json:"noticeId,omitempty"`
+	Night           int               `json:"night,omitempty"`
+	Completed       *bool             `json:"completed,omitempty"`
 	PromptKind      string            `json:"promptKind,omitempty"`
 	PromptCount     int               `json:"promptCount,omitempty"`
 	Choice          string            `json:"choice,omitempty"`
@@ -59,6 +61,9 @@ type ActionMessage struct {
 	TimerKind       string            `json:"timerKind,omitempty"`
 	DurationSec     int               `json:"durationSec,omitempty"`
 	Visibility      *TableVisibility  `json:"visibility,omitempty"`
+	GameSlot        string            `json:"gameSlot,omitempty"`
+	Enabled         *bool             `json:"enabled,omitempty"`
+	ClearScope      string            `json:"clearScope,omitempty"`
 }
 
 func (r *Room) HandleAction(c *Client, raw []byte) {

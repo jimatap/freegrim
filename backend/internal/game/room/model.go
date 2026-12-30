@@ -98,8 +98,12 @@ type PlayerNoticeResponse struct {
 
 type PlayerNotice struct {
 	ID          string                `json:"id"`
+	GameSlot    string                `json:"gameSlot,omitempty"` // "" | "hearth" | "shadow"
 	TargetID    string                `json:"targetId"`
 	TargetName  string                `json:"targetName"`
+	SentByID    string                `json:"sentById,omitempty"`
+	SentByName  string                `json:"sentByName,omitempty"`
+	RoleID      string                `json:"roleId,omitempty"`
 	Night       int                   `json:"night"`
 	Kind        string                `json:"kind"` // "info" | "grimoire" | "prompt"
 	Title       string                `json:"title"`
@@ -114,6 +118,7 @@ type PlayerNotice struct {
 }
 
 type Nomination struct {
+	GameSlot      string          `json:"gameSlot,omitempty"` // "" | "hearth" | "shadow"
 	NominatorID   string          `json:"nominatorId"`
 	NomineeID     string          `json:"nomineeId"`
 	Nominator     string          `json:"nominator"`
@@ -167,6 +172,9 @@ type VoiceJoinRequest struct {
 	Timestamp     int64  `json:"timestamp"`
 }
 
+// MaxCoHosts is the maximum number of Co-Storytellers in addition to the primary host (4 STs total).
+const MaxCoHosts = 3
+
 type CoStoryteller struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -205,6 +213,7 @@ type TableTimer struct {
 
 type OpenGraveReveal struct {
 	ID         string `json:"id"`
+	GameSlot   string `json:"gameSlot,omitempty"` // "" | "hearth" | "shadow"
 	PlayerID   string `json:"playerId"`
 	PlayerName string `json:"playerName"`
 	RoleID     string `json:"roleId"`
@@ -232,6 +241,33 @@ func DefaultTableVisibility() TableVisibility {
 	}
 }
 
+type PlayerGameState struct {
+	IsDead          bool            `json:"isDead"`
+	HasGhostVote    bool            `json:"hasGhostVote"`
+	RoleID          string          `json:"roleId,omitempty"`
+	PerceivedRoleID string          `json:"perceivedRoleId,omitempty"`
+	RoleRevealed    bool            `json:"roleRevealed,omitempty"`
+	Alignment       string          `json:"alignment,omitempty"`
+	IsDeparted      bool            `json:"isDeparted,omitempty"`
+	IsSilentWitness bool            `json:"isSilentWitness,omitempty"`
+	Reminders       []ReminderToken `json:"reminders"`
+}
+
+type ShadowGameState struct {
+	Script              scripts.Script              `json:"script"`
+	DayNumber           int                         `json:"dayNumber"`
+	Players             map[string]*PlayerGameState `json:"players"`
+	VoteHistory         []VoteRecord                `json:"voteHistory"`
+	Bluffs              []string                    `json:"bluffs"`
+	GrimRevealed        bool                        `json:"grimRevealed,omitempty"`
+	Winner              string                      `json:"winner,omitempty"`
+	ActiveMyths         []string                    `json:"activeMyths,omitempty"`
+	CustomWanderers     []scripts.Role              `json:"customWanderers,omitempty"`
+	OpenGraveReveal     *OpenGraveReveal            `json:"openGraveReveal,omitempty"`
+	NightMasks          map[string]NightMask        `json:"nightMasks,omitempty"`
+	NightCompletedSteps map[string]string           `json:"nightCompletedSteps,omitempty"`
+}
+
 type State struct {
 	Code                string               `json:"code"`
 	Name                string               `json:"name"`
@@ -242,6 +278,7 @@ type State struct {
 	HostSupporterTier   string               `json:"hostSupporterTier,omitempty"`
 	HostConnected       bool                 `json:"hostConnected"`
 	CoHost              *CoStoryteller       `json:"coHost,omitempty"`
+	CoHosts             []*CoStoryteller     `json:"coHosts,omitempty"`
 	CoHostInviteToken   string               `json:"coHostInviteToken,omitempty"`
 	Script              scripts.Script       `json:"script"`
 	Phase               string               `json:"phase"` // "day" | "night"
@@ -273,8 +310,11 @@ type State struct {
 	OpenGraveReveal     *OpenGraveReveal     `json:"openGraveReveal,omitempty"`
 	TownRecallAt        int64                `json:"townRecallAt,omitempty"`
 	NightMasks          map[string]NightMask `json:"nightMasks,omitempty"`
+	NightCompletedSteps map[string]string    `json:"nightCompletedSteps,omitempty"`
 	Visibility          *TableVisibility     `json:"visibility,omitempty"`
 	GatedNotice         string               `json:"gatedNotice,omitempty"`
+	HearthShadowMode    bool                 `json:"hearthShadowMode,omitempty"`
+	Shadow              *ShadowGameState     `json:"shadow,omitempty"`
 }
 
 func (s *State) EffectiveVisibility() TableVisibility {
@@ -282,6 +322,62 @@ func (s *State) EffectiveVisibility() TableVisibility {
 		return DefaultTableVisibility()
 	}
 	return *s.Visibility
+}
+
+// AllCoHosts returns all Co-Storytellers, falling back to legacy CoHost when CoHosts is empty.
+func (s *State) AllCoHosts() []*CoStoryteller {
+	if len(s.CoHosts) > 0 {
+		return s.CoHosts
+	}
+	if s.CoHost != nil {
+		return []*CoStoryteller{s.CoHost}
+	}
+	return nil
+}
+
+// NormalizeCoHosts ensures CoHosts and legacy CoHost stay in sync.
+func (s *State) NormalizeCoHosts() {
+	if len(s.CoHosts) == 0 && s.CoHost != nil {
+		s.CoHosts = []*CoStoryteller{s.CoHost}
+	}
+	if len(s.CoHosts) > MaxCoHosts {
+		s.CoHosts = s.CoHosts[:MaxCoHosts]
+	}
+	if len(s.CoHosts) > 0 {
+		s.CoHost = s.CoHosts[0]
+	} else {
+		s.CoHost = nil
+	}
+}
+
+// FindCoHost returns the matching CoStoryteller by user ID, or nil.
+func (s *State) FindCoHost(id string) *CoStoryteller {
+	if id == "" {
+		return nil
+	}
+	for _, ch := range s.AllCoHosts() {
+		if ch != nil && ch.ID == id {
+			return ch
+		}
+	}
+	return nil
+}
+
+// AllStorytellerIDs returns the deduplicated list of all Storyteller IDs (primary host + co-hosts).
+func (s *State) AllStorytellerIDs() []string {
+	seen := make(map[string]bool, 4)
+	ids := make([]string, 0, 4)
+	if s.HostUserID != "" {
+		seen[s.HostUserID] = true
+		ids = append(ids, s.HostUserID)
+	}
+	for _, ch := range s.AllCoHosts() {
+		if ch != nil && ch.ID != "" && !seen[ch.ID] {
+			seen[ch.ID] = true
+			ids = append(ids, ch.ID)
+		}
+	}
+	return ids
 }
 
 // SpectatorCanSeeGrim reports whether the given spectator has been granted Grimoire access.
@@ -372,16 +468,41 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 	}
 	if !canSeeGrim {
 		cp.NightMasks = nil
-	} else if len(s.NightMasks) > 0 {
-		masks := make(map[string]NightMask, len(s.NightMasks))
-		for k, v := range s.NightMasks {
-			masks[k] = v
+		cp.NightCompletedSteps = nil
+	} else {
+		if len(s.NightMasks) > 0 {
+			masks := make(map[string]NightMask, len(s.NightMasks))
+			for k, v := range s.NightMasks {
+				masks[k] = v
+			}
+			cp.NightMasks = masks
 		}
-		cp.NightMasks = masks
+		if len(s.NightCompletedSteps) > 0 {
+			steps := make(map[string]string, len(s.NightCompletedSteps))
+			for k, v := range s.NightCompletedSteps {
+				steps[k] = v
+			}
+			cp.NightCompletedSteps = steps
+		}
 	}
-	if s.CoHost != nil {
-		ch := *s.CoHost
-		cp.CoHost = &ch
+	coHosts := s.AllCoHosts()
+	if len(coHosts) > 0 {
+		copied := make([]*CoStoryteller, 0, len(coHosts))
+		for _, ch := range coHosts {
+			if ch == nil {
+				continue
+			}
+			c := *ch
+			copied = append(copied, &c)
+		}
+		cp.CoHosts = copied
+		if len(copied) > 0 {
+			first := *copied[0]
+			cp.CoHost = &first
+		}
+	} else {
+		cp.CoHost = nil
+		cp.CoHosts = nil
 	}
 	if !isStoryteller {
 		cp.CoHostInviteToken = ""
@@ -519,10 +640,15 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 	}
 	// Copy voice presence map. During Night, private Storyteller<->player whispers are hidden
 	// from other players so nobody can tell who the Storyteller is speaking with.
+	// Storyteller Sanctum occupancy is always hidden from non-Grimoire viewers (Day & Night)
+	// so Storytellers can meet or pull a player in discreetly without Town noticing.
 	if len(s.VoicePresence) > 0 {
 		viewerRoom := s.VoicePresence[viewerID]
 		vp := make(map[string]string, len(s.VoicePresence))
 		for k, v := range s.VoicePresence {
+			if !canSeeGrim && v == "sanctum" && k != viewerID && viewerRoom != "sanctum" {
+				continue
+			}
 			if s.Phase == "night" && !canSeeGrim && v != "" && v != "town-square" {
 				if k != viewerID && (viewerRoom == "" || viewerRoom == "town-square" || v != viewerRoom) {
 					continue
@@ -532,6 +658,8 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		}
 		if len(vp) > 0 {
 			cp.VoicePresence = vp
+		} else {
+			cp.VoicePresence = nil
 		}
 	}
 	// Filter voice room invites: only the target, sender, and Storyteller see an invite.
@@ -555,5 +683,102 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		}
 		cp.VoiceJoinRequests = visible
 	}
+	// Filter Shadow game state independently for Hearth & Shadow mode.
+	if s.HearthShadowMode && s.Shadow != nil {
+		sh := *s.Shadow
+		sh.Players = make(map[string]*PlayerGameState, len(s.Shadow.Players))
+		for pid, ps := range s.Shadow.Players {
+			if ps == nil {
+				continue
+			}
+			psc := *ps
+			roleVisible := canSeeGrim || s.Shadow.GrimRevealed || ps.RoleRevealed
+			if !roleVisible {
+				if pid != viewerID {
+					psc.RoleID = ""
+					psc.PerceivedRoleID = ""
+				} else if psc.PerceivedRoleID != "" {
+					psc.RoleID = psc.PerceivedRoleID
+					psc.PerceivedRoleID = ""
+				}
+			}
+			if !canSeeGrim && !s.Shadow.GrimRevealed && pid != viewerID {
+				psc.Alignment = ""
+			}
+			if !canSeeGrim {
+				psc.Reminders = nil
+				if vis.HideNightDeathsUntilDawn && s.Phase == "night" && s.Shadow.NightMasks != nil {
+					if mask, ok := s.Shadow.NightMasks[pid]; ok {
+						psc.IsDead = mask.IsDead
+						psc.HasGhostVote = mask.HasGhostVote
+					}
+				}
+			} else {
+				rem := make([]ReminderToken, len(ps.Reminders))
+				copy(rem, ps.Reminders)
+				psc.Reminders = rem
+			}
+			sh.Players[pid] = &psc
+		}
+		if !canSeeGrim {
+			if !vis.ShowVoteHistory {
+				sh.VoteHistory = []VoteRecord{}
+			} else if !vis.ShowVoterNames && len(s.Shadow.VoteHistory) > 0 {
+				masked := make([]VoteRecord, len(s.Shadow.VoteHistory))
+				for i, v := range s.Shadow.VoteHistory {
+					vc := v
+					vc.Voters = []string{}
+					masked[i] = vc
+				}
+				sh.VoteHistory = masked
+			} else {
+				vh := make([]VoteRecord, len(s.Shadow.VoteHistory))
+				copy(vh, s.Shadow.VoteHistory)
+				sh.VoteHistory = vh
+			}
+			sh.Bluffs = nil
+			sh.NightMasks = nil
+			sh.NightCompletedSteps = nil
+		} else {
+			vh := make([]VoteRecord, len(s.Shadow.VoteHistory))
+			copy(vh, s.Shadow.VoteHistory)
+			sh.VoteHistory = vh
+			bluffs := make([]string, len(s.Shadow.Bluffs))
+			copy(bluffs, s.Shadow.Bluffs)
+			sh.Bluffs = bluffs
+			if len(s.Shadow.NightMasks) > 0 {
+				masks := make(map[string]NightMask, len(s.Shadow.NightMasks))
+				for k, v := range s.Shadow.NightMasks {
+					masks[k] = v
+				}
+				sh.NightMasks = masks
+			}
+			if len(s.Shadow.NightCompletedSteps) > 0 {
+				steps := make(map[string]string, len(s.Shadow.NightCompletedSteps))
+				for k, v := range s.Shadow.NightCompletedSteps {
+					steps[k] = v
+				}
+				sh.NightCompletedSteps = steps
+			}
+		}
+		if len(s.Shadow.ActiveMyths) > 0 {
+			myths := make([]string, len(s.Shadow.ActiveMyths))
+			copy(myths, s.Shadow.ActiveMyths)
+			sh.ActiveMyths = myths
+		}
+		if len(s.Shadow.CustomWanderers) > 0 {
+			cw := make([]scripts.Role, len(s.Shadow.CustomWanderers))
+			copy(cw, s.Shadow.CustomWanderers)
+			sh.CustomWanderers = cw
+		}
+		if s.Shadow.OpenGraveReveal != nil {
+			og := *s.Shadow.OpenGraveReveal
+			sh.OpenGraveReveal = &og
+		}
+		cp.Shadow = &sh
+	} else {
+		cp.Shadow = nil
+	}
+
 	return cp
 }

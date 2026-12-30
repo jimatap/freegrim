@@ -46,6 +46,7 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
       await p1Page.getByPlaceholder(/Clara/i).fill('Clara');
       await p1Page.getByRole('button', { name: /Join Table/i }).click();
       await expect(p1Page.getByText('Responsive Circle Table')).toBeVisible();
+      await p1Page.getByTestId('take-seat-btn').click();
       await expect(p1Page.getByTestId('player-pod').first()).toBeVisible();
 
       for (const vp of VIEWPORTS) {

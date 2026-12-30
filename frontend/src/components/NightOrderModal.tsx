@@ -10,9 +10,11 @@ import {
   Moon,
   Send,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
-import type { Jinx, NightAction, NoticePromptKind, Player, PlayerNotice, Role } from '../types/game';
+import type { GameSlot, Jinx, NightAction, NoticePromptKind, Player, PlayerNotice, Role } from '../types/game';
+import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
@@ -69,11 +71,14 @@ interface Props {
   jinxes?: Jinx[];
   players: Player[];
   notices?: PlayerNotice[];
+  nightCompletedSteps?: Record<string, string>;
   dayNumber: number;
   isStoryteller: boolean;
   onClose: () => void;
+  onToggleNightStepCompleted?: (roleId: string, night: number, completed: boolean) => void;
   onSendNotice?: (payload: {
     targetId: string;
+    roleId?: string;
     title: string;
     body: string;
     roleIds: string[];
@@ -81,7 +86,12 @@ interface Props {
     promptKind?: NoticePromptKind;
     promptCount?: number;
   }) => void;
-  onSendGrimoireReveal?: (payload: { targetId: string; title: string; body: string }) => void;
+  onSendGrimoireReveal?: (payload: { targetId: string; roleId?: string; title: string; body: string }) => void;
+  hearthShadowMode?: boolean;
+  activeGameSlot?: GameSlot;
+  hearthScriptName?: string;
+  shadowScriptName?: string;
+  onChangeGameSlot?: (slot: GameSlot) => void;
 }
 
 export const NightOrderModal: React.FC<Props> = ({
@@ -90,16 +100,24 @@ export const NightOrderModal: React.FC<Props> = ({
   jinxes = [],
   players,
   notices = [],
+  nightCompletedSteps,
   dayNumber,
   isStoryteller,
   onClose,
+  onToggleNightStepCompleted,
   onSendNotice,
   onSendGrimoireReveal,
+  hearthShadowMode = false,
+  activeGameSlot = 'hearth',
+  hearthScriptName,
+  shadowScriptName,
+  onChangeGameSlot,
 }) => {
   const [tab, setTab] = useState<'first' | 'other'>(dayNumber <= 1 ? 'first' : 'other');
   const [inPlayOnly, setInPlayOnly] = useState(true);
   const [stepIdx, setStepIdx] = useState(0);
-  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
+  const [localCompletedIds, setLocalCompletedIds] = useState<Set<string>>(new Set());
+  const [showNightLog, setShowNightLog] = useState(false);
 
   // Staged draft state for live Player Preview (nothing sends until Send is clicked)
   const [draftMode, setDraftMode] = useState<DraftMode>('info');
@@ -204,18 +222,37 @@ export const NightOrderModal: React.FC<Props> = ({
 
   if (!open) return null;
 
+  const stepKey = (roleId: string) => `${dayNumber}:${roleId}`;
+  const isRoleCompleted = (roleId: string) =>
+    onToggleNightStepCompleted
+      ? Boolean(nightCompletedSteps?.[stepKey(roleId)])
+      : localCompletedIds.has(roleId);
+  const completedByLabel = (roleId: string) => nightCompletedSteps?.[stepKey(roleId)] || '';
+  const completedCount = list.filter((r) => isRoleCompleted(r.id)).length;
+
   const toggleCompleted = (roleId: string) => {
-    setCompletedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(roleId)) next.delete(roleId);
-      else next.add(roleId);
-      return next;
-    });
+    const nextDone = !isRoleCompleted(roleId);
+    if (onToggleNightStepCompleted) {
+      onToggleNightStepCompleted(roleId, dayNumber, nextDone);
+    } else {
+      setLocalCompletedIds((prev) => {
+        const next = new Set(prev);
+        if (nextDone) next.add(roleId);
+        else next.delete(roleId);
+        return next;
+      });
+    }
   };
 
   const handleMarkDoneAndNext = () => {
     if (!activeRole) return;
-    setCompletedIds((prev) => new Set(prev).add(activeRole.id));
+    if (!isRoleCompleted(activeRole.id)) {
+      if (onToggleNightStepCompleted) {
+        onToggleNightStepCompleted(activeRole.id, dayNumber, true);
+      } else {
+        setLocalCompletedIds((prev) => new Set(prev).add(activeRole.id));
+      }
+    }
     if (stepIdx < list.length - 1) {
       setStepIdx(stepIdx + 1);
     }
@@ -298,6 +335,7 @@ export const NightOrderModal: React.FC<Props> = ({
     if (draftMode === 'info' && onSendNotice) {
       onSendNotice({
         targetId: targetPlayerId,
+        roleId: activeRole?.id,
         title: effectiveTitle,
         body: msgBody.trim(),
         roleIds: pickedRoleIds,
@@ -313,6 +351,7 @@ export const NightOrderModal: React.FC<Props> = ({
     if (draftMode === 'prompt' && onSendNotice) {
       onSendNotice({
         targetId: targetPlayerId,
+        roleId: activeRole?.id,
         title: effectiveTitle,
         body: effectivePromptBody,
         roleIds: [],
@@ -327,6 +366,7 @@ export const NightOrderModal: React.FC<Props> = ({
     if (draftMode === 'grimoire' && onSendGrimoireReveal) {
       onSendGrimoireReveal({
         targetId: targetPlayerId,
+        roleId: activeRole?.id,
         title: effectiveTitle,
         body: grimBody.trim() || (activeRole ? `Shown during ${activeRole.name}'s night turn.` : ''),
       });
@@ -334,11 +374,36 @@ export const NightOrderModal: React.FC<Props> = ({
     }
   };
 
-  const targetPromptsThisNight = notices
-    .filter((n) => n.targetId === targetPlayerId && n.night === dayNumber)
-    .slice(-3)
-    .reverse();
+  const noticesThisNight = notices.filter((n) => n.night === dayNumber);
+  const repliesThisNightCount = noticesThisNight.filter((n) => Boolean(n.response)).length;
+  const targetNoticesThisNight = noticesThisNight.filter((n) => n.targetId === targetPlayerId);
   const playerMap = new Map(players.map((p) => [p.id, p]));
+  const formatResponseSummary = (pr: PlayerNotice): string => {
+    if (!pr.response) return '';
+    const respPlayers = (pr.response.playerIds || [])
+      .map((id) => playerMap.get(id)?.name)
+      .filter(Boolean);
+    const respRoles = (pr.response.roleIds || [])
+      .map((id) => roleMap.get(id)?.name)
+      .filter(Boolean);
+    return [...respPlayers, ...respRoles, ...(pr.response.choice ? [pr.response.choice] : [])].join(', ');
+  };
+  const jumpToNoticeConversation = (n: PlayerNotice) => {
+    if (n.roleId) {
+      const idx = list.findIndex((r) => r.id === n.roleId);
+      if (idx >= 0) setStepIdx(idx);
+    } else {
+      const targetPlayer = playerMap.get(n.targetId);
+      if (targetPlayer) {
+        const idx = list.findIndex(
+          (r) => r.id === targetPlayer.roleId || r.id === targetPlayer.perceivedRoleId
+        );
+        if (idx >= 0) setStepIdx(idx);
+      }
+    }
+    setTargetPlayerId(n.targetId);
+    setShowNightLog(false);
+  };
   const previewRoles = pickedRoleIds.map((id) => roleMap.get(id)).filter(Boolean) as Role[];
   const previewPlayers = pickedPlayerIds.map((id) => playerMap.get(id)).filter(Boolean) as Player[];
   const seatedPlayers = players.filter((p) => !p.isEmpty);
@@ -356,9 +421,48 @@ export const NightOrderModal: React.FC<Props> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: '0.9rem',
+          borderColor: hearthShadowMode ? HEARTH_SHADOW_THEMES[activeGameSlot].border : undefined,
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {hearthShadowMode && onChangeGameSlot && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+            {([
+              { slot: 'hearth' as GameSlot, name: hearthScriptName || 'Hearth' },
+              { slot: 'shadow' as GameSlot, name: shadowScriptName || 'Shadow' },
+            ]).map(({ slot, name }) => {
+              const theme = HEARTH_SHADOW_THEMES[slot];
+              const isSelected = activeGameSlot === slot;
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => {
+                    onChangeGameSlot(slot);
+                    setStepIdx(0);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.35rem',
+                    padding: '0.44rem 0.65rem',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: isSelected ? theme.bgStrong : 'rgba(18, 14, 12, 0.72)',
+                    border: `1px solid ${isSelected ? theme.accent : 'var(--border-subtle)'}`,
+                    color: isSelected ? theme.bright : 'var(--text-secondary)',
+                  }}
+                >
+                  {slot === 'hearth' ? <Sun size={13} /> : <Moon size={13} />}
+                  <span>{theme.label}: {name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -369,12 +473,24 @@ export const NightOrderModal: React.FC<Props> = ({
               </h2>
               {isStoryteller && list.length > 0 && (
                 <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                  Step {Math.min(stepIdx + 1, list.length)} of {list.length} · {completedIds.size} completed
+                  Step {Math.min(stepIdx + 1, list.length)} of {list.length} · {completedCount} completed (synced across STs)
                 </div>
               )}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            {isStoryteller && (
+              <button
+                type="button"
+                className={`btn btn-sm ${showNightLog ? 'btn-primary' : ''}`}
+                onClick={() => setShowNightLog((v) => !v)}
+                data-testid="night-log-toggle"
+                title="View all night cards sent and player replies across all Storytellers"
+              >
+                <MessageSquare size={13} /> Night Log ({noticesThisNight.length}
+                {repliesThisNightCount > 0 ? ` · ${repliesThisNightCount} replied` : ''})
+              </button>
+            )}
             <button
               type="button"
               className={`btn btn-sm ${tab === 'first' ? 'btn-primary' : ''}`}
@@ -413,6 +529,99 @@ export const NightOrderModal: React.FC<Props> = ({
             </button>
           </div>
         </div>
+
+        {isStoryteller && showNightLog && (
+          <div
+            data-testid="night-conversation-log"
+            style={{
+              padding: '0.75rem 0.85rem',
+              borderRadius: '10px',
+              background: 'rgba(18, 14, 12, 0.88)',
+              border: '1px solid var(--border-brass)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.5rem',
+              maxHeight: '260px',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                  color: '#e6cfa3',
+                }}
+              >
+                Night {dayNumber} Conversation Record (Shared Across Storytellers)
+              </span>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                Click any entry to jump to that player
+              </span>
+            </div>
+            {noticesThisNight.length === 0 ? (
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                No night cards or prompts sent yet on Night {dayNumber}.
+              </div>
+            ) : (
+              [...noticesThisNight].reverse().map((n) => {
+                const replySummary = formatResponseSummary(n);
+                const sentRoles = (n.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
+                const sentPlayers = (n.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => jumpToNoticeConversation(n)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '0.5rem 0.65rem',
+                      borderRadius: '8px',
+                      background: n.response
+                        ? 'rgba(104, 168, 104, 0.14)'
+                        : 'rgba(196, 152, 82, 0.08)',
+                      border: `1px solid ${
+                        n.response ? 'rgba(126, 200, 126, 0.45)' : 'var(--border-subtle)'
+                      }`,
+                      color: '#f2e6cf',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.22rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>
+                        To {n.targetName} · {n.title}
+                      </span>
+                      <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                        {n.sentByName ? `Sent by ${n.sentByName}` : 'Sent by ST'}
+                      </span>
+                    </div>
+                    {(n.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                        {n.message}
+                        {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
+                        {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
+                      </div>
+                    )}
+                    {n.response ? (
+                      <div style={{ fontSize: '0.76rem', color: '#a5e0a5' }}>
+                        <strong>{n.targetName} replied:</strong> {replySummary}
+                      </div>
+                    ) : n.kind === 'prompt' ? (
+                      <div style={{ fontSize: '0.72rem', color: '#e6cfa3', fontStyle: 'italic' }}>
+                        Waiting for {n.targetName} to reply...
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
 
         {list.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', padding: '1rem 0' }}>
@@ -482,13 +691,22 @@ export const NightOrderModal: React.FC<Props> = ({
             <div className="wt-night-step-rail">
               {list.map((r, i) => {
                 const isActive = i === Math.min(stepIdx, list.length - 1);
-                const done = completedIds.has(r.id);
+                const done = isRoleCompleted(r.id);
+                const doneBy = completedByLabel(r.id);
                 const holders = players.filter((p) => p.roleId === r.id || p.perceivedRoleId === r.id);
+                const holderIds = new Set(holders.map((h) => h.id));
+                const stepNotices = noticesThisNight.filter(
+                  (n) => n.roleId === r.id || holderIds.has(n.targetId)
+                );
+                const hasReply = stepNotices.some((n) => Boolean(n.response));
+                const hasWaitingPrompt = stepNotices.some((n) => n.kind === 'prompt' && !n.response);
+                const hasSent = stepNotices.length > 0;
                 return (
                   <button
                     key={r.id}
                     type="button"
                     onClick={() => setStepIdx(i)}
+                    title={done && doneBy ? `Completed by ${doneBy}` : undefined}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -497,8 +715,14 @@ export const NightOrderModal: React.FC<Props> = ({
                       borderRadius: '7px',
                       textAlign: 'left',
                       background: isActive ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
-                      border: `1px solid ${isActive ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
-                      opacity: done && !isActive ? 0.62 : 1,
+                      border: `1px solid ${
+                        isActive
+                          ? 'var(--border-brass)'
+                          : hasReply
+                          ? 'rgba(126, 200, 126, 0.55)'
+                          : 'var(--border-subtle)'
+                      }`,
+                      opacity: done && !isActive ? 0.72 : 1,
                       cursor: 'pointer',
                     }}
                   >
@@ -524,8 +748,55 @@ export const NightOrderModal: React.FC<Props> = ({
                       </span>
                     </RoleTooltip>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#efe5d1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {r.name}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#efe5d1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {r.name}
+                        </span>
+                        {hasReply ? (
+                          <span
+                            style={{
+                              fontSize: '0.58rem',
+                              fontWeight: 700,
+                              padding: '0.04rem 0.3rem',
+                              borderRadius: '999px',
+                              background: 'rgba(104, 168, 104, 0.28)',
+                              border: '1px solid rgba(126, 200, 126, 0.55)',
+                              color: '#b8f0b8',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Replied
+                          </span>
+                        ) : hasWaitingPrompt ? (
+                          <span
+                            style={{
+                              fontSize: '0.58rem',
+                              fontWeight: 700,
+                              padding: '0.04rem 0.3rem',
+                              borderRadius: '999px',
+                              background: 'rgba(196, 152, 82, 0.2)',
+                              border: '1px solid rgba(196, 152, 82, 0.45)',
+                              color: '#f3d89c',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Waiting
+                          </span>
+                        ) : hasSent ? (
+                          <span
+                            style={{
+                              fontSize: '0.58rem',
+                              fontWeight: 600,
+                              padding: '0.04rem 0.3rem',
+                              borderRadius: '999px',
+                              background: 'rgba(212, 195, 160, 0.14)',
+                              color: '#d8ccb5',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Sent
+                          </span>
+                        ) : null}
                       </div>
                       <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {holders.length > 0
@@ -613,9 +884,13 @@ export const NightOrderModal: React.FC<Props> = ({
                       type="button"
                       className="btn btn-sm"
                       onClick={() => toggleCompleted(activeRole.id)}
-                      title="Toggle step checkmark"
+                      title={
+                        isRoleCompleted(activeRole.id) && completedByLabel(activeRole.id)
+                          ? `Completed by ${completedByLabel(activeRole.id)}`
+                          : 'Toggle step checkmark (synced across all Storytellers)'
+                      }
                     >
-                      <BookOpen size={13} /> {completedIds.has(activeRole.id) ? 'Uncheck' : 'Check'}
+                      <BookOpen size={13} /> {isRoleCompleted(activeRole.id) ? 'Uncheck' : 'Check'}
                     </button>
                     <button
                       type="button"
@@ -862,49 +1137,83 @@ export const NightOrderModal: React.FC<Props> = ({
                       </select>
                     </div>
 
-                    {/* Live Player Prompt Responses */}
-                    {targetPromptsThisNight.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                        {targetPromptsThisNight.map((pr) => {
-                          const respPlayers = (pr.response?.playerIds || [])
-                            .map((id) => playerMap.get(id)?.name)
-                            .filter(Boolean);
-                          const respRoles = (pr.response?.roleIds || [])
-                            .map((id) => roleMap.get(id)?.name)
-                            .filter(Boolean);
-                          const summaryParts = [
-                            ...respPlayers,
-                            ...respRoles,
-                            ...(pr.response?.choice ? [pr.response.choice] : []),
-                          ];
+                    {/* Night Conversation Record for Selected Player (Shared Across All Storytellers) */}
+                    {targetNoticesThisNight.length > 0 && (
+                      <div
+                        data-testid="night-player-conversation"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.35rem',
+                          padding: '0.5rem 0.6rem',
+                          borderRadius: '8px',
+                          background: 'rgba(18, 14, 12, 0.72)',
+                          border: '1px solid var(--border-subtle)',
+                          maxHeight: '190px',
+                          overflowY: 'auto',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.07em',
+                            textTransform: 'uppercase',
+                            color: '#e6cfa3',
+                          }}
+                        >
+                          Night {dayNumber} Conversation with {recipient?.name || 'Player'} ({targetNoticesThisNight.length})
+                        </div>
+                        {targetNoticesThisNight.map((pr) => {
+                          const replySummary = formatResponseSummary(pr);
+                          const sentRoles = (pr.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
+                          const sentPlayers = (pr.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
                           return (
                             <div
                               key={pr.id}
                               style={{
-                                padding: '0.45rem 0.6rem',
+                                padding: '0.42rem 0.55rem',
                                 borderRadius: '7px',
                                 background: pr.response
                                   ? 'rgba(126, 200, 126, 0.12)'
-                                  : 'rgba(196, 152, 82, 0.1)',
+                                  : 'rgba(196, 152, 82, 0.09)',
                                 border: `1px solid ${
                                   pr.response
                                     ? 'rgba(126, 200, 126, 0.45)'
-                                    : 'rgba(196, 152, 82, 0.4)'
+                                    : 'rgba(196, 152, 82, 0.35)'
                                 }`,
-                                fontSize: '0.76rem',
+                                fontSize: '0.75rem',
                                 color: '#f2e6cf',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.18rem',
                               }}
                             >
-                              {pr.response ? (
-                                <span>
-                                  <strong style={{ color: '#a5e0a5' }}>{pr.targetName} responded:</strong>{' '}
-                                  {summaryParts.join(', ')}
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 700, color: '#efe5d1' }}>
+                                  {pr.sentByName ? `${pr.sentByName}: ` : 'ST: '}
+                                  {pr.title}
                                 </span>
-                              ) : (
-                                <span style={{ color: '#e6cfa3' }}>
-                                  Waiting for <strong>{pr.targetName}</strong> to respond ({pr.message || pr.promptKind})...
+                                <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                                  {pr.kind}
                                 </span>
+                              </div>
+                              {(pr.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
+                                <div style={{ color: 'var(--text-secondary)', fontSize: '0.73rem' }}>
+                                  {pr.message}
+                                  {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
+                                  {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
+                                </div>
                               )}
+                              {pr.response ? (
+                                <div style={{ color: '#a5e0a5' }}>
+                                  <strong>{pr.targetName} responded:</strong> {replySummary}
+                                </div>
+                              ) : pr.kind === 'prompt' ? (
+                                <div style={{ color: '#e6cfa3', fontStyle: 'italic' }}>
+                                  Waiting for <strong>{pr.targetName}</strong> to respond...
+                                </div>
+                              ) : null}
                             </div>
                           );
                         })}

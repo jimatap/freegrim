@@ -169,6 +169,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('Turnip Hollow Candlelight')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       };
 
       await joinSignedInPlayer(p1Page, 'Evelyn', 'she/her', 'e2e_evelyn', 'trans', 'pod');
@@ -615,7 +616,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await specPage.goto('/join');
         await specPage.getByPlaceholder('K7M9QP').fill(roomCode);
         await specPage.getByPlaceholder(/Clara/i).fill('Iris (Gallery)');
-        await specPage.getByRole('button', { name: /Watch as Spectator/i }).click();
+        await specPage.getByRole('button', { name: /Join Table/i }).click();
         await expect(specPage.getByText('Turnip Hollow Candlelight')).toBeVisible();
 
         // Spectator requests Grimoire access and Storyteller approves so Spectator Box chat unlocks

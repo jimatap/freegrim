@@ -40,6 +40,7 @@ test.describe('Nomination & Self-Nomination Flows', () => {
         await page.getByPlaceholder(/Clara/i).fill(name);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Nomination Table')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       }
 
       const aliceSeatBtn = stPage.getByRole('button', { name: /\bAlice\b/ }).first();
@@ -168,6 +169,7 @@ test.describe('Nomination & Self-Nomination Flows', () => {
         await page.getByPlaceholder(/Clara/i).fill(name);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('Pointer Clearance Table')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       }
       await expect(stPage.getByTestId('role-token')).toHaveCount(8);
 

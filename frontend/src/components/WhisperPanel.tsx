@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, ArrowRight, Crown, Globe, Lock, Megaphone, Send } from 'lucide-react';
-import type { Player, Spectator, WhisperMessage } from '../types/game';
+import type { CoStoryteller, Player, Spectator, WhisperMessage } from '../types/game';
 
 interface Props {
   youId: string;
   hostUserId: string;
   hostName: string;
+  coHosts?: CoStoryteller[];
   isStoryteller: boolean;
   isSpectator?: boolean;
   canSeeGrim?: boolean;
@@ -26,10 +27,15 @@ export function makeThreadKey(a: string, b: string): string {
   return [a, b].sort().join(',');
 }
 
+export function makeStorytellerBroadcastKey(playerId: string): string {
+  return `st:${playerId}`;
+}
+
 export const WhisperPanel: React.FC<Props> = ({
   youId,
   hostUserId,
   hostName,
+  coHosts = [],
   isStoryteller,
   isSpectator = false,
   canSeeGrim = false,
@@ -76,11 +82,36 @@ export const WhisperPanel: React.FC<Props> = ({
   const sameNeighbor = !!(leftNeighbor && rightNeighbor && leftNeighbor.id === rightNeighbor.id);
   const leftKey = leftNeighbor ? makeThreadKey(youId, leftNeighbor.id) : null;
   const rightKey = rightNeighbor ? makeThreadKey(youId, rightNeighbor.id) : null;
+  const displayHostName = hostName.trim() || 'Storyteller';
+  const allStorytellers = useMemo(() => {
+    const list: { id: string; name: string }[] = [];
+    if (hostUserId) list.push({ id: hostUserId, name: displayHostName });
+    for (const ch of coHosts) {
+      if (ch.id && !list.some((x) => x.id === ch.id)) {
+        list.push({ id: ch.id, name: ch.name?.trim() || 'Storyteller' });
+      }
+    }
+    return list;
+  }, [hostUserId, displayHostName, coHosts]);
+  const hasMultipleSTs = allStorytellers.length > 1;
+  const storytellerBroadcastKey =
+    !isStoryteller && youId && allStorytellers.length > 0
+      ? makeStorytellerBroadcastKey(youId)
+      : null;
   const storytellerKey =
     !isStoryteller && hostUserId && youId && hostUserId !== youId
       ? makeThreadKey(youId, hostUserId)
       : null;
-  const displayHostName = hostName.trim() || 'Storyteller';
+  const individualStByKey = useMemo(() => {
+    const m = new Map<string, { id: string; name: string }>();
+    if (isStoryteller || !youId) return m;
+    for (const st of allStorytellers) {
+      if (st.id !== youId) {
+        m.set(makeThreadKey(youId, st.id), st);
+      }
+    }
+    return m;
+  }, [isStoryteller, youId, allStorytellers]);
 
   // Lookup map for Storyteller initiating a new DM to any seated player or spectator.
   const directTargetByKey = useMemo(() => {
@@ -137,18 +168,35 @@ export const WhisperPanel: React.FC<Props> = ({
   useEffect(() => {
     if (activeKey === 'public') return;
     if (isStoryteller) {
-      if (!privateThreadByKey.has(activeKey) && !directTargetByKey.has(activeKey)) {
+      if (
+        !activeKey.startsWith('st:') &&
+        !privateThreadByKey.has(activeKey) &&
+        !directTargetByKey.has(activeKey)
+      ) {
         setActiveKey('public');
       }
       return;
     }
-    const isStorytellerDm = activeKey === storytellerKey;
+    const isStorytellerDm =
+      activeKey === storytellerKey ||
+      activeKey === storytellerBroadcastKey ||
+      individualStByKey.has(activeKey);
     const isCurrentNeighbor = activeKey === leftKey || activeKey === rightKey;
     const isArchivedThread = privateThreadByKey.has(activeKey);
     if (!isStorytellerDm && !isCurrentNeighbor && !isArchivedThread) {
       setActiveKey('public');
     }
-  }, [activeKey, isStoryteller, leftKey, rightKey, storytellerKey, privateThreadByKey, directTargetByKey]);
+  }, [
+    activeKey,
+    isStoryteller,
+    leftKey,
+    rightKey,
+    storytellerKey,
+    storytellerBroadcastKey,
+    individualStByKey,
+    privateThreadByKey,
+    directTargetByKey,
+  ]);
 
   const activeMessages = useMemo(() => {
     if (activeKey === 'public') return publicMessages;
@@ -174,13 +222,25 @@ export const WhisperPanel: React.FC<Props> = ({
       };
     }
     if (!isStoryteller) {
-      if (storytellerKey && activeKey === storytellerKey) {
+      if (storytellerBroadcastKey && activeKey === storytellerBroadcastKey) {
         return {
           canSend: true,
           isPublic: false,
-          recipientIds: [hostUserId],
-          title: `Storyteller · ${displayHostName}`,
-          placeholder: `Direct message ${displayHostName}…`,
+          recipientIds: ['storytellers'],
+          title: hasMultipleSTs ? 'All Storytellers' : `Storyteller · ${displayHostName}`,
+          placeholder: hasMultipleSTs
+            ? 'Message all Storytellers…'
+            : `Direct message ${displayHostName}…`,
+        };
+      }
+      const specificSt = individualStByKey.get(activeKey);
+      if (specificSt) {
+        return {
+          canSend: true,
+          isPublic: false,
+          recipientIds: [specificSt.id],
+          title: `Storyteller · ${specificSt.name}`,
+          placeholder: `Direct message ${specificSt.name}…`,
         };
       }
       const neighborBlocked = nightWhispersBlocked || whisperCurfewActive;
@@ -218,6 +278,22 @@ export const WhisperPanel: React.FC<Props> = ({
     }
 
     // Storyteller inspecting an existing private thread or starting a new DM
+    if (activeKey.startsWith('st:')) {
+      const targetPlayerId = activeKey.slice(3);
+      const thread = privateThreadByKey.get(activeKey);
+      const targetName =
+        players.find((p) => p.id === targetPlayerId)?.name ||
+        spectators.find((s) => s.id === targetPlayerId)?.name ||
+        thread?.label ||
+        'Player';
+      return {
+        canSend: Boolean(targetPlayerId),
+        isPublic: false,
+        recipientIds: ['storytellers', targetPlayerId],
+        title: thread?.label || `${targetName} & Storytellers`,
+        placeholder: `Reply to ${targetName} (visible to all STs)…`,
+      };
+    }
     const thread = privateThreadByKey.get(activeKey);
     if (thread && thread.otherIds.length > 0) {
       return {
@@ -250,6 +326,9 @@ export const WhisperPanel: React.FC<Props> = ({
     isStoryteller,
     isSpectator,
     storytellerKey,
+    storytellerBroadcastKey,
+    hasMultipleSTs,
+    individualStByKey,
     hostUserId,
     displayHostName,
     leftKey,
@@ -261,6 +340,8 @@ export const WhisperPanel: React.FC<Props> = ({
     whisperCurfewActive,
     privateThreadByKey,
     directTargetByKey,
+    players,
+    spectators,
   ]);
 
   const handleSend = () => {
@@ -276,6 +357,9 @@ export const WhisperPanel: React.FC<Props> = ({
 
   const leftCount = leftKey ? privateThreadByKey.get(leftKey)?.messages.length || 0 : 0;
   const rightCount = rightKey ? privateThreadByKey.get(rightKey)?.messages.length || 0 : 0;
+  const storytellerBroadcastCount = storytellerBroadcastKey
+    ? privateThreadByKey.get(storytellerBroadcastKey)?.messages.length || 0
+    : 0;
   const storytellerCount = storytellerKey
     ? privateThreadByKey.get(storytellerKey)?.messages.length || 0
     : 0;
@@ -326,7 +410,74 @@ export const WhisperPanel: React.FC<Props> = ({
           </span>
         </button>
 
-        {!isStoryteller && storytellerKey && (
+        {!isStoryteller && hasMultipleSTs && storytellerBroadcastKey && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+            <button
+              type="button"
+              onClick={() => setActiveKey(storytellerBroadcastKey)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.4rem',
+                padding: '0.48rem 0.6rem',
+                borderRadius: '7px',
+                border: `1px solid ${activeKey === storytellerBroadcastKey ? 'var(--border-brass)' : 'var(--border-wax)'}`,
+                background:
+                  activeKey === storytellerBroadcastKey
+                    ? 'var(--accent-brass-dim)'
+                    : 'rgba(153, 38, 38, 0.14)',
+                color: '#f2e6cf',
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                }}
+              >
+                <Crown size={13} color="#e6cfa3" style={{ flexShrink: 0 }} />
+                <span>Message Storytellers (All {allStorytellers.length})</span>
+              </span>
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                {storytellerBroadcastCount}
+              </span>
+            </button>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', paddingLeft: '0.15rem' }}>
+              {allStorytellers.map((st) => {
+                const k = makeThreadKey(youId, st.id);
+                const cnt = privateThreadByKey.get(k)?.messages.length || 0;
+                const active = activeKey === k;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setActiveKey(k)}
+                    title={`Whisper ${st.name} individually`}
+                    style={{
+                      padding: '0.22rem 0.45rem',
+                      borderRadius: '999px',
+                      border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                      background: active ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.05)',
+                      color: active ? '#f5e8cc' : 'var(--text-secondary)',
+                      fontSize: '0.68rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    DM {st.name}{cnt > 0 ? ` (${cnt})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {!isStoryteller && !hasMultipleSTs && storytellerKey && (
           <button
             type="button"
             onClick={() => setActiveKey(storytellerKey)}

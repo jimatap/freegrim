@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0]
 
 ### Added
+- **Hearth & Shadow Mode (two simultaneous scripts in one table)**:
+  - Added a per-room **Hearth & Shadow Mode** toggle in Storyteller Table Preferences with a **Load Shadow Script** picker and an **End & Clear** confirmation when turning off (blocked while a Shadow nomination is active).
+  - Carried a warm day look (**Hearth**) and cool night look (**Shadow**) across the Town Circle (with companion twin-token badges and quick `Tab` flipping), Script and Vote History drawer tabs, stacked player role cards, Seat Inspector, Guided Night Sheet, and private player night cards.
+  - Isolated privacy, roles, reminders, bluffs, night masks, vote history, ghost-vote spending, and personal stat recording per game while keeping seats and voice rooms shared, with automatic board switching when a nomination starts.
+- **Expanded Co-Storytelling (up to 4 Storytellers, shared Night Sheet, stealth Sanctum voice & ST broadcast chat)**:
+  - Raised the Storyteller limit to **4 total Storytellers** (1 primary host + up to 3 Co-Storytellers via invite link or Spectator promotion), with responsive compact portrait scaling in `StorytellerCard` verified on Desktop and iPad viewports.
+  - Made **Storyteller Sanctum** an ST and Grimoire-access voice lounge open both Day and Night, allowing Storytellers to discreetly invite players in without revealing Sanctum occupancy to Town while continuing to use the Guided Night Sheet.
+  - Added **Storyteller broadcast messaging** (`Msg STs` / `Message Storytellers`) so players can message all Storytellers in one shared thread where any ST can reply, alongside optional 1-on-1 direct messages to an individual Storyteller.
+  - Synced **Guided Night Sheet** step checkmarks, sender attribution (`sentByName`), per-role `Sent` / `Waiting` / `Replied` indicators, and a full shared **Night Conversation Record** (`Night Log`) across all Storytellers so player replies are never lost when switching between roles.
 - **Away-in-voice seat indicator & Request to Join button**: Players and Storytellers who step into a breakout voice/whisper room now show a dimmed portrait, dashed brass ring, and centered room pill (`Whisper 1`-`3`, `Sanctum`, or `Private`) on their Town Circle seat and Storyteller card, with an inline **Request to Join** (or **Requested ×** / **Join**) button when eligible, while preserving Night privacy.
 - **In-place Sign In on Script Editor, Admin Console, Features & Site Menu**: Added a global `GlobalAuthModal` so users can sign in directly from the Script Editor (via the header Sign In button, Save to Library, or Script Forge without losing unsaved drafts), Admin Console, Features page, and shared Site Menu.
 - **Script Editor hover help tooltips**: Added `?` help icons across the Script Editor (metadata, script status effects, role roster, setup modifier, teams, modifier types, ability text, token icons, night order & guided prompts, reminder tokens, jinxes, and Script Forge) with Parchment & Wax hover/tap explanations.
@@ -21,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Privacy Policy update**: Documented cookieless Umami Cloud aggregate usage analytics in `/privacy`.
 
 ### Changed
+- **Spectator-first onboarding & 20-seat Wanderer support**: Everyone joining a table now enters as an unspoiled Spectator by default (with no spectator cap), with a one-click **Take a Seat** button to sit down into the circle (up to 15 standard seats) and Storyteller controls to seat up to 5 additional **Wanderers** (20 total seats) or promote spectators to Co-Storyteller; LiveKit voice/video permissions refresh automatically when sitting down, standing up, or changing roles.
 - **Nomination pointer sizing & fade-in sweep copy**: Dynamically sized the Clock Hands, Axe & Mace, and Twin Daggers pointer stage to stay cleanly inside the inner ring of role tokens across all player counts and viewports, and kept both the nominee and nominator pointers anchored during timed votes while spinning a glowing fade-in copy of the nominee pointer that merges back into place at the end of the sweep.
 - **Town Circle layout, guest nameplates & token-pod collision handling**: Refined Town Circle seat layout and reminder token pod spacing to prevent overlaps, and enabled free Pride & Heritage nameplates to update live for guests as well as signed-in players.
 - **Default Vote History visibility**: New tables and accounts now default `ShowVoteHistory` to off (`false`) until enabled by the Storyteller.

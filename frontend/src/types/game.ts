@@ -154,7 +154,37 @@ export interface WhisperPulse {
   timestamp: number;
 }
 
+export type GameSlot = 'hearth' | 'shadow';
+
+export interface PlayerGameState {
+  isDead: boolean;
+  hasGhostVote: boolean;
+  roleId?: string;
+  perceivedRoleId?: string;
+  roleRevealed?: boolean;
+  alignment?: 'good' | 'evil';
+  isDeparted?: boolean;
+  isSilentWitness?: boolean;
+  reminders?: ReminderToken[];
+}
+
+export interface ShadowGameState {
+  script: Script;
+  dayNumber: number;
+  players: Record<string, PlayerGameState>;
+  voteHistory: VoteRecord[];
+  bluffs?: string[];
+  grimRevealed?: boolean;
+  winner?: 'good' | 'evil';
+  activeMyths?: string[];
+  customWanderers?: Role[];
+  openGraveReveal?: OpenGraveReveal;
+  nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
+  nightCompletedSteps?: Record<string, string>;
+}
+
 export interface Nomination {
+  gameSlot?: GameSlot;
   nominatorId: string;
   nomineeId: string;
   nominator: string;
@@ -225,8 +255,12 @@ export interface PlayerNoticeResponse {
 
 export interface PlayerNotice {
   id: string;
+  gameSlot?: GameSlot;
   targetId: string;
   targetName: string;
+  sentById?: string;
+  sentByName?: string;
+  roleId?: string;
   night: number;
   kind: 'info' | 'grimoire' | 'prompt';
   title: string;
@@ -341,6 +375,7 @@ export interface TableTimer {
 
 export interface OpenGraveReveal {
   id: string;
+  gameSlot?: GameSlot;
   playerId: string;
   playerName: string;
   roleId: string;
@@ -367,6 +402,7 @@ export interface GameState {
   hostSupporterTier?: MembershipTier;
   hostConnected?: boolean;
   coHost?: CoStoryteller;
+  coHosts?: CoStoryteller[];
   coHostInviteToken?: string;
   script: Script;
   phase: 'day' | 'night';
@@ -397,7 +433,10 @@ export interface GameState {
   openGraveReveal?: OpenGraveReveal;
   townRecallAt?: number;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
+  nightCompletedSteps?: Record<string, string>;
   visibility?: TableVisibility;
+  hearthShadowMode?: boolean;
+  shadow?: ShadowGameState;
 }
 
 export type MembershipTier = 'none' | 'player_pro' | 'storyteller';

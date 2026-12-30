@@ -24,6 +24,33 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				mythID = strings.TrimSpace(msg.Role.ID)
 			}
 			if mythID != "" {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					inShadowScript := false
+					for _, role := range r.State.Shadow.Script.Roles {
+						if role.ID == mythID && role.Team == "myth" {
+							inShadowScript = true
+							break
+						}
+					}
+					if inShadowScript {
+						found := false
+						next := make([]string, 0, len(r.State.Shadow.ActiveMyths))
+						for _, id := range r.State.Shadow.ActiveMyths {
+							if id == mythID {
+								found = true
+								continue
+							}
+							next = append(next, id)
+						}
+						if found {
+							r.State.Shadow.ActiveMyths = next
+						} else {
+							r.State.Shadow.ActiveMyths = append(next, mythID)
+						}
+						dirty = true
+						break
+					}
+				}
 				inScript := false
 				for _, role := range r.State.Script.Roles {
 					if role.ID == mythID && role.Team == "myth" {
@@ -293,14 +320,30 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 
 	case "clear_open_grave":
-		if c.IsStoryteller && r.State.OpenGraveReveal != nil {
-			r.State.OpenGraveReveal = nil
-			dirty = true
+		if c.IsStoryteller {
+			if r.isShadowSlotLocked(msg.GameSlot) && r.State.Shadow.OpenGraveReveal != nil {
+				r.State.Shadow.OpenGraveReveal = nil
+				dirty = true
+			} else if r.State.OpenGraveReveal != nil {
+				r.State.OpenGraveReveal = nil
+				dirty = true
+			}
 		}
 
 	case "toggle_departed":
 		if c.IsStoryteller && msg.TargetID != "" {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if ps.IsDeparted {
+						ps.IsDeparted = false
+						dirty = true
+					} else if r.hasActiveMythLocked("grim_departed_guest") {
+						ps.IsDeparted = true
+						dirty = true
+					}
+					break
+				}
 				if p.IsDeparted {
 					p.IsDeparted = false
 					dirty = true
@@ -318,6 +361,17 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		if targetID != "" {
 			if p := r.findPlayer(targetID); p != nil {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if ps.IsSilentWitness {
+						ps.IsSilentWitness = false
+						dirty = true
+					} else if r.hasActiveMythLocked("grim_silent_witness") {
+						ps.IsSilentWitness = true
+						dirty = true
+					}
+					break
+				}
 				if p.IsSilentWitness {
 					p.IsSilentWitness = false
 					dirty = true

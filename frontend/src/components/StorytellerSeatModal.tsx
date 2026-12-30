@@ -12,18 +12,21 @@ import {
   Feather,
   Gavel,
   Ghost,
+  Moon,
   Scale,
   Search,
   Settings,
   Shuffle,
   Skull,
   Sparkles,
+  Sun,
   Trash2,
   UserMinus,
   X,
 } from 'lucide-react';
 import { getEffectiveDisguiseTeams } from '../roleDisguise';
-import type { Player, Role, StatusEffect, TeamType } from '../types/game';
+import type { GameSlot, Player, Role, StatusEffect, TeamType } from '../types/game';
+import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { ReminderTokenPicker, type NewReminderInput } from './ReminderTokenPicker';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
@@ -61,6 +64,9 @@ interface Props {
   onRemoveSeat: (player: Player) => void;
   onKickBan: (player: Player) => void;
   onPromoteCoStoryteller: (player: Player) => void;
+  hearthShadowMode?: boolean;
+  activeGameSlot?: GameSlot;
+  onChangeGameSlot?: (slot: GameSlot) => void;
 }
 
 const SCRIPT_TEAM_ORDER: TeamType[] = ['citizen', 'stranger', 'accomplice', 'fiend'];
@@ -96,6 +102,9 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   onRemoveSeat,
   onKickBan,
   onPromoteCoStoryteller,
+  hearthShadowMode = false,
+  activeGameSlot = 'hearth',
+  onChangeGameSlot,
 }) => {
   const [tab, setTab] = useState<SeatModalTab>('nominate');
   const [roleSearch, setRoleSearch] = useState('');
@@ -266,9 +275,42 @@ export const StorytellerSeatModal: React.FC<Props> = ({
           flexDirection: 'column',
           gap: '0.8rem',
           overflow: 'hidden',
+          borderColor: hearthShadowMode ? HEARTH_SHADOW_THEMES[activeGameSlot].border : undefined,
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {hearthShadowMode && onChangeGameSlot && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+            {(['hearth', 'shadow'] as GameSlot[]).map((slot) => {
+              const theme = HEARTH_SHADOW_THEMES[slot];
+              const isSelected = activeGameSlot === slot;
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => onChangeGameSlot(slot)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.35rem',
+                    padding: '0.38rem 0.6rem',
+                    borderRadius: '8px',
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: isSelected ? theme.bgStrong : 'rgba(18, 14, 12, 0.72)',
+                    border: `1px solid ${isSelected ? theme.accent : 'var(--border-subtle)'}`,
+                    color: isSelected ? theme.bright : 'var(--text-secondary)',
+                  }}
+                >
+                  {slot === 'hearth' ? <Sun size={12} /> : <Moon size={12} />}
+                  {theme.label} Seat State
+                </button>
+              );
+            })}
+          </div>
+        )}
         {/* Header: Seat identity, assigned role summary, seat stepper, and close */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.65rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0 }}>

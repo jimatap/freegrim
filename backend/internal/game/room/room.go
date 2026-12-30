@@ -11,6 +11,8 @@ import (
 
 const (
 	MaxPlayers        = 15
+	MaxWanderers      = 5
+	MaxTotalSeats     = MaxPlayers + MaxWanderers
 	DefaultVoteStepMs = int64(1000)
 	MinVoteStepMs     = int64(250)
 	MaxVoteStepMs     = int64(1500)
@@ -264,7 +266,7 @@ func (r *Room) IsSpectator(identity string) bool {
 	if identity == r.State.HostUserID {
 		return false
 	}
-	if r.State.CoHost != nil && r.State.CoHost.ID == identity {
+	if r.State.FindCoHost(identity) != nil {
 		return false
 	}
 	for _, p := range r.State.Players {
@@ -291,7 +293,7 @@ func (r *Room) SpectatorCanSeeGrim(identity string) bool {
 	if identity == r.State.HostUserID {
 		return true
 	}
-	if r.State.CoHost != nil && r.State.CoHost.ID == identity {
+	if r.State.FindCoHost(identity) != nil {
 		return true
 	}
 	return r.State.SpectatorCanSeeGrim(identity)
@@ -350,11 +352,15 @@ func (r *Room) AddClient(c *Client) {
 		}
 	}
 	if !found {
-		isST := c.ID == r.State.HostUserID || c.IsStoryteller
+		isST := c.ID == r.State.HostUserID || c.IsStoryteller || r.State.FindCoHost(c.ID) != nil
 		c.IsStoryteller = isST
 		if isST {
 			c.IsSpectator = false
-		} else if c.IsSpectator {
+		} else {
+			// Everyone who is not the Storyteller and not already occupying a seat enters
+			// as an unspoiled Spectator. They can sit down via take_seat / claim_seat or
+			// be seated by the Storyteller as a Wanderer (up to MaxTotalSeats).
+			c.IsSpectator = true
 			specFound := false
 			for _, sp := range r.State.Spectators {
 				if sp.ID == c.ID {
@@ -371,45 +377,6 @@ func (r *Room) AddClient(c *Client) {
 					ID:        c.ID,
 					Name:      c.Name,
 					Connected: true,
-				})
-			}
-		} else {
-			// Prefer filling the first vacant seat (preserving its role, death state, ghost vote, and reminders).
-			var vacant *Player
-			for _, p := range r.State.Players {
-				if p.IsEmpty {
-					vacant = p
-					break
-				}
-			}
-			if vacant != nil {
-				vacant.ID = c.ID
-				vacant.Name = c.Name
-				vacant.Pronouns = c.Pronouns
-				vacant.AvatarURL = c.AvatarURL
-				vacant.WaxSealColor = normalizeWaxSealColor(c.WaxSealColor)
-				vacant.SpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
-				vacant.NameplateTheme = normalizeNameplateTheme(c.NameplateTheme)
-				vacant.NameplateStyle = normalizeNameplateStyle(c.NameplateStyle)
-				vacant.SupporterTier = c.SupporterTier
-				vacant.IsEmpty = false
-				vacant.Connected = true
-				vacant.HandRaised = false
-			} else if len(r.State.Players) < MaxPlayers {
-				r.State.Players = append(r.State.Players, &Player{
-					ID:             c.ID,
-					Name:           c.Name,
-					Pronouns:       c.Pronouns,
-					AvatarURL:      c.AvatarURL,
-					WaxSealColor:   normalizeWaxSealColor(c.WaxSealColor),
-					SpeakingColor:  normalizeSpeakingColor(c.SpeakingColor),
-					NameplateTheme: normalizeNameplateTheme(c.NameplateTheme),
-					NameplateStyle: normalizeNameplateStyle(c.NameplateStyle),
-					SupporterTier:  c.SupporterTier,
-					Seat:           len(r.State.Players),
-					HasGhostVote:   true,
-					Connected:      true,
-					Reminders:      []ReminderToken{},
 				})
 			}
 		}
@@ -467,7 +434,7 @@ func (r *Room) IsCoHost(userID string) bool {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.State.CoHost != nil && r.State.CoHost.ID == userID
+	return r.State.FindCoHost(userID) != nil
 }
 
 func (r *Room) AcceptCoHostInvite(userID, name, avatarURL, speakingColor, supporterTier, token string) bool {
@@ -482,30 +449,43 @@ func (r *Room) AcceptCoHostInvite(userID, name, avatarURL, speakingColor, suppor
 	if userID == r.State.HostUserID {
 		return false
 	}
-	// If another Co-ST is already assigned, only allow that same Co-ST to reconnect via the link.
-	if r.State.CoHost != nil && r.State.CoHost.ID != userID {
-		return false
-	}
+	r.State.NormalizeCoHosts()
 	display := strings.TrimSpace(name)
 	if display == "" {
 		display = "Storyteller"
 	}
+	// If already a Co-ST, allow reconnecting via the invite link and refresh profile.
+	if existing := r.State.FindCoHost(userID); existing != nil {
+		existing.Name = display
+		existing.AvatarURL = avatarURL
+		existing.SpeakingColor = normalizeSpeakingColor(speakingColor)
+		existing.SupporterTier = supporterTier
+		existing.Connected = true
+		r.State.NormalizeCoHosts()
+		r.saveLocked()
+		return true
+	}
+	if len(r.State.CoHosts) >= MaxCoHosts {
+		return false
+	}
 	r.removeFromPlayersOrSpectatorsLocked(userID)
-	r.State.CoHost = &CoStoryteller{
+	r.State.CoHosts = append(r.State.CoHosts, &CoStoryteller{
 		ID:            userID,
 		Name:          display,
 		AvatarURL:     avatarURL,
 		SpeakingColor: normalizeSpeakingColor(speakingColor),
 		SupporterTier: supporterTier,
 		Connected:     true,
-	}
+	})
+	r.State.NormalizeCoHosts()
 	r.saveLocked()
 	return true
 }
 
 func (r *Room) updateHostConnectedLocked() {
+	r.State.NormalizeCoHosts()
 	hostConnected := false
-	coConnected := false
+	coConnected := make(map[string]bool, len(r.State.CoHosts))
 	for cl := range r.clients {
 		if r.State.HostUserID != "" && cl.ID == r.State.HostUserID {
 			hostConnected = true
@@ -515,14 +495,14 @@ func (r *Room) updateHostConnectedLocked() {
 			r.State.HostAvatarURL = cl.AvatarURL
 			r.State.HostSpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
 			r.State.HostSupporterTier = cl.SupporterTier
-		} else if r.State.CoHost != nil && cl.ID == r.State.CoHost.ID {
-			coConnected = true
+		} else if ch := r.State.FindCoHost(cl.ID); ch != nil {
+			coConnected[ch.ID] = true
 			if cl.Name != "" {
-				r.State.CoHost.Name = cl.Name
+				ch.Name = cl.Name
 			}
-			r.State.CoHost.AvatarURL = cl.AvatarURL
-			r.State.CoHost.SpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
-			r.State.CoHost.SupporterTier = cl.SupporterTier
+			ch.AvatarURL = cl.AvatarURL
+			ch.SpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
+			ch.SupporterTier = cl.SupporterTier
 		} else if cl.IsStoryteller && r.State.HostUserID == "" {
 			hostConnected = true
 			if cl.Name != "" {
@@ -534,9 +514,10 @@ func (r *Room) updateHostConnectedLocked() {
 		}
 	}
 	r.State.HostConnected = hostConnected
-	if r.State.CoHost != nil {
-		r.State.CoHost.Connected = coConnected
+	for _, ch := range r.State.CoHosts {
+		ch.Connected = coConnected[ch.ID]
 	}
+	r.State.NormalizeCoHosts()
 }
 
 func (r *Room) saveLocked() {
@@ -609,23 +590,24 @@ func (r *Room) ApplyUserProfileUpdate(userID, displayName, pronouns, pointerStyl
 		}
 	}
 
-	if r.State.CoHost != nil && r.State.CoHost.ID == userID {
-		if name != "" && r.State.CoHost.Name != name {
-			r.State.CoHost.Name = name
+	if ch := r.State.FindCoHost(userID); ch != nil {
+		if name != "" && ch.Name != name {
+			ch.Name = name
 			dirty = true
 		}
-		if r.State.CoHost.AvatarURL != cleanAvatar {
-			r.State.CoHost.AvatarURL = cleanAvatar
+		if ch.AvatarURL != cleanAvatar {
+			ch.AvatarURL = cleanAvatar
 			dirty = true
 		}
-		if r.State.CoHost.SpeakingColor != cleanSpeaking {
-			r.State.CoHost.SpeakingColor = cleanSpeaking
+		if ch.SpeakingColor != cleanSpeaking {
+			ch.SpeakingColor = cleanSpeaking
 			dirty = true
 		}
-		if r.State.CoHost.SupporterTier != cleanSupporter {
-			r.State.CoHost.SupporterTier = cleanSupporter
+		if ch.SupporterTier != cleanSupporter {
+			ch.SupporterTier = cleanSupporter
 			dirty = true
 		}
+		r.State.NormalizeCoHosts()
 	}
 
 	if p := r.findPlayer(userID); p != nil {

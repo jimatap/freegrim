@@ -578,7 +578,7 @@ export const FeaturesPage: React.FC<Props> = ({
               </h3>
             </div>
             <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Join on camera or mic right inside your circular seat medallion for up to 15 seated players plus Storytellers, complete with live speaking glows and Push-to-Talk.
+              Join on camera or mic right inside your circular seat medallion for up to 15 players plus 5 Wanderers (20 seats), Storytellers, and unlimited spectators, complete with live speaking glows and Push-to-Talk.
             </p>
           </div>
 
@@ -826,7 +826,7 @@ export const FeaturesPage: React.FC<Props> = ({
               <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#e6cfa3' }}>$4 / mo</span>
             </div>
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.82rem', color: '#efe5d1' }}>
-              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Host unlimited tables for up to 15 seated players with live voice, video &amp; Whisper Rooms</li>
+              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Host unlimited tables for up to 20 seated players (15 + 5 Wanderers) and unlimited spectators with live voice, video &amp; Whisper Rooms</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Save custom scripts permanently to your account + Script Forge</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Alternate table themes (Tarnished Brass &amp; Slate, Woodcut &amp; Soot, Velvet &amp; Silver)</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Custom player portraits, vote wax seal colors &amp; speaking glow colors</li>
