@@ -39,7 +39,9 @@ async function uploadFixtureAndOpenTable(
 ): Promise<{ roomCode: string; script: ScriptFixture }> {
   const { raw, parsed } = await loadFixture(fixtureFile);
 
-  const existing = stPage.getByRole('button', { name: new RegExp(parsed.name.replace(/[()]/g, '\\$&')) });
+  const existing = stPage
+    .getByRole('button', { name: new RegExp(parsed.name.replace(/[()]/g, '\\$&')) })
+    .first();
   if (await existing.isVisible().catch(() => false)) {
     await existing.click();
   } else {
@@ -67,9 +69,10 @@ async function uploadFixtureAndOpenTable(
 async function joinPlayer(page: Page, roomCode: string, tableName: string, playerName: string): Promise<void> {
   await page.goto('/join');
   await page.getByPlaceholder('K7M9QP').fill(roomCode);
-  await page.getByPlaceholder('e.g. Clara').fill(playerName);
+  await page.getByPlaceholder(/Clara/i).fill(playerName);
   await page.getByRole('button', { name: /Join Table/i }).click();
   await expect(page.getByText(tableName)).toBeVisible();
+  await page.getByTestId('take-seat-btn').click();
 }
 
 async function closeSeatModal(stPage: Page): Promise<void> {

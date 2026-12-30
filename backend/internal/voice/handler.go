@@ -168,7 +168,7 @@ func (h *Handler) Token(c *gin.Context) {
 			hiddenSpectator = true
 		}
 		canSeeGrim = access.CanSeeGrim
-		if access.WhisperCurfewActive && !isStoryteller && subroom != "town-square" {
+		if access.WhisperCurfewActive && !isStoryteller && subroom != "town-square" && !(subroom == "sanctum" && access.CanJoinSubroom) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Private voice rooms are closed during Whisper Curfew."})
 			return
 		}

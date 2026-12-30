@@ -22,6 +22,7 @@ export const E2E_SCRIPT = {
       firstNight: 10,
       otherNight: 10,
       reminders: ['Checked'],
+      iconKey: 'lantern',
     },
     {
       id: 'e2e_archivist',
@@ -31,6 +32,7 @@ export const E2E_SCRIPT = {
       firstNight: 20,
       otherNight: 0,
       reminders: ['Seen'],
+      iconKey: 'book',
     },
     {
       id: 'e2e_healer',
@@ -40,6 +42,7 @@ export const E2E_SCRIPT = {
       firstNight: 0,
       otherNight: 15,
       reminders: ['Protected'],
+      iconKey: 'rose',
     },
     {
       id: 'e2e_wanderer_soul',
@@ -49,6 +52,7 @@ export const E2E_SCRIPT = {
       firstNight: 0,
       otherNight: 0,
       reminders: ['Drunk'],
+      iconKey: 'candle',
     },
     {
       id: 'e2e_whisperer',
@@ -58,6 +62,7 @@ export const E2E_SCRIPT = {
       firstNight: 5,
       otherNight: 5,
       reminders: ['Poisoned'],
+      iconKey: 'raven',
     },
     {
       id: 'e2e_fiend',
@@ -67,6 +72,7 @@ export const E2E_SCRIPT = {
       firstNight: 0,
       otherNight: 25,
       reminders: ['Dead'],
+      iconKey: 'wolf',
     },
   ],
 };

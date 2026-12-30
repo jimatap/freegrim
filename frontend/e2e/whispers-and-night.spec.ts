@@ -43,6 +43,7 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
         await page.getByPlaceholder(/Clara/i).fill(name);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Night Watch Table')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       };
 
       await joinPlayer(p1Page, 'Alice');

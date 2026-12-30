@@ -968,8 +968,8 @@ button {
 
 @media (max-width: 1180px) {
   .wt-corner-overlay {
-    z-index: 2;
-    opacity: 0.45;
+    z-index: 25;
+    opacity: 1;
   }
 
   .wt-corner-overlay:hover,
@@ -1538,6 +1538,15 @@ button {
   .wt-night-step-rail > button {
     flex-shrink: 0;
   }
+}
+
+.wt-hearth-shadow-switcher-wrap {
+  order: 3;
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 0.1rem;
 }
 
 @media (max-width: 720px) {

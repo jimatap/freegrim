@@ -37,8 +37,9 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			existing := len(r.State.Players)
 			for i := 0; i < count && len(r.State.Players) < MaxPlayers; i++ {
 				idx := (existing + i) % len(sampleNames)
+				id := "demo_" + uuid.NewString()[:8]
 				r.State.Players = append(r.State.Players, &Player{
-					ID:           "demo_" + uuid.NewString()[:8],
+					ID:           id,
 					Name:         sampleNames[idx],
 					Pronouns:     samplePronouns[idx],
 					Seat:         len(r.State.Players),
@@ -46,15 +47,17 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					Connected:    true,
 					Reminders:    []ReminderToken{},
 				})
+				r.ensureShadowPlayerLocked(id)
 			}
 			dirty = true
 		}
 
 	case "add_seat":
-		if c.IsStoryteller && len(r.State.Players) < MaxPlayers {
+		if c.IsStoryteller && len(r.State.Players) < MaxTotalSeats {
 			seatIdx := len(r.State.Players)
+			id := "seat_" + uuid.NewString()[:8]
 			r.State.Players = append(r.State.Players, &Player{
-				ID:           "seat_" + uuid.NewString()[:8],
+				ID:           id,
 				Name:         fmt.Sprintf("Seat %d", seatIdx+1),
 				Seat:         seatIdx,
 				IsEmpty:      true,
@@ -62,6 +65,73 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				Connected:    false,
 				Reminders:    []ReminderToken{},
 			})
+			r.ensureShadowPlayerLocked(id)
+			dirty = true
+		}
+
+	case "take_seat":
+		// Allows an unseated spectator to sit down: claims the first open seat, or
+		// appends a new standard seat while fewer than MaxPlayers seats exist.
+		if !c.IsStoryteller && r.findPlayer(c.ID) == nil {
+			if c.IsSpectator && r.State.EffectiveVisibility().BlockSpoiledSeatClaim && r.State.SpectatorHasSeenGrim(c.ID) {
+				return false, true
+			}
+			var vacant *Player
+			for _, p := range r.State.Players {
+				if p.IsEmpty {
+					vacant = p
+					break
+				}
+			}
+			if vacant != nil {
+				oldID := vacant.ID
+				vacant.ID = c.ID
+				r.remapShadowPlayerIDLocked(oldID, c.ID)
+				vacant.Name = c.Name
+				vacant.Pronouns = c.Pronouns
+				vacant.AvatarURL = c.AvatarURL
+				vacant.WaxSealColor = normalizeWaxSealColor(c.WaxSealColor)
+				vacant.SpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
+				vacant.NameplateTheme = normalizeNameplateTheme(c.NameplateTheme)
+				vacant.NameplateStyle = normalizeNameplateStyle(c.NameplateStyle)
+				vacant.SupporterTier = c.SupporterTier
+				vacant.IsEmpty = false
+				vacant.Connected = true
+				vacant.HandRaised = false
+			} else if len(r.State.Players) < MaxPlayers {
+				r.State.Players = append(r.State.Players, &Player{
+					ID:             c.ID,
+					Name:           c.Name,
+					Pronouns:       c.Pronouns,
+					AvatarURL:      c.AvatarURL,
+					WaxSealColor:   normalizeWaxSealColor(c.WaxSealColor),
+					SpeakingColor:  normalizeSpeakingColor(c.SpeakingColor),
+					NameplateTheme: normalizeNameplateTheme(c.NameplateTheme),
+					NameplateStyle: normalizeNameplateStyle(c.NameplateStyle),
+					SupporterTier:  c.SupporterTier,
+					Seat:           len(r.State.Players),
+					HasGhostVote:   true,
+					Connected:      true,
+					Reminders:      []ReminderToken{},
+				})
+				r.ensureShadowPlayerLocked(c.ID)
+			} else {
+				return false, true
+			}
+			for client := range r.clients {
+				if client.ID == c.ID {
+					client.IsSpectator = false
+				}
+			}
+			if len(r.State.Spectators) > 0 {
+				nextSpecs := make([]*Spectator, 0, len(r.State.Spectators))
+				for _, sp := range r.State.Spectators {
+					if sp.ID != c.ID {
+						nextSpecs = append(nextSpecs, sp)
+					}
+				}
+				r.State.Spectators = nextSpecs
+			}
 			dirty = true
 		}
 
@@ -123,6 +193,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					}
 				}
 				r.State.Players = next
+			r.removeShadowPlayerLocked(msg.TargetID)
 				dirty = true
 			}
 		}
@@ -135,6 +206,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			if p := r.findPlayer(c.ID); p != nil && !p.IsEmpty {
 				oldID := p.ID
 				p.ID = "seat_" + uuid.NewString()[:8]
+				r.remapShadowPlayerIDLocked(oldID, p.ID)
 				p.Name = fmt.Sprintf("Seat %d", p.Seat+1)
 				p.Pronouns = ""
 				p.AvatarURL = ""
@@ -189,6 +261,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			if p := r.findPlayer(msg.TargetID); p != nil && !p.IsEmpty {
 				oldID := p.ID
 				p.ID = "seat_" + uuid.NewString()[:8]
+				r.remapShadowPlayerIDLocked(oldID, p.ID)
 				p.Name = fmt.Sprintf("Seat %d", p.Seat+1)
 				p.Pronouns = ""
 				p.AvatarURL = ""
@@ -266,6 +339,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if current := r.findPlayer(c.ID); current != nil && !current.IsEmpty && current.ID != target.ID {
 					oldID := current.ID
 					current.ID = "seat_" + uuid.NewString()[:8]
+					r.remapShadowPlayerIDLocked(oldID, current.ID)
 					current.Name = fmt.Sprintf("Seat %d", current.Seat+1)
 					current.Pronouns = ""
 					current.AvatarURL = ""
@@ -293,7 +367,9 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				}
 
 				// Claim the open seat, preserving its role, death state, ghost vote, and reminders.
+				oldTargetID := target.ID
 				target.ID = c.ID
+				r.remapShadowPlayerIDLocked(oldTargetID, c.ID)
 				target.Name = c.Name
 				target.Pronouns = c.Pronouns
 				target.AvatarURL = c.AvatarURL
@@ -343,6 +419,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				}
 			}
 			r.State.Players = next
+			r.removeShadowPlayerLocked(msg.TargetID)
 
 			// Clean up active nomination if the removed player was nominated or had voted.
 			if r.State.Nomination != nil {
@@ -429,9 +506,10 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		if name != "" {
 			c.Name = name
-			if r.State.CoHost != nil && c.ID == r.State.CoHost.ID {
-				if r.State.CoHost.Name != name {
-					r.State.CoHost.Name = name
+			if ch := r.State.FindCoHost(c.ID); ch != nil {
+				if ch.Name != name {
+					ch.Name = name
+					r.State.NormalizeCoHosts()
 					dirty = true
 				}
 			} else if (r.State.HostUserID != "" && c.ID == r.State.HostUserID) || (r.State.HostUserID == "" && c.IsStoryteller) {
@@ -494,8 +572,9 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			dirty = true
 		}
 		if c.IsStoryteller {
-			if r.State.CoHost != nil && r.State.CoHost.ID == c.ID {
-				r.State.CoHost.AvatarURL = avatar
+			if ch := r.State.FindCoHost(c.ID); ch != nil {
+				ch.AvatarURL = avatar
+				r.State.NormalizeCoHosts()
 				dirty = true
 			} else if r.State.HostUserID == "" || r.State.HostUserID == c.ID {
 				r.State.HostAvatarURL = avatar
@@ -527,8 +606,18 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if r.State.HostUserID != "" && c.ID != r.State.HostUserID {
 			return false, true
 		}
+		r.State.NormalizeCoHosts()
+		// Already a Co-ST: no-op.
+		if r.State.FindCoHost(msg.TargetID) != nil {
+			return false, true
+		}
+		// Enforce maximum of 4 Storytellers total (1 primary + MaxCoHosts co-hosts).
+		if len(r.State.CoHosts) >= MaxCoHosts {
+			return false, true
+		}
 		targetName := ""
 		targetAvatar := ""
+		targetSpeaking := ""
 		targetSupporter := ""
 		targetConnected := false
 		for _, sp := range r.State.Spectators {
@@ -541,6 +630,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if p := r.findPlayer(msg.TargetID); p != nil {
 			targetName = p.Name
 			targetAvatar = p.AvatarURL
+			targetSpeaking = p.SpeakingColor
 			targetSupporter = p.SupporterTier
 			targetConnected = p.Connected
 		}
@@ -552,6 +642,9 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if cl.AvatarURL != "" {
 					targetAvatar = cl.AvatarURL
 				}
+				if cl.SpeakingColor != "" {
+					targetSpeaking = cl.SpeakingColor
+				}
 				if cl.SupporterTier != "" {
 					targetSupporter = cl.SupporterTier
 				}
@@ -561,36 +654,16 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if targetName == "" {
 			return false, true
 		}
-		// If another Co-ST was already assigned, demote them back to Spectator cleanly.
-		if r.State.CoHost != nil && r.State.CoHost.ID != msg.TargetID {
-			prevID := r.State.CoHost.ID
-			prevName := r.State.CoHost.Name
-			prevConn := false
-			for cl := range r.clients {
-				if cl.ID == prevID {
-					cl.IsStoryteller = false
-					cl.IsSpectator = true
-					prevConn = true
-				}
-			}
-			if prevConn {
-				r.State.Spectators = append(r.State.Spectators, &Spectator{
-					ID:           prevID,
-					Name:         prevName,
-					Connected:    true,
-					GrimApproved: true,
-					GrimSeen:     true,
-				})
-			}
-		}
 		r.removeFromPlayersOrSpectatorsLocked(msg.TargetID)
-		r.State.CoHost = &CoStoryteller{
+		r.State.CoHosts = append(r.State.CoHosts, &CoStoryteller{
 			ID:            msg.TargetID,
 			Name:          targetName,
 			AvatarURL:     targetAvatar,
+			SpeakingColor: normalizeSpeakingColor(targetSpeaking),
 			SupporterTier: targetSupporter,
 			Connected:     targetConnected,
-		}
+		})
+		r.State.NormalizeCoHosts()
 		for cl := range r.clients {
 			if cl.ID == msg.TargetID {
 				cl.IsStoryteller = true
@@ -601,17 +674,32 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		dirty = true
 
 	case "remove_co_storyteller":
-		if r.State.CoHost == nil {
+		r.State.NormalizeCoHosts()
+		if len(r.State.CoHosts) == 0 {
 			return false, true
 		}
-		// Primary host ST can remove Co-ST, or Co-ST can step down themselves.
 		isPrimary := r.State.HostUserID == "" || c.ID == r.State.HostUserID
-		isCoSelf := c.ID == r.State.CoHost.ID
+		targetID := strings.TrimSpace(msg.TargetID)
+		if targetID == "" {
+			if r.State.FindCoHost(c.ID) != nil {
+				targetID = c.ID
+			} else if isPrimary && len(r.State.CoHosts) == 1 {
+				targetID = r.State.CoHosts[0].ID
+			} else {
+				return false, true
+			}
+		}
+		targetCo := r.State.FindCoHost(targetID)
+		if targetCo == nil {
+			return false, true
+		}
+		// Primary host ST can remove any Co-ST, or a Co-ST can step down themselves.
+		isCoSelf := c.ID == targetCo.ID
 		if !isPrimary && !isCoSelf {
 			return false, true
 		}
-		prevID := r.State.CoHost.ID
-		prevName := r.State.CoHost.Name
+		prevID := targetCo.ID
+		prevName := targetCo.Name
 		prevConn := false
 		for cl := range r.clients {
 			if cl.ID == prevID {
@@ -629,7 +717,15 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				GrimSeen:     true,
 			})
 		}
+		nextCoHosts := make([]*CoStoryteller, 0, len(r.State.CoHosts)-1)
+		for _, ch := range r.State.CoHosts {
+			if ch.ID != prevID {
+				nextCoHosts = append(nextCoHosts, ch)
+			}
+		}
+		r.State.CoHosts = nextCoHosts
 		r.State.CoHost = nil
+		r.State.NormalizeCoHosts()
 		r.updateHostConnectedLocked()
 		dirty = true
 
@@ -682,13 +778,22 @@ func (r *Room) removeFromPlayersOrSpectatorsLocked(userID string) {
 	}
 	for i, p := range r.State.Players {
 		if p.ID == userID {
-			if p.RoleID == "" && !p.IsDead && len(p.Reminders) == 0 {
+			hasShadowData := false
+			if r.State.HearthShadowMode && r.State.Shadow != nil {
+				if ps, ok := r.State.Shadow.Players[userID]; ok && ps != nil {
+					hasShadowData = ps.RoleID != "" || ps.IsDead || len(ps.Reminders) > 0
+				}
+			}
+			if p.RoleID == "" && !p.IsDead && len(p.Reminders) == 0 && !hasShadowData {
 				r.State.Players = append(r.State.Players[:i], r.State.Players[i+1:]...)
+				r.removeShadowPlayerLocked(userID)
 				for idx := range r.State.Players {
 					r.State.Players[idx].Seat = idx
 				}
 			} else {
-				p.ID = "empty_" + uuid.NewString()[:8]
+				newID := "empty_" + uuid.NewString()[:8]
+				p.ID = newID
+				r.remapShadowPlayerIDLocked(userID, newID)
 				p.Name = fmt.Sprintf("Seat %d", p.Seat+1)
 				p.Pronouns = ""
 				p.AvatarURL = ""
@@ -744,9 +849,9 @@ func (r *Room) displayNameForLocked(id string, fallback string) string {
 		}
 		return "Storyteller"
 	}
-	if r.State.CoHost != nil && id == r.State.CoHost.ID {
-		if r.State.CoHost.Name != "" {
-			return r.State.CoHost.Name + " (ST)"
+	if ch := r.State.FindCoHost(id); ch != nil {
+		if ch.Name != "" {
+			return ch.Name + " (ST)"
 		}
 		return "Storyteller"
 	}

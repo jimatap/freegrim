@@ -790,7 +790,9 @@ export const VoicePanel: React.FC<Props> = ({
             }}
           >
             {isStoryteller
-              ? 'Night Phase: side rooms are closed. Start a private call with a player below (hidden from other players).'
+              ? 'Night Phase: whisper rooms are closed. Storyteller Sanctum stays open for STs & Grimoire spectators, and you can discreetly pull players in or start a private call below.'
+              : canSeeGrim
+              ? 'Night Phase: whisper rooms are closed. Storyteller Sanctum stays open so you can listen in on Storytellers.'
               : 'Night Phase: side rooms are closed. Only private whispers with the Storyteller are open and stay hidden from other players.'}
           </div>
         )}
@@ -808,10 +810,18 @@ export const VoicePanel: React.FC<Props> = ({
             Whisper Curfew is active: private side rooms are closed until the next day.
           </div>
         )}
-        {(isNight || (isSpectator && !canSeeGrim) || (whisperCurfewActive && !isStoryteller)
-          ? VOICE_ROOMS.filter((room) => room.id === 'town-square')
-          : VOICE_ROOMS
-        ).map((room) => {
+        {VOICE_ROOMS.filter((room) => {
+          if (room.id === 'town-square') return true;
+          if (room.id === 'sanctum') {
+            // Storyteller Sanctum is always open Day & Night for STs & Grimoire-approved spectators,
+            // and only visible to a regular player if they were discreetly pulled into it.
+            return isStoryteller || canSeeGrim || (media.joined && media.activeRoom === 'sanctum');
+          }
+          if (isNight) return false;
+          if (isSpectator && !canSeeGrim) return false;
+          if (whisperCurfewActive && !isStoryteller) return false;
+          return true;
+        }).map((room) => {
           const isActive = media.activeRoom === room.id;
           const occupants = occupantsByRoom.get(room.id) || [];
           return (
@@ -1027,7 +1037,9 @@ export const VoicePanel: React.FC<Props> = ({
               letterSpacing: '0.06em',
             }}
           >
-            {isNight
+            {media.joined && media.activeRoom === 'sanctum' && isStoryteller
+              ? 'Pull Into Sanctum (Hidden from Town)'
+              : isNight
               ? isStoryteller
                 ? 'Private Night Call (Hidden)'
                 : 'Private Call with Storyteller'

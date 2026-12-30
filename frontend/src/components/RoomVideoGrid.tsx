@@ -36,6 +36,7 @@ interface Props {
   hostAvatarUrl?: string;
   hostSpeakingColor?: SpeakingColorId;
   coHost?: CoStoryteller;
+  coHosts?: CoStoryteller[];
   inviteTargets?: { id: string; name: string }[];
   onInviteToRoom?: (targetId: string) => void;
   followingPlayerName?: string;
@@ -99,6 +100,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
   hostAvatarUrl,
   hostSpeakingColor,
   coHost,
+  coHosts,
   inviteTargets = [],
   onInviteToRoom,
   followingPlayerName,
@@ -145,15 +147,17 @@ export const RoomVideoGrid: React.FC<Props> = ({
       const alignmentGuess = !displayRole ? guess?.alignment : undefined;
 
       const isHost = Boolean(hostUserId && p.identity === hostUserId);
-      const isCoHost = Boolean(coHost?.id && p.identity === coHost.id);
+      const effectiveCoHosts = coHosts && coHosts.length > 0 ? coHosts : coHost ? [coHost] : [];
+      const matchedCoHost = effectiveCoHosts.find((ch) => ch.id === p.identity);
+      const isCoHost = Boolean(matchedCoHost);
       const displayName =
         seat?.name ||
-        (isHost && hostName ? hostName : isCoHost && coHost?.name ? coHost.name : p.name) ||
+        (isHost && hostName ? hostName : matchedCoHost?.name ? matchedCoHost.name : p.name) ||
         'Traveler';
       const avatarUrl =
-        seat?.avatarUrl || (isHost ? hostAvatarUrl : isCoHost ? coHost?.avatarUrl : undefined);
+        seat?.avatarUrl || (isHost ? hostAvatarUrl : matchedCoHost?.avatarUrl);
       const speakingPalette = getSpeakingColorPalette(
-        seat?.speakingColor || (isHost ? hostSpeakingColor : isCoHost ? coHost?.speakingColor : undefined)
+        seat?.speakingColor || (isHost ? hostSpeakingColor : matchedCoHost?.speakingColor)
       );
       const isSpeaking = media.speakingIds.has(p.identity);
       return {
@@ -194,6 +198,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
     hostAvatarUrl,
     hostSpeakingColor,
     coHost,
+    coHosts,
   ]);
 
   if (!open || !media.joined) return null;

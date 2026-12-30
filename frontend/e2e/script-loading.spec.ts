@@ -201,9 +201,10 @@ test.describe('Script Library & HTTPS JSON Loading', () => {
       // Player joins the live table
       await p1Page.goto('/join');
       await p1Page.getByPlaceholder('K7M9QP').fill(roomCode);
-      await p1Page.getByPlaceholder('e.g. Clara').fill('Nadia');
+      await p1Page.getByPlaceholder(/Clara/i).fill('Nadia');
       await p1Page.getByRole('button', { name: /Join Table/i }).click();
       await expect(p1Page.getByText(E2E_SCRIPT.name, { exact: true })).toBeVisible();
+      await p1Page.getByTestId('take-seat-btn').click();
 
       // Storyteller opens ScriptLoaderModal
       await clickStorytellerMenu(stPage, 'Table', /Change Script/i);

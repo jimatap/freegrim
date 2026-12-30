@@ -1260,8 +1260,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
             </div>
 
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              Players can join instantly as guests with no account required. Storyteller accounts manage tables
-              and unlock upcoming Pro features.
+              Everyone enters as a spectator with no account required. Claim a seat at the table to play, or watch from the sidelines.
             </div>
           </div>
 
@@ -1276,16 +1275,6 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                   <Users size={16} /> Join Table
                 </>
               )}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              style={{ flex: 1 }}
-              disabled={busy}
-              onClick={() => void joinRoom(true)}
-              title="Watch with full Grimoire view and private Spectator Chat"
-            >
-              <Eye size={15} /> Watch as Spectator
             </button>
           </div>
         </form>

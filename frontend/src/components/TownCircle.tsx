@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, Crown, DoorOpen, Eye, Feather, Flame, Hand, MessageCircle, Pencil, Sparkles } from 'lucide-react';
+import { BookOpen, Check, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, MessageCircle, Moon, Pencil, Sparkles, Sun, X } from 'lucide-react';
 import type { Track } from 'livekit-client';
-import type { ParticipantConnectionQuality } from '../hooks/useMediaRoom';
+import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '../themes';
 import { useTokenArtStyle } from '../tokenArt';
 import { DEFAULT_WHISPER_TRAIL_STYLE, type WhisperTrailStyle } from '../whisperTrail';
 import { WhisperTrailOverlay } from './WhisperTrailOverlay';
-import type { GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
+import type { GameSlot, GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
+import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { ReminderTokenBadge } from './ReminderTokenBadge';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
@@ -52,13 +53,36 @@ interface Props {
   speakingIds?: Set<string>;
   connectedVoiceIds?: Set<string>;
   connectionQualities?: Record<string, ParticipantConnectionQuality>;
+  activeVoiceRoom?: VoiceRoomId;
   pointerStyleOverride?: PointerStyle;
   whisperTrailStyle?: WhisperTrailStyle;
   whisperNeighborIds?: Set<string>;
   onSelectPlayer: (p: Player) => void;
   onWhisperNeighbor?: (p: Player) => void;
+  onRequestJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
+  onCancelVoiceJoinRequest?: (requestId: string) => void;
+  onDirectJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
   onSwapSeats?: (fromId: string, toId: string) => void;
   onMoveSeat?: (fromId: string, targetIndex: number) => void;
+  hearthShadowMode?: boolean;
+  activeGameSlot?: GameSlot;
+  companionState?: GameState;
+  onToggleGameSlot?: (nextSlot: GameSlot) => void;
+}
+
+function formatAwayVoiceLabel(roomId: string): string {
+  switch (roomId) {
+    case 'whisper-1':
+      return 'Whisper 1';
+    case 'whisper-2':
+      return 'Whisper 2';
+    case 'whisper-3':
+      return 'Whisper 3';
+    case 'sanctum':
+      return 'Sanctum';
+    default:
+      return 'Private';
+  }
 }
 
 function getInitials(name: string): string {
@@ -85,6 +109,7 @@ export const NominationPointerGraphic: React.FC<{
   nomineeAngleDeg: number;
   nominatorAngleDeg?: number;
   isSweeping?: boolean;
+  isSweepMode?: boolean;
   sweepStartDeg?: number;
   sweepProgress?: number;
 }> = ({
@@ -92,11 +117,66 @@ export const NominationPointerGraphic: React.FC<{
   nomineeAngleDeg,
   nominatorAngleDeg,
   isSweeping = false,
+  isSweepMode = false,
   sweepStartDeg = 0,
   sweepProgress = 0,
 }) => {
+    const renderPrimaryHand = (opacity = 1) => (
+      <>
+        {style === 'clock_hand' && (
+          <image
+            href="/images/pointers/clock_hand.webp"
+            x="-34"
+            y="-84"
+            width="68"
+            height="168"
+            preserveAspectRatio="xMidYMid meet"
+            opacity={opacity}
+          />
+        )}
+
+        {style === 'axe' && (
+          <image
+            href="/images/pointers/axe.webp"
+            x="-48"
+            y="-88"
+            width="96"
+            height="152"
+            preserveAspectRatio="xMidYMid meet"
+            opacity={opacity}
+          />
+        )}
+
+        {style === 'dagger' && (
+          <image
+            href="/images/pointers/dagger.webp"
+            x="-36"
+            y="-90"
+            width="72"
+            height="148"
+            preserveAspectRatio="xMidYMid meet"
+            opacity={opacity}
+          />
+        )}
+      </>
+    );
+
+    const showSweepCopy = (isSweepMode || isSweeping) && sweepProgress < 0.999;
+    let sweepCopyOpacity = 0;
+    if (showSweepCopy) {
+      if (sweepProgress < 0.08) {
+        sweepCopyOpacity = Math.max(0.15, (sweepProgress / 0.08) * 0.95);
+      } else if (sweepProgress > 0.92) {
+        sweepCopyOpacity = Math.max(0, ((1 - sweepProgress) / 0.08) * 0.95);
+      } else {
+        sweepCopyOpacity = 0.95;
+      }
+    }
+    const sweepAngleDeg = sweepStartDeg + sweepProgress * 360;
+
     return (
       <svg
+        data-testid="nomination-pointer-svg"
         viewBox="-100 -100 200 200"
         style={{
           position: 'absolute',
@@ -265,50 +345,34 @@ export const NominationPointerGraphic: React.FC<{
           </g>
         )}
 
-        {/* Primary pointer rotating toward the nominated seat (or sweeping 360 deg during timed vote) */}
+        {/* Primary pointer anchored on the nominated seat */}
         <g
           data-pointer-hand="nominee"
           style={{
             transform: `rotate(${nomineeAngleDeg}deg)`,
             transformOrigin: '0px 0px',
-            transition: isSweeping || sweepProgress > 0
-              ? 'none'
-              : 'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: 'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
-          {style === 'clock_hand' && (
-            <image
-              href="/images/pointers/clock_hand.webp"
-              x="-34"
-              y="-84"
-              width="68"
-              height="168"
-              preserveAspectRatio="xMidYMid meet"
-            />
-          )}
-
-          {style === 'axe' && (
-            <image
-              href="/images/pointers/axe.webp"
-              x="-48"
-              y="-88"
-              width="96"
-              height="152"
-              preserveAspectRatio="xMidYMid meet"
-            />
-          )}
-
-          {style === 'dagger' && (
-            <image
-              href="/images/pointers/dagger.webp"
-              x="-36"
-              y="-90"
-              width="72"
-              height="148"
-              preserveAspectRatio="xMidYMid meet"
-            />
-          )}
+          {renderPrimaryHand(showSweepCopy ? 0.72 : 1)}
         </g>
+
+        {/* Spinning copy of the nominee pointer: fades in, sweeps 360 deg, then merges back at the end */}
+        {showSweepCopy && (
+          <g
+            data-pointer-hand="sweep"
+            data-sweep-progress={sweepProgress.toFixed(3)}
+            style={{
+              transform: `rotate(${sweepAngleDeg}deg)`,
+              transformOrigin: '0px 0px',
+              opacity: sweepCopyOpacity,
+              transition: isSweeping ? 'none' : 'opacity 0.2s ease',
+              filter: 'drop-shadow(0 0 6px rgba(240, 196, 112, 0.72))',
+            }}
+          >
+            {renderPrimaryHand(1)}
+          </g>
+        )}
 
         {/* Center pivot boss: layered jeweled watchmaker's cap for clock_hand, forged iron for weapons */}
         {style === 'clock_hand' ? (
@@ -391,13 +455,21 @@ export const TownCircle: React.FC<Props> = ({
   speakingIds,
   connectedVoiceIds,
   connectionQualities,
+  activeVoiceRoom,
   pointerStyleOverride,
   whisperTrailStyle = DEFAULT_WHISPER_TRAIL_STYLE,
   whisperNeighborIds,
   onSelectPlayer,
   onWhisperNeighbor,
+  onRequestJoinVoiceRoom,
+  onCancelVoiceJoinRequest,
+  onDirectJoinVoiceRoom,
   onSwapSeats,
   onMoveSeat,
+  hearthShadowMode = false,
+  activeGameSlot = 'hearth',
+  companionState,
+  onToggleGameSlot,
 }) => {
   const roleMap = new Map<string, Role>();
   for (const r of PLATFORM_WANDERERS) roleMap.set(r.id, r);
@@ -438,9 +510,9 @@ export const TownCircle: React.FC<Props> = ({
   // Because reminder tokens now cluster inward into the circle, player pods can sit closer and larger while scaling with screen size.
   const maxSize = count <= 6 ? 1840 : count <= 10 ? 1920 : count <= 14 ? 2000 : 2080;
   const scale = Math.max(0.76, Math.min(2.85, circleSize / 680));
-  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : 28.5;
-  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : 46.5;
-  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 52;
+  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : count <= 15 ? 28.5 : 30;
+  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : count <= 15 ? 46.5 : 47.5;
+  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 48;
   const tokenDiameter = Math.round(baseTokenDiameter * scale);
   const ringMidPct = (tokenOrbitPct + podOrbitPct) / 2;
 
@@ -454,7 +526,7 @@ export const TownCircle: React.FC<Props> = ({
   const maxByRadial = Math.floor((radialGap - tokenDiameter / 2 - 8) * 2);
   const maxPortraitFit = Math.max(44, Math.floor(Math.min(maxByChord, maxByRadial)));
 
-  const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : 124) * scale);
+  const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : count <= 15 ? 124 : 104) * scale);
   const avatarSize = Math.min(targetAvatarSize, maxPortraitFit);
   const videoDiameter = avatarSize;
 
@@ -524,7 +596,9 @@ export const TownCircle: React.FC<Props> = ({
   }, [activeNomination?.nomineeId, voteStatus, voteTotalMs, serverElapsedMs, countedSeats, isSweepMode]);
 
   const sweepProgress = isSweepMode ? liveProgress : 0;
-  const pointerAngleDeg = isSweepMode ? nomineeAngleDeg + sweepProgress * 360 : nomineeAngleDeg;
+  const tokenInnerEdgePct = tokenOrbitPct - (tokenDiameter / (2 * Math.max(circleSize, 1))) * 100;
+  // Size the pointer stage so the longest tip (y=-90 in -100..100 SVG) clears the inner edge of role tokens.
+  const pointerStagePct = Math.max(28, Math.min(48, ((tokenInnerEdgePct - 1.5) * 2) / 0.9));
   const nextSeatIdx =
     voteStatus === 'running' && nomineeIdx >= 0 && count > 0 && countedSeats < count
       ? (nomineeIdx + countedSeats + 1) % count
@@ -971,12 +1045,65 @@ export const TownCircle: React.FC<Props> = ({
             fontSize: '1.08rem',
             fontWeight: 700,
             lineHeight: 1.18,
-            color: '#f2e6cf',
+            color: hearthShadowMode
+              ? activeGameSlot === 'shadow'
+                ? '#dce8ff'
+                : '#fce2a6'
+              : '#f2e6cf',
             textShadow: '0 2px 8px rgba(0, 0, 0, 0.78)',
           }}
         >
           {state.script.name}
         </div>
+        {hearthShadowMode && (
+          <div
+            style={{
+              marginTop: '0.25rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              pointerEvents: 'auto',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.24rem',
+                padding: '0.12rem 0.48rem',
+                borderRadius: '999px',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                background: HEARTH_SHADOW_THEMES[activeGameSlot].bgStrong,
+                border: `1px solid ${HEARTH_SHADOW_THEMES[activeGameSlot].border}`,
+                color: HEARTH_SHADOW_THEMES[activeGameSlot].bright,
+              }}
+            >
+              {activeGameSlot === 'shadow' ? <Moon size={10} /> : <Sun size={10} />}
+              {HEARTH_SHADOW_THEMES[activeGameSlot].label}
+            </span>
+            {onToggleGameSlot && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  fontSize: '0.64rem',
+                  padding: '0.12rem 0.45rem',
+                  borderRadius: '999px',
+                  borderColor: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].border,
+                  background: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].bgStrong,
+                  color: HEARTH_SHADOW_THEMES[activeGameSlot === 'hearth' ? 'shadow' : 'hearth'].bright,
+                }}
+                onClick={() => onToggleGameSlot(activeGameSlot === 'hearth' ? 'shadow' : 'hearth')}
+                title="Flip between Hearth and Shadow boards (Tab)"
+              >
+                Flip to {activeGameSlot === 'hearth' ? 'Shadow' : 'Hearth'}
+              </button>
+            )}
+          </div>
+        )}
         <div
           className="serif-body"
           style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.16rem' }}
@@ -1017,14 +1144,15 @@ export const TownCircle: React.FC<Props> = ({
 
       {/* Centered Nomination Pointer Stage: dead-center at (50%, 50%), fades in/out smoothly */}
       <div
+        data-testid="nomination-pointer-stage"
         data-pointer-visible={showPointer ? 'true' : 'false'}
         data-pointer-style={pointerStyle}
         style={{
           position: 'absolute',
           top: '50%',
           left: '50%',
-          width: '56%',
-          height: '56%',
+          width: `${pointerStagePct.toFixed(2)}%`,
+          height: `${pointerStagePct.toFixed(2)}%`,
           pointerEvents: 'none',
           zIndex: 5,
           display: 'grid',
@@ -1049,9 +1177,10 @@ export const TownCircle: React.FC<Props> = ({
         />
         <NominationPointerGraphic
           style={pointerStyle}
-          nomineeAngleDeg={pointerAngleDeg}
+          nomineeAngleDeg={nomineeAngleDeg}
           nominatorAngleDeg={nominatorAngleDeg}
           isSweeping={voteStatus === 'running'}
+          isSweepMode={isSweepMode}
           sweepStartDeg={nomineeAngleDeg}
           sweepProgress={sweepProgress}
         />
@@ -1166,6 +1295,7 @@ export const TownCircle: React.FC<Props> = ({
                 gap: '0.18rem',
               }}
             >
+              <div style={{ position: 'relative', display: 'inline-flex' }}>
               <RoleTooltip
                 role={displayRole}
                 subtitle={isGuess ? 'Your speculative guess' : undefined}
@@ -1207,7 +1337,9 @@ export const TownCircle: React.FC<Props> = ({
                                   ? '0 0 14px rgba(212, 170, 90, 0.55)'
                                   : alignmentRing
                                     ? `0 0 12px ${alignmentRing}77`
-                                    : '0 6px 14px rgba(0, 0, 0, 0.65)',
+                                    : hearthShadowMode
+                                      ? HEARTH_SHADOW_THEMES[activeGameSlot].tokenRing
+                                      : '0 6px 14px rgba(0, 0, 0, 0.65)',
                   }}
                   title={
                     isSpectator
@@ -1544,39 +1676,124 @@ export const TownCircle: React.FC<Props> = ({
                 </button>
               </RoleTooltip>
 
-              {/* Compact role label right below token when token is small (<56px) */}
-              {displayRole && tokenDiameter < 56 && (
-                <RoleTooltip
-                  role={displayRole}
-                  subtitle={isGuess ? 'Your speculative guess' : undefined}
-                  showStorytellerMeta={isStoryteller}
-                >
+              {/* Hearth & Shadow companion mini-token with its own rich RoleTooltip */}
+              {hearthShadowMode && companionState && onToggleGameSlot && (() => {
+                const otherSlot: GameSlot = activeGameSlot === 'hearth' ? 'shadow' : 'hearth';
+                const otherTheme = HEARTH_SHADOW_THEMES[otherSlot];
+                const compPlayer = companionState.players.find((cp) => cp.id === p.id);
+                if (!compPlayer) return null;
+                const compRole = compPlayer.roleId
+                  ? (companionState.script.roles.find((r) => r.id === compPlayer.roleId) ||
+                      companionState.customWanderers?.find((r) => r.id === compPlayer.roleId) ||
+                      PLATFORM_WANDERERS.find((r) => r.id === compPlayer.roleId))
+                  : undefined;
+                const compVisible = Boolean(compRole && (showGrim || isYou || companionState.grimRevealed || compPlayer.roleRevealed));
+                const compRemCount = showGrim ? (compPlayer.reminders?.length || 0) : 0;
+                const compStatus = compPlayer.isDead
+                  ? compPlayer.hasGhostVote
+                    ? 'Dead, Ghost Vote'
+                    : 'Dead, No Vote'
+                  : 'Alive';
+                const compRemLabels = showGrim && compPlayer.reminders?.length
+                  ? ` · Reminders: ${compPlayer.reminders.map((r) => r.label).join(', ')}`
+                  : '';
+                const compSubtitle = `${otherTheme.label} (${compStatus})${compRemLabels} · Click to flip`;
+                const badgeSize = Math.max(26, Math.min(32, Math.round(tokenDiameter * 0.45)));
+                const innerDiameter = badgeSize - 4;
+                return (
                   <div
                     style={{
-                      fontSize: '0.62rem',
-                      fontWeight: 700,
-                      color: TEAM_COLORS[displayRole.team],
-                      background: 'rgba(20, 14, 11, 0.85)',
-                      padding: '0 4px',
-                      borderRadius: '3px',
-                      whiteSpace: 'nowrap',
-                      cursor: 'help',
+                      position: 'absolute',
+                      bottom: -6,
+                      right: -7,
+                      zIndex: 14,
+                      display: 'inline-flex',
                     }}
                   >
-                    {displayRole.name}
+                    <RoleTooltip
+                      role={compVisible ? compRole : undefined}
+                      subtitle={compSubtitle}
+                      showStorytellerMeta={isStoryteller}
+                    >
+                      <button
+                        type="button"
+                        data-testid="hearth-shadow-companion-badge"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleGameSlot(otherSlot);
+                        }}
+                        title={
+                          compVisible && compRole
+                            ? undefined
+                            : `${otherTheme.label}: Hidden (${compStatus}) - Click to flip to ${otherTheme.label}`
+                        }
+                        style={{
+                          position: 'relative',
+                          boxSizing: 'border-box',
+                          padding: 0,
+                          width: `${badgeSize}px`,
+                          height: `${badgeSize}px`,
+                          borderRadius: '999px',
+                          background: otherTheme.badgeBg,
+                          border: `2px solid ${otherTheme.accent}`,
+                          color: otherTheme.badgeText,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          overflow: 'hidden',
+                          boxShadow: `0 2px 7px rgba(0, 0, 0, 0.8), 0 0 8px ${otherTheme.ringGlow}`,
+                          opacity: compPlayer.isDead ? 0.62 : 1,
+                          filter: compPlayer.isDead ? 'grayscale(0.7)' : 'none',
+                          cursor: 'pointer',
+                          transition: 'transform 0.16s ease',
+                        }}
+                      >
+                        {compVisible && compRole ? (
+                          <RoleIcon role={compRole} diameter={innerDiameter} />
+                        ) : otherSlot === 'shadow' ? (
+                          <Moon size={Math.max(11, innerDiameter - 8)} />
+                        ) : (
+                          <Sun size={Math.max(11, innerDiameter - 8)} />
+                        )}
+                        {compRemCount > 0 && (
+                          <span
+                            aria-label={`${compRemCount} ${otherTheme.label} reminders`}
+                            style={{
+                              position: 'absolute',
+                              bottom: 0,
+                              right: 0,
+                              minWidth: 11,
+                              height: 11,
+                              padding: '0 2px',
+                              borderRadius: '999px',
+                              background: '#b01c24',
+                              color: '#fff6e6',
+                              fontSize: '7.5px',
+                              fontWeight: 800,
+                              lineHeight: '11px',
+                              textAlign: 'center',
+                              border: '1px solid #f5ebd8',
+                            }}
+                          >
+                            {compRemCount}
+                          </span>
+                        )}
+                      </button>
+                    </RoleTooltip>
                   </div>
-                </RoleTooltip>
-              )}
+                );
+              })()}
+              </div>
 
               {/* Visual Reminder Tokens (clustered inward along the seat's radius into the circle) */}
               {(() => {
-                const visibleReminders = canSeeGrim
+                const visibleReminders = showGrim
                   ? p.reminders || []
                   : playerReminders?.[p.id] || [];
                 if (visibleReminders.length === 0) return null;
                 const remDiscSize = Math.round((count <= 10 ? 24 : 22) * Math.max(0.92, Math.min(2.4, scale)));
                 const hasPerceivedPill = Boolean(
-                  canSeeGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
+                  showGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
                 );
                 // Top-arc seats point inward straight down where the "Sees:" pill sits; give a little extra clearance there.
                 const extraClearance = hasPerceivedPill && sin < -0.5 ? 11 : 0;
@@ -1605,7 +1822,7 @@ export const TownCircle: React.FC<Props> = ({
                             left: `calc(50% + ${dx.toFixed(1)}px)`,
                             top: `calc(50% + ${dy.toFixed(1)}px)`,
                             transform: 'translate(-50%, -50%)',
-                            zIndex: 6,
+                            zIndex: 12,
                             pointerEvents: 'auto',
                           }}
                         >
@@ -1630,6 +1847,34 @@ export const TownCircle: React.FC<Props> = ({
               const hasVideo = Boolean(videoTrack);
               const isSpeaking = speakingIds?.has(p.id) ?? false;
               const inVoice = connectedVoiceIds?.has(p.id) ?? false;
+              const awayVoiceRoom = (!p.isEmpty && state.voicePresence?.[p.id]) || '';
+              const isAwayInVoice = Boolean(awayVoiceRoom && awayVoiceRoom !== 'town-square');
+              const inSameAwayRoom = Boolean(activeVoiceRoom && awayVoiceRoom && activeVoiceRoom === awayVoiceRoom);
+              const isPrivateAwayRoom = awayVoiceRoom.startsWith('private-');
+              const canPrivilegeJoin = Boolean(isStoryteller || canSeeGrim);
+              const canPlayerEnterBreakout = Boolean(
+                !isSpectator && !state.whisperCurfewActive && state.phase !== 'night'
+              );
+              const myPendingVoiceReq =
+                isAwayInVoice && isPrivateAwayRoom
+                  ? state.voiceJoinRequests?.find((r) => r.requesterId === youId && r.roomId === awayVoiceRoom)
+                  : undefined;
+              const awayActionKind: 'direct' | 'request' | 'pending' | null =
+                !isAwayInVoice || isYou || inSameAwayRoom
+                  ? null
+                  : canPrivilegeJoin && onDirectJoinVoiceRoom
+                    ? 'direct'
+                    : canPlayerEnterBreakout
+                      ? isPrivateAwayRoom
+                        ? myPendingVoiceReq && onCancelVoiceJoinRequest
+                          ? 'pending'
+                          : onRequestJoinVoiceRoom
+                            ? 'request'
+                            : null
+                        : onDirectJoinVoiceRoom
+                          ? 'direct'
+                          : null
+                      : null;
               const speakingPalette = getSpeakingColorPalette(p.speakingColor);
               const nameplateTheme = !p.isEmpty ? getNameplateTheme(p.nameplateTheme) : null;
               const nameplateStyle = p.nameplateStyle || 'halo';
@@ -1756,19 +2001,21 @@ export const TownCircle: React.FC<Props> = ({
                           ? '2.5px solid #f0cb75'
                           : usePodOutline
                             ? '3px solid transparent'
-                            : `2.5px ${p.isEmpty ? 'dashed' : 'solid'} ${handUp
+                            : `2.5px ${p.isEmpty || isAwayInVoice ? 'dashed' : 'solid'} ${handUp
                               ? (customWax ? customWax.ring : '#d94c46')
                               : isNominee
                                 ? 'var(--accent-brass)'
                                 : isSpeaking
                                   ? speakingPalette.bright
-                                  : selected
-                                    ? 'var(--accent-brass)'
-                                    : isYou
-                                      ? 'var(--border-brass)'
-                                      : p.isEmpty
-                                        ? 'var(--border-subtle)'
-                                        : 'var(--pod-avatar-border)'
+                                  : isAwayInVoice
+                                    ? 'rgba(196, 152, 82, 0.72)'
+                                    : selected
+                                      ? 'var(--accent-brass)'
+                                      : isYou
+                                        ? 'var(--border-brass)'
+                                        : p.isEmpty
+                                          ? 'var(--border-subtle)'
+                                          : 'var(--pod-avatar-border)'
                             }`,
                         boxShadow: isDropTarget
                           ? '0 0 20px rgba(240, 203, 117, 0.85), 0 6px 16px rgba(0, 0, 0, 0.75)'
@@ -1830,10 +2077,26 @@ export const TownCircle: React.FC<Props> = ({
                           src={p.avatarUrl}
                           alt={p.name}
                           draggable={false}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            display: 'block',
+                            opacity: isAwayInVoice ? 0.45 : 1,
+                            filter: isAwayInVoice ? 'saturate(0.45)' : undefined,
+                            transition: 'opacity 0.18s ease, filter 0.18s ease',
+                          }}
                         />
                       ) : (
-                        getInitials(p.name)
+                        <span
+                          style={
+                            isAwayInVoice
+                              ? { opacity: 0.45, transition: 'opacity 0.18s ease' }
+                              : undefined
+                          }
+                        >
+                          {getInitials(p.name)}
+                        </span>
                       )}
 
                       {/* Internal Bottom Name + Pronouns Bar inside the circular medallion (non-halo styles) */}
@@ -2139,6 +2402,141 @@ export const TownCircle: React.FC<Props> = ({
                       </span>
                     )}
                   </button>
+
+                  {/* Option B: Center ribbon overlay when player is away in a voice/whisper room */}
+                  {isAwayInVoice && (
+                    <div
+                      data-testid="seat-away-voice-badge"
+                      style={{
+                        position: 'absolute',
+                        top: Math.round(portraitDiameter / 2),
+                        left: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        zIndex: 18,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '3px',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.22rem',
+                          padding: portraitDiameter >= 80 ? '0.14rem 0.46rem' : '0.1rem 0.36rem',
+                          borderRadius: '999px',
+                          background: 'linear-gradient(180deg, rgba(50, 36, 58, 0.96) 0%, rgba(28, 19, 36, 0.98) 100%)',
+                          border: '1px solid rgba(196, 152, 82, 0.72)',
+                          color: '#f3dfb8',
+                          fontSize: portraitDiameter >= 80 ? '0.64rem' : '0.58rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.02em',
+                          whiteSpace: 'nowrap',
+                          boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+                        }}
+                        title={`${p.name} is currently in ${formatAwayVoiceLabel(awayVoiceRoom)}`}
+                      >
+                        <Headphones size={portraitDiameter >= 80 ? 10 : 9} color="#c49852" />
+                        <span>{formatAwayVoiceLabel(awayVoiceRoom)}</span>
+                      </span>
+
+                      {awayActionKind === 'request' && onRequestJoinVoiceRoom && (
+                        <button
+                          type="button"
+                          data-testid="seat-request-join-btn"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRequestJoinVoiceRoom(awayVoiceRoom as VoiceRoomId);
+                          }}
+                          title={`Request to join ${p.name} in ${formatAwayVoiceLabel(awayVoiceRoom)}`}
+                          style={{
+                            pointerEvents: 'auto',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            padding: portraitDiameter >= 80 ? '0.12rem 0.44rem' : '0.08rem 0.34rem',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                            border: '1px solid #f5dfa4',
+                            color: '#fff8ea',
+                            fontSize: portraitDiameter >= 80 ? '0.6rem' : '0.55rem',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+                          }}
+                        >
+                          {portraitDiameter >= 76 ? 'Request to Join' : 'Request'}
+                        </button>
+                      )}
+
+                      {awayActionKind === 'pending' && myPendingVoiceReq && onCancelVoiceJoinRequest && (
+                        <button
+                          type="button"
+                          data-testid="seat-cancel-join-btn"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCancelVoiceJoinRequest(myPendingVoiceReq.id);
+                          }}
+                          title="Cancel join request"
+                          style={{
+                            pointerEvents: 'auto',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.18rem',
+                            padding: portraitDiameter >= 80 ? '0.12rem 0.42rem' : '0.08rem 0.32rem',
+                            borderRadius: '999px',
+                            background: 'rgba(34, 24, 18, 0.94)',
+                            border: '1px solid rgba(230, 194, 120, 0.72)',
+                            color: '#f3d89c',
+                            fontSize: portraitDiameter >= 80 ? '0.6rem' : '0.55rem',
+                            fontWeight: 600,
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+                          }}
+                        >
+                          <span>Requested</span>
+                          <X size={9} />
+                        </button>
+                      )}
+
+                      {awayActionKind === 'direct' && onDirectJoinVoiceRoom && (
+                        <button
+                          type="button"
+                          data-testid="seat-direct-join-btn"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDirectJoinVoiceRoom(awayVoiceRoom as VoiceRoomId);
+                          }}
+                          title={`Join ${p.name} in ${formatAwayVoiceLabel(awayVoiceRoom)}`}
+                          style={{
+                            pointerEvents: 'auto',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            padding: portraitDiameter >= 80 ? '0.12rem 0.48rem' : '0.08rem 0.36rem',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                            border: '1px solid #f5dfa4',
+                            color: '#fff8ea',
+                            fontSize: portraitDiameter >= 80 ? '0.6rem' : '0.55rem',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.72)',
+                          }}
+                        >
+                          Join
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {isDropTarget && (
                     <span

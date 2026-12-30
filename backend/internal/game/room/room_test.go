@@ -2,6 +2,7 @@ package room
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -439,12 +440,16 @@ func TestNightVoiceRoomsClosedAndHiddenFromOtherPlayers(t *testing.T) {
 		t.Fatalf("expected daytime whisper occupants returned to town-square at night, got %+v", r.State.VoicePresence)
 	}
 
-	// Fixed side rooms (whisper-1..3, sanctum) are closed at night.
+	// Fixed whisper rooms (whisper-1..3) are closed at night; Storyteller Sanctum remains open
+	// to Storytellers (and Grimoire-approved spectators) but is closed to uninvited players.
 	if res := r.CheckVoiceAccess("p0", "whisper-1"); res.CanJoinSubroom {
 		t.Fatalf("expected whisper-1 closed to players at night")
 	}
-	if res := r.CheckVoiceAccess("st", "sanctum"); res.CanJoinSubroom {
-		t.Fatalf("expected sanctum closed at night")
+	if res := r.CheckVoiceAccess("p0", "sanctum"); res.CanJoinSubroom {
+		t.Fatalf("expected sanctum closed to uninvited players at night")
+	}
+	if res := r.CheckVoiceAccess("st", "sanctum"); !res.CanJoinSubroom {
+		t.Fatalf("expected sanctum open to Storyteller at night")
 	}
 	sendAction(r, c0, ActionMessage{Type: "set_voice_room", RoomID: "whisper-1"})
 	if r.State.VoicePresence["p0"] == "whisper-1" {
@@ -545,11 +550,18 @@ func TestStorytellerSeatManagement(t *testing.T) {
 		t.Fatalf("expected p1 to be banned when vacate_seat ban=true")
 	}
 
-	// New player joining fills the first vacant seat (seat index 1) and inherits its state.
+	// New player joins as Spectator first, then takes a seat -> fills the first vacant seat (seat index 1) and inherits its state.
 	replacement := &Client{ID: "p_new", Name: "Clara", Pronouns: "she/her", Send: make(chan []byte, 8)}
 	r.AddClient(replacement)
+	if !replacement.IsSpectator {
+		t.Fatalf("expected new joiner to enter as spectator before taking a seat")
+	}
+	sendAction(r, replacement, ActionMessage{Type: "take_seat"})
+	if replacement.IsSpectator {
+		t.Fatalf("expected Clara to leave spectator mode after take_seat")
+	}
 	if len(r.State.Players) != 3 {
-		t.Fatalf("joining into vacant seat must keep seat count at 3, got %d", len(r.State.Players))
+		t.Fatalf("taking vacant seat must keep seat count at 3, got %d", len(r.State.Players))
 	}
 	filled := r.State.Players[1]
 	if filled.IsEmpty || filled.ID != "p_new" || filled.Name != "Clara" || !filled.Connected {
@@ -1124,6 +1136,8 @@ func TestVacateAndClaimSeat(t *testing.T) {
 	r.AddClient(p1)
 	r.AddClient(p2)
 	r.AddClient(spec)
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
+	sendAction(r, p2, ActionMessage{Type: "take_seat"})
 
 	// Assign a role and reminder to Alice's seat (seat 0).
 	r.State.Players[0].RoleID = "role_watchman"
@@ -1744,6 +1758,7 @@ func TestVoiceIdleWarningExtendAndDisconnect(t *testing.T) {
 	p1 := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 32)}
 	r.AddClient(st)
 	r.AddClient(p1)
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
 	drainClientEvents(st)
 	drainClientEvents(p1)
 
@@ -1819,5 +1834,79 @@ func TestVoiceIdleWarningExtendAndDisconnect(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("expected onVoiceDisconnectRoom hook to be invoked")
+	}
+}
+
+func TestSpectatorFirstOnboardingAndWanderers(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "SPEC20",
+		HostUserID: "st1",
+		HostName:   "Storyteller",
+		Phase:      "day",
+		Players:    []*Player{},
+	}, nil)
+
+	st := &Client{ID: "st1", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 64)}
+	r.AddClient(st)
+
+	// 15 players join as spectators first, then take seats.
+	for i := 1; i <= MaxPlayers; i++ {
+		cl := &Client{ID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("Player %d", i), Send: make(chan []byte, 8)}
+		r.AddClient(cl)
+		if !cl.IsSpectator {
+			t.Fatalf("expected player %d to start as spectator", i)
+		}
+		sendAction(r, cl, ActionMessage{Type: "take_seat"})
+		if cl.IsSpectator {
+			t.Fatalf("expected player %d to be seated after take_seat", i)
+		}
+	}
+	if len(r.State.Players) != MaxPlayers {
+		t.Fatalf("expected %d seated players, got %d", MaxPlayers, len(r.State.Players))
+	}
+
+	// 7 more people join: all become spectators (no cap), cannot take_seat past 15,
+	// and Storyteller can seat up to 5 of them as Wanderers (20 total seats).
+	wandererRole := &scripts.Role{ID: "w_bell", Name: "Bellringer", Team: "wanderer", Ability: "Vote swing."}
+	extras := make([]*Client, 7)
+	for i := 0; i < 7; i++ {
+		cl := &Client{ID: fmt.Sprintf("extra%d", i+1), Name: fmt.Sprintf("Guest %d", i+1), Send: make(chan []byte, 8)}
+		r.AddClient(cl)
+		extras[i] = cl
+		sendAction(r, cl, ActionMessage{Type: "take_seat"})
+		if !cl.IsSpectator {
+			t.Fatalf("expected extra %d to remain spectator when 15 standard seats are full", i+1)
+		}
+	}
+	if len(r.State.Spectators) != 7 {
+		t.Fatalf("expected all 7 overflow joiners in Spectators, got %d", len(r.State.Spectators))
+	}
+
+	for i := 0; i < MaxWanderers; i++ {
+		sendAction(r, st, ActionMessage{
+			Type:      "seat_spectator_as_wanderer",
+			TargetID:  extras[i].ID,
+			RoleID:    wandererRole.ID,
+			Alignment: "good",
+			Role:      wandererRole,
+		})
+	}
+	if len(r.State.Players) != MaxTotalSeats {
+		t.Fatalf("expected %d total seats (15 + 5 Wanderers), got %d", MaxTotalSeats, len(r.State.Players))
+	}
+	if len(r.State.Spectators) != 2 {
+		t.Fatalf("expected 2 remaining spectators, got %d", len(r.State.Spectators))
+	}
+
+	// 6th Wanderer is capped at MaxTotalSeats (20), while remaining spectators stay watching.
+	sendAction(r, st, ActionMessage{
+		Type:      "seat_spectator_as_wanderer",
+		TargetID:  extras[5].ID,
+		RoleID:    wandererRole.ID,
+		Alignment: "evil",
+		Role:      wandererRole,
+	})
+	if len(r.State.Players) != MaxTotalSeats {
+		t.Fatalf("expected Wanderer cap at %d seats, got %d", MaxTotalSeats, len(r.State.Players))
 	}
 }

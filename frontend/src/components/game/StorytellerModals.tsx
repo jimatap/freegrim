@@ -285,6 +285,12 @@ export const NominationModal: React.FC<NominationModalProps> = ({
 interface TableVisibilityModalProps {
   open: boolean;
   visibility: TableVisibility;
+  hearthShadowMode?: boolean;
+  hearthScriptName?: string;
+  shadowScriptName?: string;
+  shadowNominationActive?: boolean;
+  onToggleHearthShadow?: (enabled: boolean) => void;
+  onLoadShadowScript?: () => void;
   onUpdate: (patch: Partial<TableVisibility>) => void;
   onClose: () => void;
 }
@@ -292,6 +298,12 @@ interface TableVisibilityModalProps {
 export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
   open,
   visibility,
+  hearthShadowMode = false,
+  hearthScriptName,
+  shadowScriptName,
+  shadowNominationActive = false,
+  onToggleHearthShadow,
+  onLoadShadowScript,
   onUpdate,
   onClose,
 }) => {
@@ -300,15 +312,130 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-panel"
-        style={{ maxWidth: '470px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
+        style={{ maxWidth: '500px', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="display-title" style={{ margin: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-          <Eye size={17} /> Player Visibility &amp; Night Info
+          <Eye size={17} /> Storyteller Table Preferences
         </h2>
         <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-          Control what players can see at your tables. Changes apply live and are saved to your account for future games. Storytellers and Grimoire-approved Spectators always keep full visibility.
+          Control player visibility and table game modes. Visibility preferences save to your account; Hearth &amp; Shadow mode applies to this room only.
         </p>
+
+        {onToggleHearthShadow && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+              padding: '0.7rem 0.75rem',
+              borderRadius: '10px',
+              background: hearthShadowMode
+                ? 'linear-gradient(135deg, rgba(229, 169, 60, 0.11), rgba(102, 142, 224, 0.14))'
+                : 'rgba(212, 195, 160, 0.045)',
+              border: hearthShadowMode
+                ? '1px solid rgba(168, 178, 224, 0.42)'
+                : '1px solid rgba(212, 195, 160, 0.16)',
+            }}
+          >
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#e6cfa3' }}>
+              Game Mode (This Room Only)
+            </div>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.6rem',
+                cursor: shadowNominationActive && hearthShadowMode ? 'not-allowed' : 'pointer',
+                opacity: shadowNominationActive && hearthShadowMode ? 0.65 : 1,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={hearthShadowMode}
+                disabled={shadowNominationActive && hearthShadowMode}
+                onChange={(e) => onToggleHearthShadow(e.target.checked)}
+                style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
+              />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Hearth &amp; Shadow Mode (Two Simultaneous Scripts)
+                </div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
+                  Play two scripts at once with shared seats and voice. Hearth uses a warm day look; Shadow uses a cool night look across tokens, scripts, and night order.
+                </div>
+                {shadowNominationActive && hearthShadowMode && (
+                  <div style={{ fontSize: '0.72rem', color: '#f2b8ad', marginTop: '0.25rem' }}>
+                    Finish or cancel the active Shadow nomination before turning off Hearth &amp; Shadow mode.
+                  </div>
+                )}
+              </div>
+            </label>
+
+            {hearthShadowMode && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingTop: '0.35rem', borderTop: '1px solid rgba(212, 195, 160, 0.14)' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.42rem 0.55rem',
+                    borderRadius: '7px',
+                    background: 'rgba(229, 169, 60, 0.1)',
+                    border: '1px solid rgba(229, 169, 60, 0.38)',
+                    fontSize: '0.76rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#f7d894' }}>Hearth (Warm / Day Look)</div>
+                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
+                      {hearthScriptName || 'Primary script'}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.42rem 0.55rem',
+                    borderRadius: '7px',
+                    background: 'rgba(102, 142, 224, 0.12)',
+                    border: '1px solid rgba(136, 174, 242, 0.42)',
+                    fontSize: '0.76rem',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, color: '#c4d9ff' }}>Shadow (Cool / Night Look)</div>
+                    <div style={{ color: '#b9cae8', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {shadowScriptName || 'No Shadow script loaded yet'}
+                    </div>
+                  </div>
+                  {onLoadShadowScript && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{
+                        borderColor: 'rgba(136, 174, 242, 0.55)',
+                        color: '#dce8ff',
+                        background: 'rgba(28, 38, 64, 0.85)',
+                        flexShrink: 0,
+                      }}
+                      onClick={() => {
+                        onClose();
+                        onLoadShadowScript();
+                      }}
+                    >
+                      {shadowScriptName ? 'Change Shadow Script...' : 'Load Shadow Script...'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
           <div style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>

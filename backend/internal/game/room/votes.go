@@ -21,7 +21,8 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				}
 				nextHand := !p.HandRaised
 				// Dead players without a ghost vote cannot raise a hand to vote.
-				if nextHand && p.IsDead && !p.HasGhostVote {
+				isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
+				if nextHand && isDead && !hasGhost {
 					return false, true
 				}
 				p.HandRaised = nextHand
@@ -53,11 +54,15 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			nominatorName = n.Name
 		}
 		r.stopVoteTimerLocked()
+		slot := r.normalizeSlotLocked(msg.GameSlot)
 		living := 0
 		for _, p := range r.State.Players {
 			p.HandRaised = false
-			if !p.IsDead && !p.IsEmpty {
-				living++
+			if !p.IsEmpty {
+				isDead, _ := r.playerVoteStatusLocked(p, slot)
+				if !isDead {
+					living++
+				}
 			}
 		}
 		threshold := (living + 1) / 2
@@ -66,6 +71,7 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		stepMs := r.effectiveVoteStepMsLocked()
 		r.State.Nomination = &Nomination{
+			GameSlot:      slot,
 			NominatorID:   nominatorID,
 			NomineeID:     nom.ID,
 			Nominator:     nominatorName,
@@ -162,7 +168,8 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			nom.CountedSeats = 0
 			nom.Votes = make(map[string]bool)
 			for _, p := range r.State.Players {
-				if !p.IsEmpty && p.HandRaised && (!p.IsDead || p.HasGhostVote) {
+				isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
+				if !p.IsEmpty && p.HandRaised && (!isDead || hasGhost) {
 					nom.Votes[p.ID] = true
 				}
 			}
@@ -196,7 +203,8 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			val = *msg.Vote
 		}
 		// Dead players can only vote if they still have their ghost vote.
-		if val && p.IsDead && !p.HasGhostVote {
+		isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
+		if val && isDead && !hasGhost {
 			return false, true
 		}
 		p.HandRaised = val
@@ -321,21 +329,32 @@ func (r *Room) lockNominationLocked() {
 		nom.VoteElapsedMs = nom.VoteTotalMs
 	}
 	voters := make([]string, 0)
+	isShadowNom := r.isShadowSlotLocked(nom.GameSlot)
 	for _, p := range r.State.Players {
 		if nom.Votes[p.ID] {
 			voters = append(voters, p.Name)
-			if p.IsDead {
+			if isShadowNom {
+				ps := r.ensureShadowPlayerLocked(p.ID)
+				if ps.IsDead {
+					ps.HasGhostVote = false
+				}
+			} else if p.IsDead {
 				p.HasGhostVote = false
 			}
 		}
 	}
-	r.State.VoteHistory = append(r.State.VoteHistory, VoteRecord{
-		Day:       r.State.DayNumber,
+	rec := VoteRecord{
+		Day:       r.dayNumberForSlotLocked(nom.GameSlot),
 		Nominator: nom.Nominator,
 		Nominee:   nom.Nominee,
 		Votes:     nom.VoteCount,
 		Voters:    voters,
-	})
+	}
+	if isShadowNom {
+		r.State.Shadow.VoteHistory = append(r.State.Shadow.VoteHistory, rec)
+	} else {
+		r.State.VoteHistory = append(r.State.VoteHistory, rec)
+	}
 }
 
 func (r *Room) scheduleNextVoteTickLocked() {
@@ -426,7 +445,8 @@ func (r *Room) onVoteTimerTick(gen uint64) {
 		p := r.State.Players[seatIdx]
 		nom.Counted[p.ID] = true
 		nom.CountedSeats = nextK
-		if !p.IsEmpty && p.HandRaised && (!p.IsDead || p.HasGhostVote) {
+		isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
+		if !p.IsEmpty && p.HandRaised && (!isDead || hasGhost) {
 			nom.Votes[p.ID] = true
 		} else {
 			nom.Votes[p.ID] = false
