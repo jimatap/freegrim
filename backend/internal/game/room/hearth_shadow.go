@@ -287,12 +287,16 @@ func (r *Room) clearShadowStateLocked(keepScript bool) {
 	r.State.Shadow.ActiveMyths = nil
 	r.State.Shadow.CustomWanderers = nil
 	r.State.Shadow.OpenGraveReveal = nil
+	r.State.Shadow.GrimResetCount++
 	r.State.Shadow.Players = make(map[string]*PlayerGameState, len(r.State.Players))
 	for _, p := range r.State.Players {
 		r.State.Shadow.Players[p.ID] = &PlayerGameState{
 			HasGhostVote: true,
 			Reminders:    []ReminderToken{},
 		}
+	}
+	if !r.State.HasRolesDealt() {
+		r.State.SeatMoveRequests = nil
 	}
 }
 
@@ -311,8 +315,11 @@ func (r *Room) clearHearthOnlyLocked() {
 	r.State.Bluffs = []string{}
 	r.State.NightCompletedSteps = nil
 	r.State.NightMasks = nil
+	r.State.ActiveMyths = nil
+	r.State.CustomMyths = nil
 	r.State.OpenGraveReveal = nil
 	r.State.CustomWanderers = nil
+	r.State.GrimResetCount++
 	if len(r.State.Notices) > 0 {
 		kept := make([]PlayerNotice, 0, len(r.State.Notices))
 		for _, n := range r.State.Notices {
@@ -333,6 +340,9 @@ func (r *Room) clearHearthOnlyLocked() {
 		p.IsDeparted = false
 		p.IsSilentWitness = false
 		p.Reminders = []ReminderToken{}
+	}
+	if !r.State.HasRolesDealt() {
+		r.State.SeatMoveRequests = nil
 	}
 }
 

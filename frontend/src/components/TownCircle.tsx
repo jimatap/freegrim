@@ -9,10 +9,12 @@ import { DEFAULT_WHISPER_TRAIL_STYLE, type WhisperTrailStyle } from '../whisperT
 import { WhisperTrailOverlay } from './WhisperTrailOverlay';
 import type { GameSlot, GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
+import { getInitials } from '../utils/initials';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { ReminderTokenBadge } from './ReminderTokenBadge';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
+import { AvatarImage } from './AvatarImage';
 import { VideoTile } from './VideoTile';
 import { PLATFORM_WANDERERS } from '../data/platformWanderers';
 
@@ -73,23 +75,16 @@ interface Props {
 function formatAwayVoiceLabel(roomId: string): string {
   switch (roomId) {
     case 'whisper-1':
-      return 'Whisper 1';
+      return 'Tavern';
     case 'whisper-2':
-      return 'Whisper 2';
+      return 'Library';
     case 'whisper-3':
-      return 'Whisper 3';
+      return 'Courtyard';
     case 'sanctum':
       return 'Sanctum';
     default:
       return 'Private';
   }
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 function describeClockwiseArc(radius: number, startDeg: number, sweepDeg: number): string {
@@ -2073,7 +2068,7 @@ export const TownCircle: React.FC<Props> = ({
                       ) : videoTrack ? (
                         <VideoTile track={videoTrack} mirrored={isYou} />
                       ) : p.avatarUrl ? (
-                        <img
+                        <AvatarImage
                           src={p.avatarUrl}
                           alt={p.name}
                           draggable={false}

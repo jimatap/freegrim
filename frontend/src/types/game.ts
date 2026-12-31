@@ -181,6 +181,7 @@ export interface ShadowGameState {
   openGraveReveal?: OpenGraveReveal;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
   nightCompletedSteps?: Record<string, string>;
+  grimResetCount?: number;
 }
 
 export interface Nomination {
@@ -221,6 +222,15 @@ export interface Spectator {
 
 export interface SpectatorMessage {
   id: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  timestamp: number;
+}
+
+export interface RoomChatMessage {
+  id: string;
+  roomId: string;
   senderId: string;
   senderName: string;
   body: string;
@@ -310,8 +320,25 @@ export type NameplateThemeId =
   | 'bi'
   | 'pan'
   | 'ace'
+  | 'lesbian'
+  | 'aromantic'
+  | 'genderfluid'
+  | 'intersex'
   | 'aboriginal'
-  | 'disability';
+  | 'juneteenth'
+  | 'disability'
+  | 'neurodiversity'
+  | 'mentalhealth'
+  | 'pollinators'
+  | 'monarch'
+  | 'oceans'
+  | 'forest'
+  | 'aurora'
+  | 'wildflower'
+  | 'darkskies'
+  | 'hearth'
+  | 'moonlit'
+  | 'autumn';
 
 export type NameplateStyleId = 'pod' | 'halo' | 'bar';
 
@@ -339,6 +366,16 @@ export interface VoiceJoinRequest {
   roomLabel: string;
   requesterId: string;
   requesterName: string;
+  timestamp: number;
+}
+
+export interface SeatMoveRequest {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  fromSeat: number;
+  targetSeatId: string;
+  targetSeat: number;
   timestamp: number;
 }
 
@@ -401,6 +438,7 @@ export interface GameState {
   hostSpeakingColor?: SpeakingColorId;
   hostSupporterTier?: MembershipTier;
   hostConnected?: boolean;
+  hostVacant?: boolean;
   coHost?: CoStoryteller;
   coHosts?: CoStoryteller[];
   coHostInviteToken?: string;
@@ -417,6 +455,9 @@ export interface GameState {
   voiceInvites?: VoiceInvite[];
   voicePresence?: Record<string, string>;
   voiceJoinRequests?: VoiceJoinRequest[];
+  roomChat?: RoomChatMessage[];
+  seatMoveRequests?: SeatMoveRequest[];
+  rolesDealt?: boolean;
   nomination?: Nomination;
   voteHistory: VoteRecord[];
   bluffs?: string[];
@@ -435,6 +476,7 @@ export interface GameState {
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
   nightCompletedSteps?: Record<string, string>;
   visibility?: TableVisibility;
+  grimResetCount?: number;
   hearthShadowMode?: boolean;
   shadow?: ShadowGameState;
 }

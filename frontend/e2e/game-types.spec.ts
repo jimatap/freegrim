@@ -409,7 +409,7 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
 
       // Verify player neighbor whispers are paused during Night
       await openScriptDrawer(p1Page, false);
-      await p1Page.getByRole('button', { name: /^Chat/i }).click();
+      await p1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
       await p1Page.locator('button[title^="Whisper"][title*="Bram"]').click();
       await expect(p1Page.getByText(/paused during Night|whispers are paused/i)).toBeVisible();
 

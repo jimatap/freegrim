@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Send, Shuffle, Trash2, X } from 'lucide-react';
+import { Plus, Send, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
 import type { Player, Role } from '../types/game';
+import { GrimMinimizedPill, GrimPeekButton, useGrimPeek } from './GrimPeekControls';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
 
@@ -56,6 +57,7 @@ export const BluffPickerModal: React.FC<Props> = ({
   const [recipientIds, setRecipientIds] = useState<string[]>([]);
   const wasOpenRef = useRef(false);
   const recipientsTouchedRef = useRef(false);
+  const grimPeek = useGrimPeek(open, true);
 
   useEffect(() => {
     if (!open) {
@@ -135,8 +137,21 @@ export const BluffPickerModal: React.FC<Props> = ({
     onClose();
   };
 
+  if (grimPeek.minimized) {
+    return (
+      <GrimMinimizedPill
+        title={`Fiend Bluffs · ${selectedBluffs.length} picked`}
+        subtitle="Click to restore"
+        icon={<Sparkles size={14} />}
+        offsetBottomPx={68}
+        onRestore={() => grimPeek.setMinimized(false)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" style={grimPeek.backdropStyle} onClick={onClose}>
       <div
         className="modal-panel"
         style={{
@@ -148,6 +163,7 @@ export const BluffPickerModal: React.FC<Props> = ({
           gap: '0.85rem',
           borderColor: 'var(--border-brass)',
           overflow: 'hidden',
+          ...grimPeek.panelStyle,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -163,7 +179,7 @@ export const BluffPickerModal: React.FC<Props> = ({
             borderBottom: '1px solid var(--border-subtle)',
           }}
         >
-          <div>
+          <div style={grimPeek.contentStyle}>
             <div style={{ fontSize: '0.68rem', color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Storyteller Grimoire · Bluff Selection &amp; Delivery
             </div>
@@ -173,6 +189,12 @@ export const BluffPickerModal: React.FC<Props> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <GrimPeekButton
+              peeking={grimPeek.peeking}
+              onPeekChange={grimPeek.setPeeking}
+              onMinimize={() => grimPeek.setMinimized(true)}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', ...grimPeek.contentStyle }}>
             <button type="button" className="btn btn-sm" onClick={randomizeBluffs}>
               <Shuffle size={13} /> Randomize {slotCount}
             </button>
@@ -187,9 +209,11 @@ export const BluffPickerModal: React.FC<Props> = ({
             <button type="button" className="btn btn-sm" onClick={onClose} title="Close">
               <X size={15} />
             </button>
+            </div>
           </div>
         </div>
 
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', flex: 1, minHeight: 0, overflow: 'hidden', ...grimPeek.contentStyle }}>
         {/* Body */}
         <div
           style={{
@@ -548,6 +572,7 @@ export const BluffPickerModal: React.FC<Props> = ({
               );
             })}
           </div>
+        </div>
         </div>
       </div>
     </div>

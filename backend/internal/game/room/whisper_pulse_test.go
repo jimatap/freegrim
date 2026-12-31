@@ -61,3 +61,49 @@ func TestWhisperPulseScalingAndPrivacy(t *testing.T) {
 		t.Fatalf("expected long whisper pulse scale to cap at 1.85, got %v", longPulse.Scale)
 	}
 }
+
+func TestDeleteWhisperStorytellerOnly(t *testing.T) {
+	st := &State{
+		Code:       "WPDEL1",
+		HostUserID: "st1",
+		Phase:      "day",
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, Connected: true},
+			{ID: "p2", Name: "Bram", Seat: 1, Connected: true},
+		},
+	}
+	r := NewRoom(st, nil)
+	stClient := &Client{ID: "st1", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 8)}
+	p1Client := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 8)}
+
+	send := func(c *Client, m ActionMessage) {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		r.HandleAction(c, raw)
+	}
+
+	send(stClient, ActionMessage{Type: "send_whisper", TargetIDs: []string{"p1"}, Body: "First private note"})
+	send(stClient, ActionMessage{Type: "send_whisper", TargetIDs: []string{"p1"}, Body: "Second private note"})
+
+	if len(r.State.Whispers) != 2 {
+		t.Fatalf("expected 2 whispers, got %d", len(r.State.Whispers))
+	}
+	firstID := r.State.Whispers[0].ID
+
+	// Non-Storyteller cannot delete a whisper
+	send(p1Client, ActionMessage{Type: "delete_whisper", TargetID: firstID})
+	if len(r.State.Whispers) != 2 {
+		t.Fatalf("expected non-Storyteller delete_whisper to be ignored, got %d whispers", len(r.State.Whispers))
+	}
+
+	// Storyteller deletes the first whisper immediately
+	send(stClient, ActionMessage{Type: "delete_whisper", TargetID: firstID})
+	if len(r.State.Whispers) != 1 {
+		t.Fatalf("expected 1 whisper remaining after Storyteller delete, got %d", len(r.State.Whispers))
+	}
+	if r.State.Whispers[0].Body != "Second private note" {
+		t.Fatalf("expected second whisper to remain, got %q", r.State.Whispers[0].Body)
+	}
+}

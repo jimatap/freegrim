@@ -80,6 +80,15 @@ type SpectatorMessage struct {
 	Timestamp  int64  `json:"timestamp"`
 }
 
+type RoomChatMessage struct {
+	ID         string `json:"id"`
+	RoomID     string `json:"roomId"`
+	SenderID   string `json:"senderId"`
+	SenderName string `json:"senderName"`
+	Body       string `json:"body"`
+	Timestamp  int64  `json:"timestamp"`
+}
+
 type GrimRevealSeat struct {
 	Seat         int             `json:"seat,omitempty"`
 	PlayerName   string          `json:"playerName"`
@@ -169,6 +178,16 @@ type VoiceJoinRequest struct {
 	RoomLabel     string `json:"roomLabel"`
 	RequesterID   string `json:"requesterId"`
 	RequesterName string `json:"requesterName"`
+	Timestamp     int64  `json:"timestamp"`
+}
+
+type SeatMoveRequest struct {
+	ID            string `json:"id"`
+	RequesterID   string `json:"requesterId"`
+	RequesterName string `json:"requesterName"`
+	FromSeat      int    `json:"fromSeat"`
+	TargetSeatID  string `json:"targetSeatId"`
+	TargetSeat    int    `json:"targetSeat"`
 	Timestamp     int64  `json:"timestamp"`
 }
 
@@ -266,6 +285,7 @@ type ShadowGameState struct {
 	OpenGraveReveal     *OpenGraveReveal            `json:"openGraveReveal,omitempty"`
 	NightMasks          map[string]NightMask        `json:"nightMasks,omitempty"`
 	NightCompletedSteps map[string]string           `json:"nightCompletedSteps,omitempty"`
+	GrimResetCount      int                         `json:"grimResetCount,omitempty"`
 }
 
 type State struct {
@@ -277,6 +297,7 @@ type State struct {
 	HostSpeakingColor   string               `json:"hostSpeakingColor,omitempty"`
 	HostSupporterTier   string               `json:"hostSupporterTier,omitempty"`
 	HostConnected       bool                 `json:"hostConnected"`
+	HostVacant          bool                 `json:"hostVacant,omitempty"`
 	CoHost              *CoStoryteller       `json:"coHost,omitempty"`
 	CoHosts             []*CoStoryteller     `json:"coHosts,omitempty"`
 	CoHostInviteToken   string               `json:"coHostInviteToken,omitempty"`
@@ -293,6 +314,9 @@ type State struct {
 	VoiceInvites        []VoiceInvite        `json:"voiceInvites,omitempty"`
 	VoicePresence       map[string]string    `json:"voicePresence,omitempty"`
 	VoiceJoinRequests   []VoiceJoinRequest   `json:"voiceJoinRequests,omitempty"`
+	RoomChat            []RoomChatMessage    `json:"roomChat,omitempty"`
+	SeatMoveRequests    []SeatMoveRequest    `json:"seatMoveRequests,omitempty"`
+	RolesDealt          bool                 `json:"rolesDealt,omitempty"`
 	Nomination          *Nomination          `json:"nomination,omitempty"`
 	VoteHistory         []VoteRecord         `json:"voteHistory"`
 	Bluffs              []string             `json:"bluffs"`
@@ -313,6 +337,7 @@ type State struct {
 	NightCompletedSteps map[string]string    `json:"nightCompletedSteps,omitempty"`
 	Visibility          *TableVisibility     `json:"visibility,omitempty"`
 	GatedNotice         string               `json:"gatedNotice,omitempty"`
+	GrimResetCount      int                  `json:"grimResetCount,omitempty"`
 	HearthShadowMode    bool                 `json:"hearthShadowMode,omitempty"`
 	Shadow              *ShadowGameState     `json:"shadow,omitempty"`
 }
@@ -322,6 +347,23 @@ func (s *State) EffectiveVisibility() TableVisibility {
 		return DefaultTableVisibility()
 	}
 	return *s.Visibility
+}
+
+// HasRolesDealt reports whether any player (in Hearth or active Shadow) has a role token dealt.
+func (s *State) HasRolesDealt() bool {
+	for _, p := range s.Players {
+		if p.RoleID != "" || p.PerceivedRoleID != "" {
+			return true
+		}
+	}
+	if s.HearthShadowMode && s.Shadow != nil {
+		for _, ps := range s.Shadow.Players {
+			if ps != nil && (ps.RoleID != "" || ps.PerceivedRoleID != "") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // AllCoHosts returns all Co-Storytellers, falling back to legacy CoHost when CoHosts is empty.
@@ -682,6 +724,30 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			}
 		}
 		cp.VoiceJoinRequests = visible
+	}
+	// Filter room text chat: visible to Storytellers, Grimoire-approved spectators,
+	// and current occupants of that room.
+	if len(s.RoomChat) > 0 {
+		viewerRoom := s.VoicePresence[viewerID]
+		visible := make([]RoomChatMessage, 0)
+		for _, m := range s.RoomChat {
+			if canSeeGrim || (viewerRoom != "" && viewerRoom == m.RoomID) {
+				visible = append(visible, m)
+			}
+		}
+		cp.RoomChat = visible
+	}
+	// Expose whether any roles have been dealt (without leaking any secret roles).
+	cp.RolesDealt = s.HasRolesDealt()
+	// Filter seat move requests: Storytellers see all pending requests; players see only their own.
+	if len(s.SeatMoveRequests) > 0 {
+		visible := make([]SeatMoveRequest, 0)
+		for _, req := range s.SeatMoveRequests {
+			if isStoryteller || req.RequesterID == viewerID {
+				visible = append(visible, req)
+			}
+		}
+		cp.SeatMoveRequests = visible
 	}
 	// Filter Shadow game state independently for Hearth & Shadow mode.
 	if s.HearthShadowMode && s.Shadow != nil {

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
+  BellRing,
   Bookmark,
+  Check,
   ChevronLeft,
   ChevronRight,
   Crown,
@@ -12,6 +14,7 @@ import {
   Feather,
   Gavel,
   Ghost,
+  MessageSquare,
   Moon,
   Scale,
   Search,
@@ -27,6 +30,7 @@ import {
 import { getEffectiveDisguiseTeams } from '../roleDisguise';
 import type { GameSlot, Player, Role, StatusEffect, TeamType } from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
+import { GrimMinimizedPill, GrimPeekButton, useGrimPeek } from './GrimPeekControls';
 import { ReminderTokenPicker, type NewReminderInput } from './ReminderTokenPicker';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
@@ -64,6 +68,10 @@ interface Props {
   onRemoveSeat: (player: Player) => void;
   onKickBan: (player: Player) => void;
   onPromoteCoStoryteller: (player: Player) => void;
+  onWhisperPlayer?: (player: Player) => void;
+  canInviteToRoom?: boolean;
+  inviteRoomLabel?: string;
+  onInviteToRoom?: (playerId: string) => void;
   hearthShadowMode?: boolean;
   activeGameSlot?: GameSlot;
   onChangeGameSlot?: (slot: GameSlot) => void;
@@ -102,6 +110,10 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   onRemoveSeat,
   onKickBan,
   onPromoteCoStoryteller,
+  onWhisperPlayer,
+  canInviteToRoom = false,
+  inviteRoomLabel,
+  onInviteToRoom,
   hearthShadowMode = false,
   activeGameSlot = 'hearth',
   onChangeGameSlot,
@@ -112,7 +124,9 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   const [disguiseSearch, setDisguiseSearch] = useState('');
   const [seatNomineeDraft, setSeatNomineeDraft] = useState('');
   const [seatNominatorDraft, setSeatNominatorDraft] = useState('');
+  const [invitedToRoom, setInvitedToRoom] = useState(false);
   const wasOpenRef = useRef(false);
+  const grimPeek = useGrimPeek(Boolean(player), true);
 
   // When opening fresh from the Town Circle, default to Nominate (or Role for an open seat).
   // When stepping seats with prev/next arrows while already open, preserve the current tab
@@ -127,17 +141,19 @@ export const StorytellerSeatModal: React.FC<Props> = ({
       setRoleSearch('');
       setDisguiseSearch('');
       setShowDisguisePicker(false);
+      setInvitedToRoom(false);
       wasOpenRef.current = true;
     } else if (player.isEmpty && tab === 'nominate') {
       setTab('role');
     } else {
       setShowDisguisePicker(false);
       setDisguiseSearch('');
+      setInvitedToRoom(false);
     }
   }, [player?.id, player?.isEmpty]);
 
   useEffect(() => {
-    if (!player || confirmOpen) return;
+    if (!player || confirmOpen || grimPeek.minimized) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -145,7 +161,7 @@ export const StorytellerSeatModal: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [player, confirmOpen, onClose]);
+  }, [player, confirmOpen, grimPeek.minimized, onClose]);
 
   const inPlayRoleIds = useMemo(
     () => players.map((p) => p.roleId).filter((id): id is string => !!id),
@@ -260,8 +276,21 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   const reminderCount = (player.reminders || []).length;
   const displayName = player.isEmpty ? `Seat ${player.seat + 1}` : player.name;
 
+  if (grimPeek.minimized) {
+    return (
+      <GrimMinimizedPill
+        title={`Seat · ${displayName}`}
+        subtitle={assignedRole ? `${assignedRole.name} · Click to restore` : 'Click to restore'}
+        icon={<Settings size={14} />}
+        offsetBottomPx={122}
+        onRestore={() => grimPeek.setMinimized(false)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" style={grimPeek.backdropStyle} onClick={onClose}>
       <div
         className="modal-panel"
         data-testid="st-seat-modal"
@@ -276,11 +305,12 @@ export const StorytellerSeatModal: React.FC<Props> = ({
           gap: '0.8rem',
           overflow: 'hidden',
           borderColor: hearthShadowMode ? HEARTH_SHADOW_THEMES[activeGameSlot].border : undefined,
+          ...grimPeek.panelStyle,
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {hearthShadowMode && onChangeGameSlot && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem', ...grimPeek.contentStyle }}>
             {(['hearth', 'shadow'] as GameSlot[]).map((slot) => {
               const theme = HEARTH_SHADOW_THEMES[slot];
               const isSelected = activeGameSlot === slot;
@@ -313,7 +343,7 @@ export const StorytellerSeatModal: React.FC<Props> = ({
         )}
         {/* Header: Seat identity, assigned role summary, seat stepper, and close */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.65rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem', minWidth: 0, ...grimPeek.contentStyle }}>
             {assignedRole ? (
               <RoleIcon role={assignedRole} diameter={42} alignmentOverride={player.alignment} />
             ) : (
@@ -451,6 +481,12 @@ export const StorytellerSeatModal: React.FC<Props> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+            <GrimPeekButton
+              peeking={grimPeek.peeking}
+              onPeekChange={grimPeek.setPeeking}
+              onMinimize={() => grimPeek.setMinimized(true)}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', ...grimPeek.contentStyle }}>
             {canStepSeats && (
               <>
                 <button
@@ -484,9 +520,11 @@ export const StorytellerSeatModal: React.FC<Props> = ({
             >
               <X size={16} />
             </button>
+            </div>
           </div>
         </div>
 
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', flex: 1, minHeight: 0, overflow: 'hidden', ...grimPeek.contentStyle }}>
         {/* Always-available Storyteller quick actions bar */}
         <div
           style={{
@@ -501,6 +539,49 @@ export const StorytellerSeatModal: React.FC<Props> = ({
             border: '1px solid rgba(212, 195, 160, 0.14)',
           }}
         >
+          {!player.isEmpty && onWhisperPlayer && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="st-seat-whisper-btn"
+              style={{
+                padding: '0.28rem 0.58rem',
+                fontSize: '0.74rem',
+                borderColor: 'var(--border-brass)',
+                background: 'var(--accent-brass-dim)',
+                color: '#f3d89c',
+              }}
+              title={`Open private whisper thread with ${player.name}`}
+              onClick={() => {
+                onWhisperPlayer(player);
+                onClose();
+              }}
+            >
+              <MessageSquare size={12} /> Whisper
+            </button>
+          )}
+          {!player.isEmpty && canInviteToRoom && onInviteToRoom && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{
+                padding: '0.28rem 0.58rem',
+                fontSize: '0.72rem',
+                borderColor: invitedToRoom ? 'rgba(126, 168, 116, 0.55)' : 'var(--border-brass)',
+                background: invitedToRoom ? 'var(--accent-sage-dim)' : 'var(--accent-brass-dim)',
+                color: invitedToRoom ? '#a5c79b' : '#f3d89c',
+              }}
+              disabled={invitedToRoom}
+              onClick={() => {
+                onInviteToRoom(player.id);
+                setInvitedToRoom(true);
+              }}
+              title={inviteRoomLabel ? `Invite ${player.name} to ${inviteRoomLabel}` : `Invite ${player.name} to a voice/video room`}
+            >
+              {invitedToRoom ? <Check size={12} /> : <BellRing size={12} />}
+              {invitedToRoom ? 'Invited!' : inviteRoomLabel ? `Invite to ${inviteRoomLabel}` : 'Invite to Room'}
+            </button>
+          )}
           <button
             type="button"
             className={`btn btn-sm ${player.isDead ? 'btn-danger' : ''}`}
@@ -1170,6 +1251,7 @@ export const StorytellerSeatModal: React.FC<Props> = ({
               )}
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

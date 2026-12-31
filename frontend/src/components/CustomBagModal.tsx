@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Plus, Shuffle, Sparkles, Trash2, Users, X } from 'lucide-react';
 import type { Player, Role, TeamType } from '../types/game';
 import { getEffectiveDisguiseTeams } from '../roleDisguise';
+import { GrimMinimizedPill, GrimPeekButton, useGrimPeek } from './GrimPeekControls';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
 
@@ -234,6 +235,8 @@ export const CustomBagModal: React.FC<Props> = ({
     return bagRoleIds.filter((id) => !assigned.has(id));
   }, [bagRoleIds, seatAssignments]);
 
+  const grimPeek = useGrimPeek(open, true);
+
   if (!open) return null;
 
   const toggleBagRole = (roleId: string) => {
@@ -403,8 +406,20 @@ export const CustomBagModal: React.FC<Props> = ({
     (r) => getEffectiveDisguiseTeams(r).length > 0
   );
 
+  if (grimPeek.minimized) {
+    return (
+      <GrimMinimizedPill
+        title={`Custom Bag · ${totalInBag}/${playerCount}`}
+        subtitle={`${scriptName} · Click to restore`}
+        offsetBottomPx={68}
+        onRestore={() => grimPeek.setMinimized(false)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" style={grimPeek.backdropStyle} onClick={onClose}>
       <div
         className="modal-panel"
         style={{
@@ -416,6 +431,7 @@ export const CustomBagModal: React.FC<Props> = ({
           gap: '0.85rem',
           borderColor: 'var(--border-brass)',
           overflow: 'hidden',
+          ...grimPeek.panelStyle,
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -431,7 +447,7 @@ export const CustomBagModal: React.FC<Props> = ({
             borderBottom: '1px solid var(--border-subtle)',
           }}
         >
-          <div>
+          <div style={grimPeek.contentStyle}>
             <div
               style={{
                 fontSize: '0.68rem',
@@ -448,6 +464,12 @@ export const CustomBagModal: React.FC<Props> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <GrimPeekButton
+              peeking={grimPeek.peeking}
+              onPeekChange={grimPeek.setPeeking}
+              onMinimize={() => grimPeek.setMinimized(true)}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', ...grimPeek.contentStyle }}>
             <button
               type="button"
               className={`btn btn-sm ${step === 'compose' ? 'btn-primary' : ''}`}
@@ -467,8 +489,11 @@ export const CustomBagModal: React.FC<Props> = ({
             <button type="button" className="btn btn-sm" onClick={onClose} title="Close">
               <X size={15} />
             </button>
+            </div>
           </div>
         </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', flex: 1, minHeight: 0, overflow: 'hidden', ...grimPeek.contentStyle }}>
 
         {/* Scrollable Body */}
         <div style={{ overflowY: 'auto', flex: 1, paddingRight: '0.2rem' }}>
@@ -1206,6 +1231,7 @@ export const CustomBagModal: React.FC<Props> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

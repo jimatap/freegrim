@@ -501,6 +501,22 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		}
 		dirty = true
 
+	case "delete_whisper":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		targetID := strings.TrimSpace(msg.TargetID)
+		if targetID == "" {
+			return false, true
+		}
+		for i, w := range r.State.Whispers {
+			if w.ID == targetID {
+				r.State.Whispers = append(r.State.Whispers[:i], r.State.Whispers[i+1:]...)
+				dirty = true
+				break
+			}
+		}
+
 	case "ping_storyteller":
 		if c.IsStoryteller {
 			return false, true

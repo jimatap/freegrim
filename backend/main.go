@@ -198,6 +198,7 @@ func main() {
 			"umamiWebsiteId":        umamiWebsiteID,
 			"umamiScriptUrl":        umamiScriptURL,
 			"selfHostedAllUnlocked": !cfg.PatreonConfigured(),
+			"voiceConfigured":       voiceHandler.Configured(),
 		})
 	})
 

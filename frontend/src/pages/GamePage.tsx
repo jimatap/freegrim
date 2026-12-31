@@ -23,6 +23,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Minus,
   Moon,
   Package,
   PhoneOff,
@@ -51,6 +52,7 @@ import { api } from '../api/client';
 import { isBaseAvatarUrl, loadLocalBaseAvatarUrl, saveLocalBaseAvatarUrl } from '../baseAvatars';
 import { AmbiencePopover } from '../components/AmbiencePopover';
 import { formatKeyCode } from '../components/AuthModals';
+import { GlobalAuthModal } from '../components/GlobalAuthModal';
 import { BluffPickerModal } from '../components/BluffPickerModal';
 import { ConfirmModal, type ConfirmConfig } from '../components/ConfirmModal';
 import { useAppConfig } from '../config/appConfig';
@@ -89,6 +91,7 @@ import type { NewReminderInput } from '../components/ReminderTokenPicker';
 import { RoleGuessModal } from '../components/RoleGuessModal';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from '../components/RoleIcon';
 import { RoleTooltip } from '../components/RoleTooltip';
+import { InviteToRoomModal } from '../components/InviteToRoomModal';
 import { RoomVideoGrid } from '../components/RoomVideoGrid';
 import { ScriptLoaderModal } from '../components/ScriptLoaderModal';
 import { SpectatorChatPanel } from '../components/SpectatorChatPanel';
@@ -162,8 +165,9 @@ export const GamePage: React.FC<Props> = ({
   onUpdateSession,
   onExit,
 }) => {
-  const { appName } = useAppConfig();
+  const { appName, voiceConfigured } = useAppConfig();
   const mediaLeaveRef = useRef<() => Promise<void>>(async () => {});
+  const mediaSwitchRoomRef = useRef<(roomId: VoiceRoomId) => Promise<void>>(async () => {});
   const mediaJoinedRef = useRef(false);
   const [voiceIdlePrompt, setVoiceIdlePrompt] = useState<'warning' | 'disconnected' | null>(null);
   const voiceIdlePromptRef = useRef<'warning' | 'disconnected' | null>(null);
@@ -175,6 +179,9 @@ export const GamePage: React.FC<Props> = ({
     isSpectator,
     wsStatus,
     kickedReason,
+    connectionError,
+    authExpired,
+    retryConnect,
     send,
   } = useGameSocket({
     code,
@@ -201,6 +208,13 @@ export const GamePage: React.FC<Props> = ({
       if (mediaJoinedRef.current || voiceIdlePromptRef.current === 'warning') {
         void mediaLeaveRef.current();
         setVoiceIdlePrompt('disconnected');
+      }
+    },
+    onVoiceRoomRemoved: () => {
+      setFollowedPlayerId(null);
+      setVideoGridDismissed(false);
+      if (mediaJoinedRef.current) {
+        void mediaSwitchRoomRef.current('town-square');
       }
     },
   });
@@ -358,6 +372,8 @@ export const GamePage: React.FC<Props> = ({
   const [requestedWhisperNonce, setRequestedWhisperNonce] = useState(0);
   const [neighborWhisperBubblesOpen, setNeighborWhisperBubblesOpen] = useState(false);
   const [guessTarget, setGuessTarget] = useState<Player | null>(null);
+  const [showInviteToRoomModal, setShowInviteToRoomModal] = useState(false);
+  const [reconnectAuthMode, setReconnectAuthMode] = useState<'login' | 'register' | null>(null);
   const [activeGameSlot, setActiveGameSlot] = useState<GameSlot>('hearth');
   const [scriptLoaderSlot, setScriptLoaderSlot] = useState<GameSlot>('hearth');
   const lastNominationAutoSwitchRef = useRef<string>('');
@@ -393,6 +409,47 @@ export const GamePage: React.FC<Props> = ({
       return {};
     }
   });
+
+  // Automatically clear local player role guesses & private reminder tokens when the Storyteller clears the Grimoire.
+  const grimResetCount = state?.grimResetCount ?? 0;
+  useEffect(() => {
+    if (!code || grimResetCount <= 0) return;
+    const upper = code.toUpperCase();
+    const seenKey = `wt_grim_reset_${upper}`;
+    const lastSeen = Number(localStorage.getItem(seenKey) || '0');
+    if (grimResetCount > lastSeen) {
+      setPlayerGuesses({});
+      setPlayerReminders({});
+      setGuessTarget(null);
+      try {
+        localStorage.removeItem(`wt_guesses_${upper}`);
+        localStorage.removeItem(`wt_reminders_${upper}`);
+        localStorage.setItem(seenKey, String(grimResetCount));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [code, grimResetCount]);
+
+  const shadowGrimResetCount = state?.shadow?.grimResetCount ?? 0;
+  useEffect(() => {
+    if (!code || shadowGrimResetCount <= 0) return;
+    const upper = code.toUpperCase();
+    const seenKey = `wt_grim_reset_${upper}_shadow`;
+    const lastSeen = Number(localStorage.getItem(seenKey) || '0');
+    if (shadowGrimResetCount > lastSeen) {
+      setShadowGuesses({});
+      setShadowReminders({});
+      setGuessTarget(null);
+      try {
+        localStorage.removeItem(`wt_guesses_${upper}_shadow`);
+        localStorage.removeItem(`wt_reminders_${upper}_shadow`);
+        localStorage.setItem(seenKey, String(shadowGrimResetCount));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [code, shadowGrimResetCount]);
 
   // Reset active slot when Hearth & Shadow mode is turned off.
   useEffect(() => {
@@ -441,8 +498,10 @@ export const GamePage: React.FC<Props> = ({
     identity: youId,
     name: playerName || 'Traveler',
     isSpectator,
+    voiceConfigured: voiceConfigured !== false,
   });
   mediaLeaveRef.current = media.leave;
+  mediaSwitchRoomRef.current = media.switchRoom;
   mediaJoinedRef.current = media.joined;
 
   // When a user transitions between Spectator and Seated/Storyteller while connected
@@ -1120,6 +1179,15 @@ export const GamePage: React.FC<Props> = ({
     setNeighborWhisperBubblesOpen(false);
   };
 
+  const handleWhisperPlayer = (target: Player) => {
+    if (!youId || target.isEmpty || target.id === youId) return;
+    setRequestedWhisperKey(makeThreadKey(youId, target.id));
+    setRequestedWhisperNonce((n) => n + 1);
+    setSideTab('whispers');
+    setRightPanelPinned(true);
+    setSelectedPlayerId(null);
+  };
+
   useEffect(() => {
     const whispers = state?.whispers ?? [];
     const viewingChat = (rightPanelPinned || rightPanelHovered || rightPanelFocused) && sideTab === 'whispers';
@@ -1225,8 +1293,10 @@ export const GamePage: React.FC<Props> = ({
           color: 'var(--text-secondary)',
         }}
       >
-        <div>
-          {wsStatus === 'disconnected' ? (
+        <div style={{ textAlign: 'center', maxWidth: '420px', lineHeight: 1.45 }}>
+          {connectionError ? (
+            connectionError
+          ) : wsStatus === 'disconnected' ? (
             <>
               Could not reconnect to table <strong>{code}</strong>.
             </>
@@ -1236,11 +1306,43 @@ export const GamePage: React.FC<Props> = ({
             </>
           )}
         </div>
-        {wsStatus === 'disconnected' && (
-          <button className="btn btn-sm" onClick={onExit}>
-            <ArrowLeft size={14} /> Return to Lobby
-          </button>
+        {(wsStatus === 'disconnected' || connectionError) && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+            {authExpired && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setReconnectAuthMode('login')}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    onUserChange(null);
+                    retryConnect();
+                  }}
+                >
+                  Continue as Guest
+                </button>
+              </>
+            )}
+            <button className="btn btn-sm" onClick={onExit}>
+              <ArrowLeft size={14} /> Return to Lobby
+            </button>
+          </div>
         )}
+        <GlobalAuthModal
+          mode={reconnectAuthMode}
+          onModeChange={setReconnectAuthMode}
+          onSignedIn={(signedInUser) => {
+            onUserChange(signedInUser);
+            setReconnectAuthMode(null);
+            retryConnect();
+          }}
+        />
       </div>
     );
   }
@@ -1385,12 +1487,19 @@ export const GamePage: React.FC<Props> = ({
         });
         return;
       }
+      const needsSTApproval = !isSpectator && Boolean(state.rolesDealt);
       setConfirmDialog({
-        title: isSpectator ? `Claim Seat ${p.seat + 1}?` : `Move to Seat ${p.seat + 1}?`,
+        title: isSpectator
+          ? `Claim Seat ${p.seat + 1}?`
+          : needsSTApproval
+            ? `Request Move to Seat ${p.seat + 1}?`
+            : `Move to Seat ${p.seat + 1}?`,
         message: isSpectator
           ? `Take Seat ${p.seat + 1} and join the circle as a seated player? You will inherit any role, death state, or reminders currently on this seat.`
-          : `Claim Seat ${p.seat + 1}? Your current seat will stay open in the circle for another player to claim.`,
-        confirmLabel: 'Claim Seat',
+          : needsSTApproval
+            ? `Tokens have been dealt, so moving to Seat ${p.seat + 1} requires Storyteller approval. Your current seat will stay open once approved.`
+            : `Claim Seat ${p.seat + 1}? Your current seat will stay open in the circle for another player to claim.`,
+        confirmLabel: needsSTApproval ? 'Request Move' : 'Claim Seat',
         tone: 'primary',
         onConfirm: () => {
           send({ type: 'claim_seat', targetId: p.id });
@@ -1594,11 +1703,19 @@ export const GamePage: React.FC<Props> = ({
     return list;
   })();
 
+  const currentRoomOccupantIds = (() => {
+    if (!media.joined) return [] as string[];
+    if (media.configured) return media.participants.map((p) => p.identity);
+    return Object.entries(state.voicePresence || {})
+      .filter(([, rid]) => rid === media.activeRoom)
+      .map(([uid]) => uid);
+  })();
+
   const roomVideoInviteTargets = (() => {
     if (state.phase !== 'night') return inviteTargets;
     // Inside an active night private room that already includes a seated player, only allow inviting Storyteller(s).
-    const hasPlayerInCurrentRoom = media.participants.some(
-      (p) => !isStorytellerTargetId(p.identity)
+    const hasPlayerInCurrentRoom = currentRoomOccupantIds.some(
+      (id) => !isStorytellerTargetId(id)
     );
     if (isStoryteller && hasPlayerInCurrentRoom) {
       return inviteTargets.filter((t) => isStorytellerTargetId(t.id));
@@ -1613,7 +1730,7 @@ export const GamePage: React.FC<Props> = ({
     const inSanctum = media.joined && media.activeRoom === 'sanctum';
     const hasOtherPlayerInRoom =
       (inPrivate || inSanctum) &&
-      media.participants.some((p) => p.identity !== targetId && !isStorytellerTargetId(p.identity));
+      currentRoomOccupantIds.some((id) => id !== targetId && !isStorytellerTargetId(id));
     const useCurrent = isNight
       ? (inPrivate || (inSanctum && isStoryteller)) && (targetIsST || !hasOtherPlayerInRoom)
       : media.joined && media.activeRoom !== 'town-square';
@@ -1717,6 +1834,24 @@ export const GamePage: React.FC<Props> = ({
     hostAvatarUrl: state.hostAvatarUrl,
     hostSpeakingColor: state.hostSpeakingColor,
     hostConnected: state.hostConnected,
+    hostVacant: state.hostVacant,
+    canClaimStoryteller:
+      !isStoryteller && Boolean(state.hostVacant || !state.hostConnected || !state.hostUserId),
+    onClaimStoryteller: () => {
+      setConfirmDialog({
+        title: `Claim ${stTitle} Seat?`,
+        message: state.hostVacant
+          ? `Take over the open ${stTitle} seat and manage the Grimoire?${
+              !isSpectator ? ' Your current player seat will stay open with its role and reminders intact.' : ''
+            }`
+          : `${state.hostName || stTitle} is currently disconnected. Claim the ${stTitle} seat to take over the Grimoire?${
+              !isSpectator ? ' Your current player seat will stay open with its role and reminders intact.' : ''
+            }`,
+        confirmLabel: `Claim ${stTitle}`,
+        tone: 'primary',
+        onConfirm: () => send({ type: 'claim_storyteller' }),
+      });
+    },
     storytellerTitle: stTitle,
     isStoryteller,
     isSpeaking: state.hostUserId ? media.speakingIds.has(state.hostUserId) : false,
@@ -2200,23 +2335,86 @@ export const GamePage: React.FC<Props> = ({
                         </span>
                       )}
                     </button>
-                    <button
-                      type="button"
-                      className="nav-menu-item"
-                      disabled={state.players.length >= 20}
-                      onClick={() => {
-                        setOpenNavMenu(null);
-                        send({ type: 'add_seat' });
-                      }}
-                      title="Add an open seat to the Town Circle (up to 20 including 5 Wanderers)"
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <Plus size={13} /> Add Open Seat
-                      </span>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                        {state.players.length}/20
-                      </span>
-                    </button>
+                    {(() => {
+                      const lastEmptySeat = [...state.players].reverse().find((p) => p.isEmpty);
+                      const hasEmptySeat = Boolean(lastEmptySeat);
+                      const atMaxSeats = state.players.length >= 20;
+                      const stepperBtnStyle = (disabled: boolean): React.CSSProperties => ({
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 24,
+                        height: 22,
+                        padding: 0,
+                        borderRadius: '5px',
+                        border: '1px solid var(--border-subtle)',
+                        background: disabled ? 'transparent' : 'var(--bg-elevated)',
+                        color: disabled ? 'var(--text-muted)' : 'var(--text-primary)',
+                        opacity: disabled ? 0.38 : 1,
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                      });
+                      return (
+                        <div
+                          className="nav-menu-item"
+                          style={{ cursor: 'default' }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <Plus size={13} /> Open Seats
+                          </span>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                            }}
+                          >
+                            <button
+                              type="button"
+                              aria-label="Remove open seat"
+                              disabled={!hasEmptySeat}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (lastEmptySeat) {
+                                  send({ type: 'remove_seat', targetId: lastEmptySeat.id, ban: false });
+                                }
+                              }}
+                              title={
+                                hasEmptySeat
+                                  ? 'Remove an open seat (seated players are never removed)'
+                                  : 'No open seats to remove (kick seated players manually from their seat)'
+                              }
+                              style={stepperBtnStyle(!hasEmptySeat)}
+                            >
+                              <Minus size={12} />
+                            </button>
+                            <span
+                              style={{
+                                minWidth: 34,
+                                textAlign: 'center',
+                                fontSize: '0.72rem',
+                                fontVariantNumeric: 'tabular-nums',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              {state.players.length}/20
+                            </span>
+                            <button
+                              type="button"
+                              aria-label="Add open seat"
+                              disabled={atMaxSeats}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                send({ type: 'add_seat' });
+                              }}
+                              title="Add an open seat to the Town Circle (up to 20 including 5 Wanderers)"
+                              style={stepperBtnStyle(atMaxSeats)}
+                            >
+                              <Plus size={12} />
+                            </button>
+                          </span>
+                        </div>
+                      );
+                    })()}
                     <button
                       type="button"
                       className="nav-menu-item"
@@ -2252,6 +2450,28 @@ export const GamePage: React.FC<Props> = ({
                         </span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="nav-menu-item"
+                      onClick={() => {
+                        setOpenNavMenu(null);
+                        setConfirmDialog({
+                          title: `Vacate ${stTitle} Seat?`,
+                          message:
+                            isPrimaryHost && allCoHosts.length > 0
+                              ? `Step down to Spectator mode? ${allCoHosts[0].name} will become the primary ${stTitle}.`
+                              : `Step down to Spectator mode and leave the ${stTitle} seat open so someone else at the table can claim it?`,
+                          confirmLabel: `Vacate ${stTitle} Seat`,
+                          tone: 'primary',
+                          onConfirm: () => send({ type: 'vacate_storyteller' }),
+                        });
+                      }}
+                      title="Step down from Storyteller to Spectator so someone else can claim the seat"
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <UserMinus size={13} /> Vacate {stTitle} Seat
+                      </span>
+                    </button>
 
                     <div className="nav-menu-sep" />
                     <div className="nav-menu-label">Pinned Drawers</div>
@@ -2449,7 +2669,7 @@ export const GamePage: React.FC<Props> = ({
                         setConfirmDialog({
                           title: hearthShadowMode ? 'Clear Both Grimoires?' : 'Clear Whole Grimoire?',
                           message:
-                            'Reset all assigned roles, reminder tokens, deaths, bluffs, vote history, and night cards back to Day 1. All seated players and voice rooms stay connected.',
+                            'Reset all role tokens, Storyteller and player reminder tokens, player notes, deaths, bluffs, whispers, spectator chat, myths, vote history, and night cards for a fresh game. Seated players and voice rooms stay connected.',
                           confirmLabel: hearthShadowMode ? 'Clear Both' : 'Clear Grimoire',
                           tone: 'danger',
                           onConfirm: () => send({ type: 'clear_grimoire', clearScope: 'both' }),
@@ -2584,7 +2804,19 @@ export const GamePage: React.FC<Props> = ({
         {/* Book-Rail Left Drawer: Role/Bluffs, Voice, Table Modifiers */}
         <aside
           onMouseEnter={() => setLeftPanelHovered(true)}
-          onMouseLeave={() => setLeftPanelHovered(false)}
+          onMouseLeave={(e) => {
+            setLeftPanelHovered(false);
+            const active = document.activeElement as HTMLElement | null;
+            const isTextField =
+              active &&
+              (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+            if (!isTextField) {
+              setLeftPanelFocused(false);
+              if (active && e.currentTarget.contains(active)) {
+                active.blur();
+              }
+            }
+          }}
           onFocusCapture={() => setLeftPanelFocused(true)}
           onBlurCapture={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -2668,7 +2900,9 @@ export const GamePage: React.FC<Props> = ({
                       : 'Spectator View'
                     : 'Your Secret Role'
                   : leftTab === 'voice'
-                  ? 'Voice & Whisper Rooms'
+                  ? media.configured
+                    ? 'Voice & Rooms'
+                    : 'Chat Rooms'
                   : 'Table Modifiers'}
               </span>
             </div>
@@ -3011,9 +3245,20 @@ export const GamePage: React.FC<Props> = ({
               pendingJoinRequests={pendingVoiceJoinRequests}
               inviteTargets={!isSpectator ? roomVideoInviteTargets : []}
               onInviteToRoom={!isSpectator ? handleInviteToRoom : undefined}
+              onOpenInviteModal={!isSpectator ? () => setShowInviteToRoomModal(true) : undefined}
               onRequestJoinRoom={!isSpectator ? handleRequestJoinVoiceRoom : undefined}
               onCancelJoinRequest={!isSpectator ? handleCancelVoiceJoinRequest : undefined}
               onDirectJoinRoom={isStoryteller || spectatorCanSeeGrim ? handleDirectJoinVoiceRoom : undefined}
+              onKickFromRoom={
+                isStoryteller
+                  ? (targetId) => send({ type: 'kick_from_voice_room', targetId })
+                  : undefined
+              }
+              storytellerIds={
+                new Set(
+                  [state.hostUserId, ...allCoHosts.map((ch) => ch.id)].filter(Boolean) as string[]
+                )
+              }
               followablePlayers={
                 spectatorCanSeeGrim
                   ? state.players
@@ -3023,6 +3268,8 @@ export const GamePage: React.FC<Props> = ({
               }
               followedPlayerId={followedPlayer?.id ?? null}
               onFollowPlayer={spectatorCanSeeGrim ? handleFollowPlayer : undefined}
+              roomChat={state.roomChat}
+              onSendRoomChat={(roomId, body) => send({ type: 'send_room_chat', roomId, body })}
             />
           )}
           </div>
@@ -3058,14 +3305,14 @@ export const GamePage: React.FC<Props> = ({
                 pendingVoiceJoinRequests.length > 0 && !(leftPanelOpen && leftTab === 'voice') ? 'is-glowing' : ''
               }`}
               onClick={() => setLeftTab('voice')}
-              title="Voice & Whisper Rooms"
+              title={media.configured ? 'Voice & Rooms' : 'Chat Rooms'}
             >
               {pendingVoiceJoinRequests.length > 0 && !(leftPanelOpen && leftTab === 'voice') && (
                 <span className="wt-binder-unread">{pendingVoiceJoinRequests.length}</span>
               )}
               <span className="wt-binder-tab-inner">
-                <Mic size={13} />
-                <span>Voice</span>
+                {media.configured ? <Mic size={13} /> : <MessageSquare size={13} />}
+                <span>{media.configured ? 'Voice' : 'Chat'}</span>
               </span>
             </button>
 
@@ -3084,10 +3331,11 @@ export const GamePage: React.FC<Props> = ({
             <button
               type="button"
               className={`wt-binder-pin-btn ${leftPanelPinned ? 'is-pinned' : ''}`}
-              onClick={() => {
+              onClick={(e) => {
                 if (leftPanelPinned) {
                   setLeftPanelPinned(false);
-                  setLeftPanelHovered(false);
+                  setLeftPanelFocused(false);
+                  e.currentTarget.blur();
                 } else {
                   setLeftPanelPinned(true);
                 }
@@ -3742,6 +3990,7 @@ export const GamePage: React.FC<Props> = ({
                       Table Full (15/15)
                     </span>
                   ))}
+                {media.configured ? (
                 <button
                   type="button"
                   className={`btn btn-sm ${media.joined ? 'btn-primary' : ''}`}
@@ -3770,7 +4019,45 @@ export const GamePage: React.FC<Props> = ({
                       : 'Listen In'}
                   </span>
                 </button>
+                ) : (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${media.joined ? 'btn-primary' : ''}`}
+                  disabled={!youId}
+                  onClick={() => {
+                    setLeftTab('voice');
+                    setLeftPanelPinned(true);
+                  }}
+                  title="Open Chat Rooms panel"
+                  style={{ borderRadius: '999px', padding: '0.42rem 0.85rem' }}
+                >
+                  <MessageSquare size={15} />
+                  <span>{media.joined ? formatVoiceRoomLabel(media.activeRoom) : 'Chat'}</span>
+                </button>
+                )}
               </>
+            ) : !media.configured ? (
+              <button
+                type="button"
+                className={`btn btn-sm ${media.joined ? 'btn-primary' : ''}`}
+                disabled={!youId}
+                onClick={() => {
+                  if (!media.joined) {
+                    void media.join('town-square');
+                  }
+                  setLeftTab('voice');
+                  setLeftPanelPinned(true);
+                }}
+                title={
+                  media.joined
+                    ? 'Open Chat Rooms panel'
+                    : 'Enter Town Square chat and open Chat Rooms panel'
+                }
+                style={{ borderRadius: '999px', padding: '0.42rem 0.85rem' }}
+              >
+                <MessageSquare size={15} />
+                <span>{media.joined ? formatVoiceRoomLabel(media.activeRoom) : 'Chat'}</span>
+              </button>
             ) : (
               <>
                 <button
@@ -3926,7 +4213,19 @@ export const GamePage: React.FC<Props> = ({
         {/* Hover-to-Expand Right Drawer: Script Reference / Chat / Spectator Box / Vote History */}
         <aside
           onMouseEnter={() => setRightPanelHovered(true)}
-          onMouseLeave={() => setRightPanelHovered(false)}
+          onMouseLeave={(e) => {
+            setRightPanelHovered(false);
+            const active = document.activeElement as HTMLElement | null;
+            const isTextField =
+              active &&
+              (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+            if (!isTextField) {
+              setRightPanelFocused(false);
+              if (active && e.currentTarget.contains(active)) {
+                active.blur();
+              }
+            }
+          }}
           onFocusCapture={() => setRightPanelFocused(true)}
           onBlurCapture={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -4027,10 +4326,11 @@ export const GamePage: React.FC<Props> = ({
             <button
               type="button"
               className={`wt-binder-pin-btn ${rightPanelPinned ? 'is-pinned' : ''}`}
-              onClick={() => {
+              onClick={(e) => {
                 if (rightPanelPinned) {
                   setRightPanelPinned(false);
-                  setRightPanelHovered(false);
+                  setRightPanelFocused(false);
+                  e.currentTarget.blur();
                 } else {
                   setRightPanelPinned(true);
                 }
@@ -4135,6 +4435,11 @@ export const GamePage: React.FC<Props> = ({
                   }
                   onSendPublicChat={(body) =>
                     send({ type: 'send_whisper', public: true, body })
+                  }
+                  onDeleteWhisper={
+                    isStoryteller
+                      ? (messageId) => send({ type: 'delete_whisper', targetId: messageId })
+                      : undefined
                   }
                   onRelayToTable={(senderId, senderName, body) =>
                     send({ type: 'relay_silent_witness', targetId: senderId, name: senderName, body })
@@ -4592,6 +4897,10 @@ export const GamePage: React.FC<Props> = ({
 
         <RoomVideoGrid
           media={media}
+          youId={youId}
+          voicePresence={state.voicePresence}
+          roomChat={state.roomChat}
+          onSendRoomChat={(roomId, body) => send({ type: 'send_room_chat', roomId, body })}
           players={state.players}
           roles={allTableRoles}
           isStoryteller={isStoryteller}
@@ -4607,7 +4916,12 @@ export const GamePage: React.FC<Props> = ({
           coHost={state.coHost}
           coHosts={allCoHosts}
           inviteTargets={!isSpectator ? roomVideoInviteTargets : []}
-          onInviteToRoom={!isSpectator ? handleInviteToRoom : undefined}
+          onOpenInviteModal={!isSpectator ? () => setShowInviteToRoomModal(true) : undefined}
+          onKickFromRoom={
+            isStoryteller
+              ? (targetId) => send({ type: 'kick_from_voice_room', targetId })
+              : undefined
+          }
           followingPlayerName={followedPlayer?.name}
           onStopFollowing={followedPlayer ? () => handleFollowPlayer(null) : undefined}
           open={inBreakoutRoom}
@@ -4637,6 +4951,7 @@ export const GamePage: React.FC<Props> = ({
         }}
         incomingVoiceJoinRequests={incomingVoiceJoinRequests}
         incomingVoiceInvites={incomingVoiceInvites}
+        seatMoveRequests={state.seatMoveRequests || []}
         onAcceptVoiceInvite={(inv) => {
           setVideoGridDismissed(false);
           void media
@@ -5015,6 +5330,18 @@ export const GamePage: React.FC<Props> = ({
               },
             });
           }}
+          canInviteToRoom={Boolean(
+            selectedPlayer &&
+              !selectedPlayer.isEmpty &&
+              roomVideoInviteTargets.some((t) => t.id === selectedPlayer.id)
+          )}
+          inviteRoomLabel={
+            media.joined && media.activeRoom !== 'town-square'
+              ? formatVoiceRoomLabel(media.activeRoom)
+              : undefined
+          }
+          onInviteToRoom={handleInviteToRoom}
+          onWhisperPlayer={handleWhisperPlayer}
         />
       )}
       <RoleGuessModal
@@ -5028,6 +5355,54 @@ export const GamePage: React.FC<Props> = ({
         onSave={handleSaveGuess}
         onAddReminder={handleAddPlayerReminder}
         onRemoveReminder={handleRemovePlayerReminder}
+        canInviteToRoom={Boolean(
+          !isSpectator &&
+            guessTarget &&
+            guessTarget.id !== youId &&
+            roomVideoInviteTargets.some((t) => t.id === guessTarget.id)
+        )}
+        inviteRoomLabel={
+          media.joined && media.activeRoom !== 'town-square'
+            ? formatVoiceRoomLabel(media.activeRoom)
+            : undefined
+        }
+        onInviteToRoom={!isSpectator ? handleInviteToRoom : undefined}
+      />
+
+      <InviteToRoomModal
+        open={showInviteToRoomModal && !isSpectator}
+        roomLabel={
+          media.joined && media.activeRoom === 'sanctum' && isStoryteller
+            ? 'Pull Into Sanctum'
+            : media.joined && media.activeRoom !== 'town-square'
+              ? `Invite to ${formatVoiceRoomLabel(media.activeRoom)}`
+              : state.phase === 'night'
+                ? isStoryteller
+                  ? 'Start Private Night Call'
+                  : 'Call Storyteller'
+                : 'Invite to Private Room'
+        }
+        subtitle={
+          media.joined && media.activeRoom === 'sanctum' && isStoryteller
+            ? 'Sanctum calls stay hidden from Town.'
+            : media.joined && media.activeRoom !== 'town-square'
+              ? `Ring anyone at the table to join ${formatVoiceRoomLabel(media.activeRoom)}.`
+              : 'Select someone to start a private voice and video room.'
+        }
+        targets={roomVideoInviteTargets}
+        alreadyInRoomIds={
+          media.joined && media.activeRoom !== 'town-square'
+            ? media.configured
+              ? media.connectedIds
+              : new Set(
+                  Object.entries(state.voicePresence || {})
+                    .filter(([, rid]) => rid === media.activeRoom)
+                    .map(([uid]) => uid)
+                )
+            : undefined
+        }
+        onInvite={handleInviteToRoom}
+        onClose={() => setShowInviteToRoomModal(false)}
       />
 
       <EndGameModal
@@ -5190,30 +5565,86 @@ export const GamePage: React.FC<Props> = ({
         <div className="modal-backdrop" onClick={() => setShowLeaveConfirm(false)}>
           <div
             className="modal-panel"
-            style={{ maxWidth: '400px', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}
+            style={{ maxWidth: isStoryteller ? '450px' : '400px', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="display-title" style={{ margin: 0, fontSize: '1.25rem' }}>
-              Leave Table {code}?
+              {isStoryteller ? `Leave Table ${code}?` : `Leave Table ${code}?`}
             </h2>
-            <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              You will return to the lobby. You can rejoin anytime using room code{' '}
-              <strong>{code}</strong>.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
-              <button className="btn btn-sm" onClick={() => setShowLeaveConfirm(false)}>
-                Stay in Game
-              </button>
-              <button
-                className="btn btn-danger btn-sm"
-                onClick={() => {
-                  setShowLeaveConfirm(false);
-                  onExit();
-                }}
-              >
-                Leave Table
-              </button>
-            </div>
+            {isStoryteller ? (
+              <>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  Choose whether to vacate your {stTitle} seat (keeping the room open so{' '}
+                  {isPrimaryHost && allCoHosts.length > 0
+                    ? `${allCoHosts[0].name} takes over`
+                    : 'someone else can claim Storyteller'}
+                  ), or close the room for everyone.
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ justifyContent: 'center', padding: '0.5rem 0.75rem' }}
+                    onClick={() => {
+                      setShowLeaveConfirm(false);
+                      send({ type: 'vacate_storyteller' });
+                      window.setTimeout(() => onExit(), 80);
+                    }}
+                  >
+                    <UserMinus size={14} /> Vacate {stTitle} Seat &amp; Leave (Keep Room Open)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    style={{ justifyContent: 'center', padding: '0.5rem 0.75rem' }}
+                    onClick={() => {
+                      setShowLeaveConfirm(false);
+                      send({ type: 'close_room' });
+                      window.setTimeout(() => onExit(), 100);
+                    }}
+                  >
+                    <X size={14} /> Close Room for Everyone
+                  </button>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.15rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setShowLeaveConfirm(false);
+                      onExit();
+                    }}
+                    title="Leave temporarily without vacating your Storyteller seat"
+                  >
+                    Leave Temporarily
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setShowLeaveConfirm(false)}>
+                    Stay in Game
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  You will return to the lobby. You can rejoin anytime using room code{' '}
+                  <strong>{code}</strong>.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+                  <button className="btn btn-sm" onClick={() => setShowLeaveConfirm(false)}>
+                    Stay in Game
+                  </button>
+                  <button
+                    className="btn btn-danger btn-sm"
+                    onClick={() => {
+                      setShowLeaveConfirm(false);
+                      onExit();
+                    }}
+                  >
+                    Leave Table
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

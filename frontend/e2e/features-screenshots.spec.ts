@@ -359,7 +359,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await markPlayerGuess('Theo', 'Soup Saboteur');
 
       await p1Page.locator('header').getByRole('button', { name: /Pin Script/i }).click();
-      await p1Page.getByRole('button', { name: /^Chat/i }).click();
+      await p1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
       await p1Page.locator('button[title^="Whisper"][title*="Alden"]').click();
       const whisperInput = p1Page.getByPlaceholder(/Whisper privately to Alden/i);
       await whisperInput.fill('My lantern flickered near the hollow. Do you trust the Night Baker?');

@@ -15,6 +15,7 @@ const DEFAULT_APP_CONFIG: PublicAppConfig = {
   umamiWebsiteId: '',
   umamiScriptUrl: '',
   selfHostedAllUnlocked: true,
+  voiceConfigured: true,
 };
 
 const AppConfigContext = createContext<PublicAppConfig>(DEFAULT_APP_CONFIG);

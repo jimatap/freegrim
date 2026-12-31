@@ -77,9 +77,10 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await expect(stPage.getByText('1 watching')).toBeVisible();
       await expect(specPage.locator('header').getByText('Spectator')).toBeVisible();
 
-      // 3. Always-visible bottom control bar shows Mic/PTT, Cam, and Raise Hand (Space) without opening any drawer
-      await expect(p1Page.getByRole('button', { name: /PTT \(|Mic Off/i })).toBeVisible();
-      await expect(p1Page.getByRole('button', { name: /Cam Off/i })).toBeVisible();
+      // 3. Always-visible bottom control bar shows Voice/Chat and Raise Hand (Space) without opening any drawer
+      await expect(
+        p1Page.locator('button[title*="Town Square chat"], button:has-text("Cam Off"), button:has-text("Mic Off"), button:has-text("PTT (")').first()
+      ).toBeVisible();
       await expect(p1Page.getByRole('button', { name: /Raise Hand/i }).last()).toBeVisible();
 
       // 4. Spacebar raises and lowers Player 1's hand in real time across the table

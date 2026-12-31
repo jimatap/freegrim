@@ -31,7 +31,7 @@ func NormalizeSpeakingColor(c string) string {
 
 func NormalizeNameplateTheme(t string) string {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "progress", "philadelphia", "rainbow", "trans", "nonbinary", "bi", "pan", "ace", "aboriginal", "disability":
+	case "progress", "philadelphia", "rainbow", "trans", "nonbinary", "bi", "pan", "ace", "lesbian", "aromantic", "genderfluid", "intersex", "aboriginal", "juneteenth", "disability", "neurodiversity", "mentalhealth", "pollinators", "monarch", "oceans", "forest", "aurora", "wildflower", "darkskies", "hearth", "moonlit", "autumn":
 		return strings.ToLower(strings.TrimSpace(t))
 	default:
 		return "none"
