@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Features page & asset organization**: Added a Built-In Video & Voice showcase section to `/features`, refreshed feature screenshots, and consolidated static token, pointer, and avatar images under `/images/`.
 
 ### Fixed
+- **Auto-Frame Face & Blur Background CSP allowlist**: Added `https://www.gstatic.com` to `script-src` and `connect-src` (for `@mediapipe/tasks-vision` WASM assets) and `https://tfhub.dev` / `https://www.kaggle.com` to `connect-src` (for the pure-WASM TensorFlow.js fallback) in `SecurityHeaders` so camera Auto-Frame Face and Background Blur load without CSP violations.
 - **Recovery from expired JWT / missing table on reconnect**: Stopped `useGameSocket` from looping indefinitely on "Connecting to room..." when a stored JWT is invalidated (e.g. after changing `JWT_SECRET`) or a table is closed; clears the stale token and offers inline **Sign In**, **Continue as Guest**, and **Return to Lobby** actions.
 - **Automatic text-chat fallback when LiveKit is unreachable**: If a LiveKit server URL is configured but unreachable (`could not establish signal connection`), rooms now fall back automatically to text-chat and presence mode instead of blocking entry.
 - **Microphone state persistence across room switches, leaves, and re-enters**: Preserved the user's open-mic state (`desiredMicEnabledRef`) across room switches, leaves, and re-joins, including when the user manually toggled open mic on while Push-to-Talk is enabled.

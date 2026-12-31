@@ -28,6 +28,9 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		"wss:",
 		"https://storage.googleapis.com",
 		"https://cdn.jsdelivr.net",
+		"https://www.gstatic.com",
+		"https://tfhub.dev",
+		"https://www.kaggle.com",
 	}
 	seen := make(map[string]bool, len(connectSources)+4)
 	for _, s := range connectSources {
@@ -56,6 +59,7 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		"'wasm-unsafe-eval'",
 		"blob:",
 		"https://cdn.jsdelivr.net",
+		"https://www.gstatic.com",
 	}
 	seenScript := make(map[string]bool, len(scriptSources)+2)
 	for _, s := range scriptSources {
