@@ -73,6 +73,15 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	if !strings.Contains(csp, "https://voice.example.com") || !strings.Contains(csp, "https://formspree.io") {
 		t.Fatalf("expected CSP connect-src to include configured origins, got %q", csp)
 	}
+	for _, expected := range []string{
+		"https://www.gstatic.com",
+		"https://tfhub.dev",
+		"https://www.kaggle.com",
+	} {
+		if !strings.Contains(csp, expected) {
+			t.Fatalf("expected CSP to include %q for video effects, got %q", expected, csp)
+		}
+	}
 	if strings.Contains(csp, "umami") {
 		t.Fatalf("expected CSP to omit umami origins when UmamiScriptURL is empty, got %q", csp)
 	}
@@ -82,7 +91,7 @@ func TestSecurityHeadersUmamiCSP(t *testing.T) {
 	cloudCSP := buildCSP(SecurityHeadersConfig{
 		UmamiScriptURL: "https://cloud.umami.is/script.js",
 	})
-	if !strings.Contains(cloudCSP, "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://cloud.umami.is;") {
+	if !strings.Contains(cloudCSP, "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://www.gstatic.com https://cloud.umami.is;") {
 		t.Fatalf("expected Umami Cloud origin in script-src, got %q", cloudCSP)
 	}
 	for _, expected := range []string{
