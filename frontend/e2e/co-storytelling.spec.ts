@@ -249,10 +249,10 @@ test.describe('Co-Storytelling (Up to 4 STs, Shared Night Sheet, Sanctum, Broadc
       await st1Page.getByRole('button', { name: /Go to Night/i }).click();
       await expect(st1Page.getByText(/Night 1/i).first()).toBeVisible();
 
-      await st1Page.getByRole('button', { name: /^Voice$/i }).first().click();
+      await st1Page.locator('.wt-binder-tab-left').filter({ hasText: /Voice|Chat/ }).click();
       await expect(st1Page.getByRole('button', { name: /Storyteller Sanctum/i })).toBeVisible();
 
-      await p1Page.getByRole('button', { name: /^Voice$/i }).first().click();
+      await p1Page.locator('.wt-binder-tab-left').filter({ hasText: /Voice|Chat/ }).click();
       await expect(p1Page.getByRole('button', { name: /Storyteller Sanctum/i })).toHaveCount(0);
 
       // 3. Shared Night Order Sheet: ST1 sends a prompt to Alice and checks step; Co-ST sees it live

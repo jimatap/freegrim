@@ -99,12 +99,14 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
             ).toBeLessThanOrEqual(vp.width + 4);
           }
 
-          // 5. Bottom control bar (Cam Off + Raise Hand) remains visible inside viewport
-          const camBtn = p1Page.getByRole('button', { name: /Cam Off/i });
+          // 5. Bottom control bar (Cam Off / Chat + Raise Hand) remains visible inside viewport
+          const dockBtn = p1Page
+            .locator('button[title*="Town Square chat"], button:has-text("Cam Off")')
+            .first();
           const handBtn = p1Page.getByRole('button', { name: /Raise Hand/i }).last();
-          await expect(camBtn).toBeVisible();
+          await expect(dockBtn).toBeVisible();
           await expect(handBtn).toBeVisible();
-          const camBox = await camBtn.boundingBox();
+          const camBox = await dockBtn.boundingBox();
           expect(camBox).not.toBeNull();
           expect(camBox!.y + camBox!.height, `Bottom bar clipped at ${vp.name}`).toBeLessThanOrEqual(
             vp.height + 2

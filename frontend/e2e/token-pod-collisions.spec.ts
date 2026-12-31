@@ -97,8 +97,8 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
           await addBtn.click();
         }
       }
-      // Close left drawer so Town Circle has full width
-      await stPage.getByRole('button', { name: /^Rules$/i }).first().click();
+      // Move mouse to center so unpinned left drawer collapses and Town Circle has full width
+      await stPage.mouse.move(640, 400);
 
       // Player 2 (Alden) raises hand so we test the raised-hand wax seal badge + Up pod pill
       await playerPages[1].getByRole('button', { name: /Raise Hand/i }).last().click();
