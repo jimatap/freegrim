@@ -1,6 +1,7 @@
 package room
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -435,6 +436,82 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 			dirty = true
 		}
 
+	case "send_room_chat":
+		if c.ID == "" || c.IsSpectator {
+			return false, true
+		}
+		roomID := strings.ToLower(strings.TrimSpace(msg.RoomID))
+		if !isValidVoiceRoomID(roomID) {
+			return false, true
+		}
+		if r.State.VoicePresence[c.ID] != roomID {
+			return false, true
+		}
+		body := strings.TrimSpace(msg.Body)
+		if body == "" {
+			return false, true
+		}
+		if len(body) > 500 {
+			body = body[:500]
+		}
+		r.State.RoomChat = append(r.State.RoomChat, RoomChatMessage{
+			ID:         uuid.NewString(),
+			RoomID:     roomID,
+			SenderID:   c.ID,
+			SenderName: r.displayNameForLocked(c.ID, c.Name),
+			Body:       body,
+			Timestamp:  time.Now().UnixMilli(),
+		})
+		if len(r.State.RoomChat) > 200 {
+			r.State.RoomChat = r.State.RoomChat[len(r.State.RoomChat)-200:]
+		}
+		dirty = true
+
+	case "kick_from_voice_room":
+		if !c.IsStoryteller || msg.TargetID == "" || msg.TargetID == c.ID {
+			return false, true
+		}
+		if r.isStorytellerIDLocked(msg.TargetID) {
+			return false, true
+		}
+		currentRoom := r.State.VoicePresence[msg.TargetID]
+		if currentRoom == "" || currentRoom == "town-square" {
+			return false, true
+		}
+		// Revoke access to private rooms / Sanctum so the removed player cannot immediately re-enter.
+		if r.privateRoomAccess != nil && r.privateRoomAccess[currentRoom] != nil {
+			delete(r.privateRoomAccess[currentRoom], msg.TargetID)
+		}
+		if len(r.State.VoiceInvites) > 0 {
+			nextInvites := make([]VoiceInvite, 0, len(r.State.VoiceInvites))
+			for _, inv := range r.State.VoiceInvites {
+				if inv.RoomID == currentRoom && inv.TargetID == msg.TargetID {
+					continue
+				}
+				nextInvites = append(nextInvites, inv)
+			}
+			r.State.VoiceInvites = nextInvites
+		}
+		r.State.VoicePresence[msg.TargetID] = "town-square"
+		r.pruneVoiceJoinRequestsLocked()
+		r.prunePrivateRoomAccessLocked()
+
+		payload, _ := json.Marshal(map[string]any{
+			"type":      "voice_room_removed",
+			"roomId":    currentRoom,
+			"roomLabel": defaultVoiceRoomLabel(currentRoom),
+			"by":        r.displayNameForLocked(c.ID, c.Name),
+		})
+		for cl := range r.clients {
+			if cl.ID == msg.TargetID {
+				select {
+				case cl.Send <- payload:
+				default:
+				}
+			}
+		}
+		dirty = true
+
 	case "request_voice_join":
 		if c.IsSpectator || c.ID == "" {
 			return false, true
@@ -622,11 +699,11 @@ func defaultVoiceRoomLabel(id string) string {
 	case "town-square":
 		return "Town Square"
 	case "whisper-1":
-		return "Whisper Room 1"
+		return "The Tavern"
 	case "whisper-2":
-		return "Whisper Room 2"
+		return "The Library"
 	case "whisper-3":
-		return "Whisper Room 3"
+		return "The Courtyard"
 	case "sanctum":
 		return "Storyteller Sanctum"
 	default:

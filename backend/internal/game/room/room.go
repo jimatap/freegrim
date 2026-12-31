@@ -55,6 +55,7 @@ type Room struct {
 	onRecordResult        func([]GameStatRecord)
 	onVoiceKick           func(gameCode, identity string, activeSubrooms []string)
 	onVoiceDisconnectRoom func(gameCode string, activeSubrooms []string)
+	onCloseRoom           func(gameCode string)
 	voiceTokenIssued      bool
 	voiceIdleWarned       bool
 	voteTimerGen          uint64
@@ -186,6 +187,12 @@ func (r *Room) SetVoiceDisconnectRoomHook(fn func(gameCode string, activeSubroom
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onVoiceDisconnectRoom = fn
+}
+
+func (r *Room) SetCloseRoomHook(fn func(gameCode string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onCloseRoom = fn
 }
 
 // CheckVoiceIdle evaluates whether active voice/video participants in this room
@@ -352,7 +359,7 @@ func (r *Room) AddClient(c *Client) {
 		}
 	}
 	if !found {
-		isST := c.ID == r.State.HostUserID || c.IsStoryteller || r.State.FindCoHost(c.ID) != nil
+		isST := (r.State.HostUserID != "" && c.ID == r.State.HostUserID) || c.IsStoryteller || r.State.FindCoHost(c.ID) != nil
 		c.IsStoryteller = isST
 		if isST {
 			c.IsSpectator = false

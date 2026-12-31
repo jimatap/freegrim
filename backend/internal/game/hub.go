@@ -76,6 +76,21 @@ func (h *Hub) disconnectRoomFromVoice(gameCode string, activeSubrooms []string) 
 	}
 }
 
+func (h *Hub) closeRoom(gameCode string) {
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	if code == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.rooms, code)
+	h.mu.Unlock()
+	if h.pool != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = h.pool.Exec(ctx, `UPDATE games SET is_active = FALSE, updated_at = NOW() WHERE code = $1`, code)
+	}
+}
+
 // StartVoiceIdleLoop periodically checks loaded rooms for voice/video inactivity.
 // After warnAfter without table actions, connected voice participants receive a
 // prompt allowing any user to extend the session. After disconnectAfter, LiveKit
@@ -283,6 +298,7 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 	rm.SetResultRecorder(h.recordGameStats)
 	rm.SetVoiceKickHook(h.kickFromVoice)
 	rm.SetVoiceDisconnectRoomHook(h.disconnectRoomFromVoice)
+	rm.SetCloseRoomHook(h.closeRoom)
 
 	h.mu.Lock()
 	h.rooms[code] = rm
@@ -357,6 +373,7 @@ func (h *Hub) GetRoom(ctx context.Context, code string) (*Room, bool) {
 	rm.SetResultRecorder(h.recordGameStats)
 	rm.SetVoiceKickHook(h.kickFromVoice)
 	rm.SetVoiceDisconnectRoomHook(h.disconnectRoomFromVoice)
+	rm.SetCloseRoomHook(h.closeRoom)
 	h.mu.Lock()
 	h.rooms[code] = rm
 	h.mu.Unlock()

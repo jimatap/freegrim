@@ -43,6 +43,7 @@ export interface PublicAppConfig {
   umamiWebsiteId: string;
   umamiScriptUrl: string;
   selfHostedAllUnlocked: boolean;
+  voiceConfigured?: boolean;
 }
 
 export const api = {

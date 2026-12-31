@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Eraser, HelpCircle, X } from 'lucide-react';
+import { BellRing, Bookmark, Check, Eraser, HelpCircle, X } from 'lucide-react';
 import type { Player, ReminderToken, Role, StatusEffect, TeamType } from '../types/game';
 import { ReminderTokenPicker, type NewReminderInput } from './ReminderTokenPicker';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
@@ -17,6 +17,9 @@ interface Props {
   onSave: (playerId: string, guess: PlayerGuess | null) => void;
   onAddReminder: (playerId: string, token: NewReminderInput) => void;
   onRemoveReminder: (playerId: string, reminderId: string) => void;
+  canInviteToRoom?: boolean;
+  inviteRoomLabel?: string;
+  onInviteToRoom?: (playerId: string) => void;
 }
 
 const TEAM_ORDER: TeamType[] = ['citizen', 'stranger', 'accomplice', 'fiend', 'wanderer', 'myth'];
@@ -32,12 +35,17 @@ export const RoleGuessModal: React.FC<Props> = ({
   onSave,
   onAddReminder,
   onRemoveReminder,
+  canInviteToRoom = false,
+  inviteRoomLabel,
+  onInviteToRoom,
 }) => {
   const [tab, setTab] = useState<'guess' | 'reminders'>(isSelf ? 'reminders' : 'guess');
+  const [invited, setInvited] = useState(false);
 
   useEffect(() => {
     if (player) {
       setTab(isSelf ? 'reminders' : 'guess');
+      setInvited(false);
     }
   }, [player?.id, isSelf]);
 
@@ -75,7 +83,7 @@ export const RoleGuessModal: React.FC<Props> = ({
 
         {/* Mode tabs when inspecting another player's seat */}
         {!isSelf && (
-          <div style={{ display: 'flex', gap: '0.4rem', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.6rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.6rem' }}>
             <button
               type="button"
               className={`btn btn-sm ${tab === 'guess' ? 'btn-primary' : ''}`}
@@ -103,6 +111,27 @@ export const RoleGuessModal: React.FC<Props> = ({
                 </span>
               )}
             </button>
+            {canInviteToRoom && onInviteToRoom && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  marginLeft: 'auto',
+                  borderColor: invited ? 'rgba(126, 168, 116, 0.55)' : 'var(--border-brass)',
+                  background: invited ? 'var(--accent-sage-dim)' : 'var(--accent-brass-dim)',
+                  color: invited ? '#a5c79b' : '#f3d89c',
+                }}
+                disabled={invited}
+                onClick={() => {
+                  onInviteToRoom(player.id);
+                  setInvited(true);
+                }}
+                title={inviteRoomLabel ? `Invite ${player.name} to ${inviteRoomLabel}` : `Invite ${player.name} to a voice/video room`}
+              >
+                {invited ? <Check size={13} /> : <BellRing size={13} />}
+                {invited ? 'Invited!' : inviteRoomLabel ? `Invite to ${inviteRoomLabel}` : 'Invite to Room'}
+              </button>
+            )}
           </div>
         )}
 

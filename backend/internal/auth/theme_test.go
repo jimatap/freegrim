@@ -92,12 +92,18 @@ func TestNormalizeSpeakingColor(t *testing.T) {
 }
 
 func TestNormalizeNameplatePreferences(t *testing.T) {
-	for _, valid := range []string{"none", "progress", "philadelphia", "rainbow", "trans", "nonbinary", "bi", "pan", "ace", "aboriginal", "disability"} {
+	validThemes := []string{
+		"none", "progress", "philadelphia", "rainbow", "trans", "nonbinary", "bi", "pan", "ace",
+		"lesbian", "aromantic", "genderfluid", "intersex", "aboriginal", "juneteenth", "disability",
+		"neurodiversity", "mentalhealth", "pollinators", "monarch", "oceans", "forest", "aurora",
+		"wildflower", "darkskies", "hearth", "moonlit", "autumn",
+	}
+	for _, valid := range validThemes {
 		if got := normalizeNameplateTheme(valid); got != valid {
 			t.Fatalf("expected nameplate theme %q, got %q", valid, got)
 		}
 	}
-	if got := normalizeNameplateTheme("lesbian"); got != "none" {
+	if got := normalizeNameplateTheme("unknown_theme"); got != "none" {
 		t.Fatalf("expected unsupported theme to fall back to none, got %q", got)
 	}
 	for _, style := range []string{"pod", "halo", "bar"} {

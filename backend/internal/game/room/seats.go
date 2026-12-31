@@ -69,6 +69,38 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			dirty = true
 		}
 
+	case "remove_empty_seat":
+		// Removes the last empty seat in the circle without touching seated players.
+		if c.IsStoryteller {
+			lastEmptyIdx := -1
+			for i := len(r.State.Players) - 1; i >= 0; i-- {
+				if r.State.Players[i].IsEmpty {
+					lastEmptyIdx = i
+					break
+				}
+			}
+			if lastEmptyIdx >= 0 {
+				removedID := r.State.Players[lastEmptyIdx].ID
+				next := make([]*Player, 0, len(r.State.Players)-1)
+				for i, p := range r.State.Players {
+					if i == lastEmptyIdx {
+						continue
+					}
+					p.Seat = len(next)
+					if p.IsEmpty {
+						p.Name = fmt.Sprintf("Seat %d", p.Seat+1)
+					}
+					next = append(next, p)
+				}
+				r.State.Players = next
+				r.removeShadowPlayerLocked(removedID)
+				if r.State.Nomination != nil && r.State.Nomination.VoteStepMs > 0 {
+					r.State.Nomination.VoteTotalMs = int64(len(r.State.Players)) * r.State.Nomination.VoteStepMs
+				}
+				dirty = true
+			}
+		}
+
 	case "take_seat":
 		// Allows an unseated spectator to sit down: claims the first open seat, or
 		// appends a new standard seat while fewer than MaxPlayers seats exist.
@@ -335,38 +367,35 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				return false, true
 			}
 			if target := r.findPlayer(msg.TargetID); target != nil && target.IsEmpty {
-				// If the caller is already seated elsewhere, vacate their old seat so it stays open.
-				if current := r.findPlayer(c.ID); current != nil && !current.IsEmpty && current.ID != target.ID {
-					oldID := current.ID
-					current.ID = "seat_" + uuid.NewString()[:8]
-					r.remapShadowPlayerIDLocked(oldID, current.ID)
-					current.Name = fmt.Sprintf("Seat %d", current.Seat+1)
-					current.Pronouns = ""
-					current.AvatarURL = ""
-					current.WaxSealColor = ""
-					current.SpeakingColor = ""
-					current.NameplateTheme = ""
-					current.NameplateStyle = ""
-					current.SupporterTier = ""
-					current.IsEmpty = true
-					current.Connected = false
-					current.HandRaised = false
-
-					if r.State.Nomination != nil {
-						if r.State.Nomination.NomineeID == oldID {
-							r.stopVoteTimerLocked()
-							r.State.Nomination = nil
-							for _, pl := range r.State.Players {
-								pl.HandRaised = false
+				current := r.findPlayer(c.ID)
+				if current != nil && !current.IsEmpty && current.ID != target.ID {
+					// After tokens are dealt, a seated player moving to another seat requires ST approval.
+					if r.State.HasRolesDealt() {
+						next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests)+1)
+						for _, existing := range r.State.SeatMoveRequests {
+							if existing.RequesterID != c.ID {
+								next = append(next, existing)
 							}
-						} else if r.State.Nomination.Votes[oldID] {
-							delete(r.State.Nomination.Votes, oldID)
-							r.recountVotesLocked()
 						}
+						next = append(next, SeatMoveRequest{
+							ID:            "sm_" + uuid.NewString()[:8],
+							RequesterID:   c.ID,
+							RequesterName: current.Name,
+							FromSeat:      current.Seat,
+							TargetSeatID:  target.ID,
+							TargetSeat:    target.Seat,
+							Timestamp:     time.Now().UnixMilli(),
+						})
+						r.State.SeatMoveRequests = next
+						dirty = true
+						break
 					}
+					r.moveSeatedPlayerToEmptySeatLocked(current, target)
+					dirty = true
+					break
 				}
 
-				// Claim the open seat, preserving its role, death state, ghost vote, and reminders.
+				// Spectator claiming an open seat, preserving its role, death state, ghost vote, and reminders.
 				oldTargetID := target.ID
 				target.ID = c.ID
 				r.remapShadowPlayerIDLocked(oldTargetID, c.ID)
@@ -401,6 +430,52 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				}
 				dirty = true
 			}
+		}
+
+	case "respond_seat_move":
+		reqID := strings.TrimSpace(msg.TargetID)
+		choice := strings.ToLower(strings.TrimSpace(msg.Choice))
+		if reqID == "" {
+			break
+		}
+		var matched *SeatMoveRequest
+		next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests))
+		for i := range r.State.SeatMoveRequests {
+			req := r.State.SeatMoveRequests[i]
+			if req.ID == reqID {
+				copyReq := req
+				matched = &copyReq
+				continue
+			}
+			next = append(next, req)
+		}
+		if matched == nil {
+			break
+		}
+		switch choice {
+		case "cancel":
+			if c.ID != matched.RequesterID && !c.IsStoryteller {
+				break
+			}
+			r.State.SeatMoveRequests = next
+			dirty = true
+		case "decline":
+			if !c.IsStoryteller {
+				break
+			}
+			r.State.SeatMoveRequests = next
+			dirty = true
+		case "approve", "accept":
+			if !c.IsStoryteller {
+				break
+			}
+			r.State.SeatMoveRequests = next
+			current := r.findPlayer(matched.RequesterID)
+			target := r.findPlayer(matched.TargetSeatID)
+			if current != nil && !current.IsEmpty && target != nil && target.IsEmpty && current.ID != target.ID {
+				r.moveSeatedPlayerToEmptySeatLocked(current, target)
+			}
+			dirty = true
 		}
 
 	case "remove_player", "remove_seat":
@@ -598,6 +673,164 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			}
 		}
 
+	case "vacate_storyteller":
+		if !c.IsStoryteller || c.ID == "" {
+			return false, true
+		}
+		if c.ID == r.State.HostUserID {
+			coHosts := r.State.AllCoHosts()
+			if len(coHosts) > 0 && coHosts[0] != nil {
+				promoted := coHosts[0]
+				r.State.HostUserID = promoted.ID
+				r.State.HostName = promoted.Name
+				r.State.HostAvatarURL = promoted.AvatarURL
+				r.State.HostSpeakingColor = normalizeSpeakingColor(promoted.SpeakingColor)
+				r.State.HostSupporterTier = promoted.SupporterTier
+				r.State.HostConnected = promoted.Connected
+				r.State.HostVacant = false
+				r.State.CoHosts = coHosts[1:]
+				r.State.NormalizeCoHosts()
+			} else {
+				r.State.HostUserID = ""
+				r.State.HostName = ""
+				r.State.HostAvatarURL = ""
+				r.State.HostSpeakingColor = "amber"
+				r.State.HostSupporterTier = ""
+				r.State.HostConnected = false
+				r.State.HostVacant = true
+			}
+		} else {
+			coHosts := r.State.AllCoHosts()
+			next := make([]*CoStoryteller, 0, len(coHosts))
+			for _, ch := range coHosts {
+				if ch != nil && ch.ID != c.ID {
+					next = append(next, ch)
+				}
+			}
+			r.State.CoHosts = next
+			r.State.NormalizeCoHosts()
+		}
+		for cl := range r.clients {
+			if cl.ID == c.ID {
+				cl.IsStoryteller = false
+				cl.IsSpectator = true
+			}
+		}
+		specFound := false
+		for _, sp := range r.State.Spectators {
+			if sp.ID == c.ID {
+				sp.Connected = true
+				sp.GrimSeen = true
+				if c.Name != "" {
+					sp.Name = c.Name
+				}
+				specFound = true
+				break
+			}
+		}
+		if !specFound {
+			r.State.Spectators = append(r.State.Spectators, &Spectator{
+				ID:        c.ID,
+				Name:      c.Name,
+				Connected: true,
+				GrimSeen:  true,
+			})
+		}
+		r.updateHostConnectedLocked()
+		dirty = true
+
+	case "claim_storyteller":
+		if c.ID == "" {
+			return false, true
+		}
+		canClaim := r.State.HostVacant || r.State.HostUserID == "" || !r.State.HostConnected
+		if !canClaim || c.ID == r.State.HostUserID {
+			return false, true
+		}
+		// If claimant was a Co-Storyteller, remove from CoHosts; otherwise remove from seats/spectators.
+		if r.State.FindCoHost(c.ID) != nil {
+			coHosts := r.State.AllCoHosts()
+			next := make([]*CoStoryteller, 0, len(coHosts))
+			for _, ch := range coHosts {
+				if ch != nil && ch.ID != c.ID {
+					next = append(next, ch)
+				}
+			}
+			r.State.CoHosts = next
+			r.State.NormalizeCoHosts()
+		} else {
+			r.removeFromPlayersOrSpectatorsLocked(c.ID)
+		}
+		display := strings.TrimSpace(c.Name)
+		if display == "" {
+			display = "Storyteller"
+		}
+		r.State.HostUserID = c.ID
+		r.State.HostName = display
+		r.State.HostAvatarURL = c.AvatarURL
+		r.State.HostSpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
+		r.State.HostSupporterTier = c.SupporterTier
+		r.State.HostVacant = false
+		r.State.HostConnected = true
+		for cl := range r.clients {
+			if cl.ID == c.ID {
+				cl.IsStoryteller = true
+				cl.IsSpectator = false
+			}
+		}
+		r.updateHostConnectedLocked()
+		dirty = true
+
+	case "close_room":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		r.stopVoteTimerLocked()
+		closePayload, _ := json.Marshal(map[string]any{
+			"type":   "room_closed",
+			"reason": "The Storyteller closed this table.",
+		})
+		for cl := range r.clients {
+			select {
+			case cl.Send <- closePayload:
+			default:
+			}
+			if cl.Conn != nil {
+				go func(conn *websocket.Conn) {
+					time.Sleep(150 * time.Millisecond)
+					_ = conn.Close()
+				}(cl.Conn)
+			}
+		}
+		seen := make(map[string]struct{})
+		var subrooms []string
+		for _, sr := range r.State.VoicePresence {
+			if sr != "" {
+				if _, ok := seen[sr]; !ok {
+					seen[sr] = struct{}{}
+					subrooms = append(subrooms, sr)
+				}
+			}
+		}
+		for sr := range r.privateRoomAccess {
+			if sr != "" {
+				if _, ok := seen[sr]; !ok {
+					seen[sr] = struct{}{}
+					subrooms = append(subrooms, sr)
+				}
+			}
+		}
+		code := r.State.Code
+		if r.onVoiceDisconnectRoom != nil && code != "" {
+			fn := r.onVoiceDisconnectRoom
+			go fn(code, subrooms)
+		}
+		if r.onCloseRoom != nil && code != "" {
+			fn := r.onCloseRoom
+			go fn(code)
+		}
+		return false, true
+
 	case "promote_co_storyteller":
 		if !c.IsStoryteller || msg.TargetID == "" || msg.TargetID == r.State.HostUserID {
 			return false, true
@@ -763,7 +996,90 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	default:
 		return false, false
 	}
+	if dirty {
+		r.pruneSeatMoveRequestsLocked()
+	}
 	return dirty, true
+}
+
+func (r *Room) moveSeatedPlayerToEmptySeatLocked(current, target *Player) {
+	playerID := current.ID
+	name := current.Name
+	pronouns := current.Pronouns
+	avatarURL := current.AvatarURL
+	waxSeal := current.WaxSealColor
+	speakingColor := current.SpeakingColor
+	nameplateTheme := current.NameplateTheme
+	nameplateStyle := current.NameplateStyle
+	supporterTier := current.SupporterTier
+	connected := current.Connected
+
+	// Vacate the player's old seat first so Shadow player IDs remap cleanly without collision.
+	newEmptyID := "seat_" + uuid.NewString()[:8]
+	current.ID = newEmptyID
+	r.remapShadowPlayerIDLocked(playerID, newEmptyID)
+	current.Name = fmt.Sprintf("Seat %d", current.Seat+1)
+	current.Pronouns = ""
+	current.AvatarURL = ""
+	current.WaxSealColor = ""
+	current.SpeakingColor = ""
+	current.NameplateTheme = ""
+	current.NameplateStyle = ""
+	current.SupporterTier = ""
+	current.IsEmpty = true
+	current.Connected = false
+	current.HandRaised = false
+
+	if r.State.Nomination != nil {
+		if r.State.Nomination.NomineeID == playerID {
+			r.stopVoteTimerLocked()
+			r.State.Nomination = nil
+			for _, pl := range r.State.Players {
+				pl.HandRaised = false
+			}
+		} else if r.State.Nomination.Votes[playerID] {
+			delete(r.State.Nomination.Votes, playerID)
+			r.recountVotesLocked()
+		}
+	}
+
+	// Fill the target open seat, preserving the target seat's role, death state, ghost vote, and reminders.
+	oldTargetID := target.ID
+	target.ID = playerID
+	r.remapShadowPlayerIDLocked(oldTargetID, playerID)
+	target.Name = name
+	target.Pronouns = pronouns
+	target.AvatarURL = avatarURL
+	target.WaxSealColor = normalizeWaxSealColor(waxSeal)
+	target.SpeakingColor = normalizeSpeakingColor(speakingColor)
+	target.NameplateTheme = normalizeNameplateTheme(nameplateTheme)
+	target.NameplateStyle = normalizeNameplateStyle(nameplateStyle)
+	target.SupporterTier = supporterTier
+	target.IsEmpty = false
+	target.Connected = connected
+	target.HandRaised = false
+}
+
+func (r *Room) pruneSeatMoveRequestsLocked() {
+	if len(r.State.SeatMoveRequests) == 0 {
+		return
+	}
+	next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests))
+	for _, req := range r.State.SeatMoveRequests {
+		cur := r.findPlayer(req.RequesterID)
+		tgt := r.findPlayer(req.TargetSeatID)
+		if cur == nil || cur.IsEmpty || tgt == nil || !tgt.IsEmpty || cur.ID == tgt.ID {
+			continue
+		}
+		req.FromSeat = cur.Seat
+		req.TargetSeat = tgt.Seat
+		next = append(next, req)
+	}
+	if len(next) == 0 {
+		r.State.SeatMoveRequests = nil
+	} else {
+		r.State.SeatMoveRequests = next
+	}
 }
 
 func (r *Room) removeFromPlayersOrSpectatorsLocked(userID string) {

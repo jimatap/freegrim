@@ -34,11 +34,13 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
 
-      // Add open seats so the Town Circle has 6 seats around the ring
+      // Add open seats so the Town Circle has 6 seats around the ring (stepper keeps the Table menu open)
+      await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
+      const addSeatBtn = stPage.locator('header .nav-popover').getByRole('button', { name: /^Add open seat$/i });
       for (let i = 0; i < 5; i++) {
-        await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
-        await stPage.locator('header .nav-popover').getByRole('button', { name: /Add Open Seat/i }).click();
+        await addSeatBtn.click();
       }
+      await stPage.keyboard.press('Escape');
 
       // Join as a real player in seat 1
       await p1Page.goto('/join');

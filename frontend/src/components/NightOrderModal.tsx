@@ -16,6 +16,7 @@ import {
 import type { GameSlot, Jinx, NightAction, NoticePromptKind, Player, PlayerNotice, Role } from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
+import { GrimMinimizedPill, GrimPeekButton, useGrimPeek } from './GrimPeekControls';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
 
@@ -131,6 +132,7 @@ export const NightOrderModal: React.FC<Props> = ({
   const [promptBody, setPromptBody] = useState('');
   const [grimBody, setGrimBody] = useState('');
   const [sentFlash, setSentFlash] = useState('');
+  const grimPeek = useGrimPeek(open, isStoryteller);
 
   useEffect(() => {
     if (!open) return;
@@ -140,13 +142,13 @@ export const NightOrderModal: React.FC<Props> = ({
   }, [open, dayNumber]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || grimPeek.minimized) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, grimPeek.minimized, onClose]);
 
   const inPlayRoleIds = useMemo(() => {
     const set = new Set<string>();
@@ -221,6 +223,19 @@ export const NightOrderModal: React.FC<Props> = ({
   }, [activeRole?.id, tab, dayNumber]);
 
   if (!open) return null;
+
+  if (isStoryteller && grimPeek.minimized) {
+    return (
+      <GrimMinimizedPill
+        title={`Night Sheet · Night ${dayNumber}`}
+        subtitle={activeRole ? `${activeRole.name} · Draft preserved` : 'Click to restore'}
+        icon={<Moon size={15} />}
+        offsetBottomPx={68}
+        onRestore={() => grimPeek.setMinimized(false)}
+        onClose={onClose}
+      />
+    );
+  }
 
   const stepKey = (roleId: string) => `${dayNumber}:${roleId}`;
   const isRoleCompleted = (roleId: string) =>
@@ -410,7 +425,7 @@ export const NightOrderModal: React.FC<Props> = ({
   const selectableRoles = roles.filter((r) => r.team !== 'myth');
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" style={grimPeek.backdropStyle} onClick={onClose}>
       <div
         className="modal-panel"
         style={{
@@ -422,11 +437,12 @@ export const NightOrderModal: React.FC<Props> = ({
           flexDirection: 'column',
           gap: '0.9rem',
           borderColor: hearthShadowMode ? HEARTH_SHADOW_THEMES[activeGameSlot].border : undefined,
+          ...grimPeek.panelStyle,
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {hearthShadowMode && onChangeGameSlot && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem', ...grimPeek.contentStyle }}>
             {([
               { slot: 'hearth' as GameSlot, name: hearthScriptName || 'Hearth' },
               { slot: 'shadow' as GameSlot, name: shadowScriptName || 'Shadow' },
@@ -465,7 +481,7 @@ export const NightOrderModal: React.FC<Props> = ({
         )}
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', ...grimPeek.contentStyle }}>
             <Moon size={18} color="#c49852" />
             <div>
               <h2 className="display-title" style={{ margin: 0, fontSize: '1.3rem', color: '#f2e6cf' }}>
@@ -479,6 +495,14 @@ export const NightOrderModal: React.FC<Props> = ({
             </div>
           </div>
           <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            {isStoryteller && (
+              <GrimPeekButton
+                peeking={grimPeek.peeking}
+                onPeekChange={grimPeek.setPeeking}
+                onMinimize={() => grimPeek.setMinimized(true)}
+              />
+            )}
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap', ...grimPeek.contentStyle }}>
             {isStoryteller && (
               <button
                 type="button"
@@ -527,102 +551,11 @@ export const NightOrderModal: React.FC<Props> = ({
             <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close">
               <X size={16} />
             </button>
+            </div>
           </div>
         </div>
 
-        {isStoryteller && showNightLog && (
-          <div
-            data-testid="night-conversation-log"
-            style={{
-              padding: '0.75rem 0.85rem',
-              borderRadius: '10px',
-              background: 'rgba(18, 14, 12, 0.88)',
-              border: '1px solid var(--border-brass)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.5rem',
-              maxHeight: '260px',
-              overflowY: 'auto',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                  color: '#e6cfa3',
-                }}
-              >
-                Night {dayNumber} Conversation Record (Shared Across Storytellers)
-              </span>
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                Click any entry to jump to that player
-              </span>
-            </div>
-            {noticesThisNight.length === 0 ? (
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                No night cards or prompts sent yet on Night {dayNumber}.
-              </div>
-            ) : (
-              [...noticesThisNight].reverse().map((n) => {
-                const replySummary = formatResponseSummary(n);
-                const sentRoles = (n.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
-                const sentPlayers = (n.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => jumpToNoticeConversation(n)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '0.5rem 0.65rem',
-                      borderRadius: '8px',
-                      background: n.response
-                        ? 'rgba(104, 168, 104, 0.14)'
-                        : 'rgba(196, 152, 82, 0.08)',
-                      border: `1px solid ${
-                        n.response ? 'rgba(126, 200, 126, 0.45)' : 'var(--border-subtle)'
-                      }`,
-                      color: '#f2e6cf',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.22rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                        To {n.targetName} · {n.title}
-                      </span>
-                      <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
-                        {n.sentByName ? `Sent by ${n.sentByName}` : 'Sent by ST'}
-                      </span>
-                    </div>
-                    {(n.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-                        {n.message}
-                        {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
-                        {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
-                      </div>
-                    )}
-                    {n.response ? (
-                      <div style={{ fontSize: '0.76rem', color: '#a5e0a5' }}>
-                        <strong>{n.targetName} replied:</strong> {replySummary}
-                      </div>
-                    ) : n.kind === 'prompt' ? (
-                      <div style={{ fontSize: '0.72rem', color: '#e6cfa3', fontStyle: 'italic' }}>
-                        Waiting for {n.targetName} to reply...
-                      </div>
-                    ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        )}
-
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', ...grimPeek.contentStyle }}>
         {list.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', padding: '1rem 0' }}>
             No roles wake up on this night{inPlayOnly && isStoryteller ? ' among roles currently in play' : ''}.
@@ -1136,89 +1069,6 @@ export const NightOrderModal: React.FC<Props> = ({
                         ))}
                       </select>
                     </div>
-
-                    {/* Night Conversation Record for Selected Player (Shared Across All Storytellers) */}
-                    {targetNoticesThisNight.length > 0 && (
-                      <div
-                        data-testid="night-player-conversation"
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.35rem',
-                          padding: '0.5rem 0.6rem',
-                          borderRadius: '8px',
-                          background: 'rgba(18, 14, 12, 0.72)',
-                          border: '1px solid var(--border-subtle)',
-                          maxHeight: '190px',
-                          overflowY: 'auto',
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: '0.66rem',
-                            fontWeight: 700,
-                            letterSpacing: '0.07em',
-                            textTransform: 'uppercase',
-                            color: '#e6cfa3',
-                          }}
-                        >
-                          Night {dayNumber} Conversation with {recipient?.name || 'Player'} ({targetNoticesThisNight.length})
-                        </div>
-                        {targetNoticesThisNight.map((pr) => {
-                          const replySummary = formatResponseSummary(pr);
-                          const sentRoles = (pr.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
-                          const sentPlayers = (pr.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
-                          return (
-                            <div
-                              key={pr.id}
-                              style={{
-                                padding: '0.42rem 0.55rem',
-                                borderRadius: '7px',
-                                background: pr.response
-                                  ? 'rgba(126, 200, 126, 0.12)'
-                                  : 'rgba(196, 152, 82, 0.09)',
-                                border: `1px solid ${
-                                  pr.response
-                                    ? 'rgba(126, 200, 126, 0.45)'
-                                    : 'rgba(196, 152, 82, 0.35)'
-                                }`,
-                                fontSize: '0.75rem',
-                                color: '#f2e6cf',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.18rem',
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                <span style={{ fontWeight: 700, color: '#efe5d1' }}>
-                                  {pr.sentByName ? `${pr.sentByName}: ` : 'ST: '}
-                                  {pr.title}
-                                </span>
-                                <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                                  {pr.kind}
-                                </span>
-                              </div>
-                              {(pr.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
-                                <div style={{ color: 'var(--text-secondary)', fontSize: '0.73rem' }}>
-                                  {pr.message}
-                                  {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
-                                  {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
-                                </div>
-                              )}
-                              {pr.response ? (
-                                <div style={{ color: '#a5e0a5' }}>
-                                  <strong>{pr.targetName} responded:</strong> {replySummary}
-                                </div>
-                              ) : pr.kind === 'prompt' ? (
-                                <div style={{ color: '#e6cfa3', fontStyle: 'italic' }}>
-                                  Waiting for <strong>{pr.targetName}</strong> to respond...
-                                </div>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
 
                     {/* Editable Card Title */}
                     <div>
@@ -1818,10 +1668,189 @@ export const NightOrderModal: React.FC<Props> = ({
                     ✓ {sentFlash}
                   </div>
                 )}
+
+                {/* Unified Scrollable Night Chat History beneath the Message Preview */}
+                <div
+                  data-testid={showNightLog ? 'night-conversation-log' : 'night-player-conversation'}
+                  style={{
+                    marginTop: '0.15rem',
+                    padding: '0.6rem 0.68rem',
+                    borderRadius: '9px',
+                    background: 'rgba(18, 14, 12, 0.82)',
+                    border: '1px solid var(--border-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        fontSize: '0.66rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        color: '#e6cfa3',
+                      }}
+                    >
+                      Night {dayNumber} History
+                    </span>
+                    <div style={{ display: 'inline-flex', gap: '0.25rem' }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${!showNightLog ? 'btn-brass' : ''}`}
+                        style={{ fontSize: '0.66rem', padding: '0.12rem 0.42rem' }}
+                        onClick={() => setShowNightLog(false)}
+                      >
+                        {recipient?.name || 'Player'} ({targetNoticesThisNight.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${showNightLog ? 'btn-brass' : ''}`}
+                        style={{ fontSize: '0.66rem', padding: '0.12rem 0.42rem' }}
+                        onClick={() => setShowNightLog(true)}
+                      >
+                        All ({noticesThisNight.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.38rem',
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                      paddingRight: '0.15rem',
+                    }}
+                  >
+                    {showNightLog ? (
+                      noticesThisNight.length === 0 ? (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                          No night cards or prompts sent yet on Night {dayNumber}.
+                        </div>
+                      ) : (
+                        [...noticesThisNight].reverse().map((n) => {
+                          const replySummary = formatResponseSummary(n);
+                          const sentRoles = (n.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
+                          const sentPlayers = (n.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
+                          return (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => jumpToNoticeConversation(n)}
+                              style={{
+                                textAlign: 'left',
+                                padding: '0.45rem 0.58rem',
+                                borderRadius: '7px',
+                                background: n.response
+                                  ? 'rgba(104, 168, 104, 0.14)'
+                                  : 'rgba(196, 152, 82, 0.08)',
+                                border: `1px solid ${
+                                  n.response ? 'rgba(126, 200, 126, 0.45)' : 'var(--border-subtle)'
+                                }`,
+                                color: '#f2e6cf',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.18rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.74rem', fontWeight: 700 }}>
+                                  To {n.targetName} · {n.title}
+                                </span>
+                                <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+                                  {n.sentByName ? `Sent by ${n.sentByName}` : 'Sent by ST'}
+                                </span>
+                              </div>
+                              {(n.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                  {n.message}
+                                  {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
+                                  {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
+                                </div>
+                              )}
+                              {n.response ? (
+                                <div style={{ fontSize: '0.73rem', color: '#a5e0a5' }}>
+                                  <strong>{n.targetName} replied:</strong> {replySummary}
+                                </div>
+                              ) : n.kind === 'prompt' ? (
+                                <div style={{ fontSize: '0.7rem', color: '#e6cfa3', fontStyle: 'italic' }}>
+                                  Waiting for {n.targetName} to reply...
+                                </div>
+                              ) : null}
+                            </button>
+                          );
+                        })
+                      )
+                    ) : targetNoticesThisNight.length === 0 ? (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                        No cards sent to {recipient?.name || 'this player'} yet on Night {dayNumber}.
+                      </div>
+                    ) : (
+                      [...targetNoticesThisNight].reverse().map((pr) => {
+                        const replySummary = formatResponseSummary(pr);
+                        const sentRoles = (pr.roleIds || []).map((id) => roleMap.get(id)?.name).filter(Boolean);
+                        const sentPlayers = (pr.playerIds || []).map((id) => playerMap.get(id)?.name).filter(Boolean);
+                        return (
+                          <div
+                            key={pr.id}
+                            style={{
+                              padding: '0.42rem 0.55rem',
+                              borderRadius: '7px',
+                              background: pr.response
+                                ? 'rgba(126, 200, 126, 0.12)'
+                                : 'rgba(196, 152, 82, 0.09)',
+                              border: `1px solid ${
+                                pr.response
+                                  ? 'rgba(126, 200, 126, 0.45)'
+                                  : 'rgba(196, 152, 82, 0.35)'
+                              }`,
+                              fontSize: '0.74rem',
+                              color: '#f2e6cf',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.18rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700, color: '#efe5d1' }}>
+                                {pr.sentByName ? `${pr.sentByName}: ` : 'ST: '}
+                                {pr.title}
+                              </span>
+                              <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                                {pr.kind}
+                              </span>
+                            </div>
+                            {(pr.message || sentRoles.length > 0 || sentPlayers.length > 0) && (
+                              <div style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>
+                                {pr.message}
+                                {sentRoles.length > 0 ? ` [Roles: ${sentRoles.join(', ')}]` : ''}
+                                {sentPlayers.length > 0 ? ` [Players: ${sentPlayers.join(', ')}]` : ''}
+                              </div>
+                            )}
+                            {pr.response ? (
+                              <div style={{ color: '#a5e0a5' }}>
+                                <strong>{pr.targetName} responded:</strong> {replySummary}
+                              </div>
+                            ) : pr.kind === 'prompt' ? (
+                              <div style={{ color: '#e6cfa3', fontStyle: 'italic' }}>
+                                Waiting for <strong>{pr.targetName}</strong> to respond...
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import React from 'react';
-import { BellRing, Check, Eye } from 'lucide-react';
+import { ArrowRightLeft, BellRing, Check, Eye } from 'lucide-react';
 import type { VoiceRoomId } from '../../hooks/useMediaRoom';
-import type { Spectator, VoiceInvite, VoiceJoinRequest } from '../../types/game';
+import type { SeatMoveRequest, Spectator, VoiceInvite, VoiceJoinRequest } from '../../types/game';
 
 export interface PromptResponseToast {
   id: string;
@@ -24,6 +24,7 @@ interface TableBannersProps {
   onReturnToTown: () => void;
   incomingVoiceJoinRequests: VoiceJoinRequest[];
   incomingVoiceInvites: VoiceInvite[];
+  seatMoveRequests: SeatMoveRequest[];
   onAcceptVoiceInvite: (invite: VoiceInvite) => void;
   send: (payload: Record<string, unknown>) => void;
 }
@@ -41,6 +42,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
   onReturnToTown,
   incomingVoiceJoinRequests,
   incomingVoiceInvites,
+  seatMoveRequests,
   onAcceptVoiceInvite,
   send,
 }) => (
@@ -293,8 +295,8 @@ export const TableBanners: React.FC<TableBannersProps> = ({
       </div>
     )}
 
-    {/* Incoming Private Room Invite & Knock Banner(s) */}
-    {(incomingVoiceInvites.length > 0 || incomingVoiceJoinRequests.length > 0) && (
+    {/* Incoming Private Room Invite, Knock & Seat Move Request Banner(s) */}
+    {(incomingVoiceInvites.length > 0 || incomingVoiceJoinRequests.length > 0 || seatMoveRequests.length > 0) && (
       <div
         style={{
           position: 'fixed',
@@ -308,6 +310,86 @@ export const TableBanners: React.FC<TableBannersProps> = ({
           width: 'min(440px, calc(100vw - 2rem))',
         }}
       >
+        {seatMoveRequests.map((req) => (
+          <div
+            key={req.id}
+            className="card"
+            style={{
+              padding: '0.65rem 0.85rem',
+              border: '1.5px solid var(--border-brass)',
+              background: 'linear-gradient(180deg, var(--card-bg-top), var(--card-bg-bottom))',
+              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.78), 0 0 18px rgba(196, 152, 82, 0.28)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.7rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+              <span
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: '999px',
+                  background: 'var(--accent-brass-dim)',
+                  border: '1px solid var(--border-brass)',
+                  color: '#f3d89c',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <ArrowRightLeft size={15} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#f2e6cf' }}>
+                  {isStoryteller
+                    ? `${req.requesterName} wants to move seats`
+                    : 'Seat move requested'}
+                </div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                  {isStoryteller
+                    ? `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1}`
+                    : `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1} (waiting for ${stTitle} approval)`}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+              {isStoryteller ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      send({ type: 'respond_seat_move', targetId: req.id, choice: 'approve' })
+                    }
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      send({ type: 'respond_seat_move', targetId: req.id, choice: 'decline' })
+                    }
+                  >
+                    Decline
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    send({ type: 'respond_seat_move', targetId: req.id, choice: 'cancel' })
+                  }
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
         {incomingVoiceJoinRequests.map((req) => (
           <div
             key={req.id}

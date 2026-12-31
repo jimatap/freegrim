@@ -5,7 +5,9 @@ import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMedi
 import type { CoStoryteller, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
 import { getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
+import { AvatarImage } from './AvatarImage';
 import { VideoTile } from './VideoTile';
+import { getInitials } from '../utils/initials';
 
 interface Props {
   hostUserId?: string;
@@ -13,6 +15,9 @@ interface Props {
   hostAvatarUrl?: string;
   hostSpeakingColor?: SpeakingColorId;
   hostConnected?: boolean;
+  hostVacant?: boolean;
+  canClaimStoryteller?: boolean;
+  onClaimStoryteller?: () => void;
   storytellerTitle?: string;
   isStoryteller: boolean;
   videoTrack?: Track;
@@ -52,21 +57,14 @@ interface Props {
   inDrawer?: boolean;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'ST';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
 function formatAwayVoiceLabel(roomId: string): string {
   switch (roomId) {
     case 'whisper-1':
-      return 'Whisper 1';
+      return 'Tavern';
     case 'whisper-2':
-      return 'Whisper 2';
+      return 'Library';
     case 'whisper-3':
-      return 'Whisper 3';
+      return 'Courtyard';
     case 'sanctum':
       return 'Sanctum';
     default:
@@ -80,6 +78,9 @@ export const StorytellerCard: React.FC<Props> = ({
   hostAvatarUrl,
   hostSpeakingColor,
   hostConnected,
+  hostVacant = false,
+  canClaimStoryteller = false,
+  onClaimStoryteller,
   storytellerTitle,
   isStoryteller,
   videoTrack,
@@ -158,7 +159,7 @@ export const StorytellerCard: React.FC<Props> = ({
 
   const stTitle = storytellerTitle?.trim() || 'Storyteller';
   const stTitlePlural = stTitle.endsWith('s') ? stTitle : `${stTitle}s`;
-  const displayName = hostName.trim() || stTitle;
+  const displayName = hostVacant ? 'Open Seat' : hostName.trim() || stTitle;
   const effectiveCoHosts = (coHosts && coHosts.length > 0 ? coHosts : coHost ? [coHost] : []).slice(0, 3);
   const hasCoHosts = effectiveCoHosts.length > 0;
   const totalSTs = 1 + effectiveCoHosts.length;
@@ -265,7 +266,7 @@ export const StorytellerCard: React.FC<Props> = ({
         {opts.track ? (
           <VideoTile track={opts.track} mirrored={opts.mirrored} />
         ) : opts.avatarUrl ? (
-          <img
+          <AvatarImage
             src={opts.avatarUrl}
             alt={opts.name}
             style={{
@@ -279,7 +280,7 @@ export const StorytellerCard: React.FC<Props> = ({
           />
         ) : (
           <span style={isAwayInVoice ? { opacity: 0.45 } : undefined}>
-            {getInitials(opts.name)}
+            {getInitials(opts.name, 'ST')}
           </span>
         )}
       </div>
@@ -1000,6 +1001,30 @@ export const StorytellerCard: React.FC<Props> = ({
             </div>
           )}
         </>
+      )}
+
+      {canClaimStoryteller && onClaimStoryteller && (
+        <button
+          type="button"
+          data-testid="claim-storyteller-btn"
+          className="btn btn-primary btn-sm"
+          onClick={onClaimStoryteller}
+          style={{
+            width: '100%',
+            justifyContent: 'center',
+            gap: '0.35rem',
+            padding: '0.36rem 0.55rem',
+            fontSize: '0.75rem',
+          }}
+          title={
+            hostVacant
+              ? `Claim the open ${stTitle} seat and take over the Grimoire`
+              : `${displayName} is disconnected. Claim the ${stTitle} seat to take over the Grimoire.`
+          }
+        >
+          <Crown size={13} />
+          <span>Claim {stTitle}</span>
+        </button>
       )}
 
       {/* Storyteller Incoming Pings Tray */}

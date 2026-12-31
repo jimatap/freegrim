@@ -41,11 +41,13 @@ test.describe('Co-Storytelling (Up to 4 STs, Shared Night Sheet, Sanctum, Broadc
         await st1Page.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
 
-      // Add 6 open seats around the Town Circle
+      // Add 6 open seats around the Town Circle (stepper keeps the Table menu open)
+      await st1Page.locator('header').getByRole('button', { name: /^Table$/i }).click();
+      const addSeatBtn = st1Page.locator('header .nav-popover').getByRole('button', { name: /^Add open seat$/i });
       for (let i = 0; i < 6; i++) {
-        await st1Page.locator('header').getByRole('button', { name: /^Table$/i }).click();
-        await st1Page.locator('header .nav-popover').getByRole('button', { name: /Add Open Seat/i }).click();
+        await addSeatBtn.click();
       }
+      await st1Page.keyboard.press('Escape');
 
       // Join 1 seated player
       await p1Page.goto('/join');
@@ -197,11 +199,13 @@ test.describe('Co-Storytelling (Up to 4 STs, Shared Night Sheet, Sanctum, Broadc
         await st1Page.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
 
-      // Add 2 seats
+      // Add 2 seats (stepper keeps the Table menu open)
+      await st1Page.locator('header').getByRole('button', { name: /^Table$/i }).click();
+      const addSeatBtn = st1Page.locator('header .nav-popover').getByRole('button', { name: /^Add open seat$/i });
       for (let i = 0; i < 2; i++) {
-        await st1Page.locator('header').getByRole('button', { name: /^Table$/i }).click();
-        await st1Page.locator('header .nav-popover').getByRole('button', { name: /Add Open Seat/i }).click();
+        await addSeatBtn.click();
       }
+      await st1Page.keyboard.press('Escape');
 
       // Join Alice & Bob and sit them down
       for (const [page, name] of [

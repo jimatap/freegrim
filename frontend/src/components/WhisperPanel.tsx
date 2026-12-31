@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Crown, Globe, Lock, Megaphone, Send } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Crown, Globe, Lock, Megaphone, Send, X } from 'lucide-react';
 import type { CoStoryteller, Player, Spectator, WhisperMessage } from '../types/game';
 
 interface Props {
@@ -20,6 +20,7 @@ interface Props {
   selectedThreadNonce?: number;
   onSendWhisper: (recipientIds: string[], body: string) => void;
   onSendPublicChat: (body: string) => void;
+  onDeleteWhisper?: (messageId: string) => void;
   onRelayToTable?: (senderId: string, senderName: string, body: string) => void;
 }
 
@@ -49,6 +50,7 @@ export const WhisperPanel: React.FC<Props> = ({
   selectedThreadNonce,
   onSendWhisper,
   onSendPublicChat,
+  onDeleteWhisper,
   onRelayToTable,
 }) => {
   // 'public' or a private threadKey
@@ -825,17 +827,42 @@ export const WhisperPanel: React.FC<Props> = ({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', marginBottom: '0.12rem' }}>
                     <span style={{ fontSize: '0.66rem', color: '#bfa980' }}>{m.senderName}</span>
-                    {isStoryteller && silentWitnessActive && !sendTarget.isPublic && !mine && onRelayToTable && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ padding: '0.06rem 0.3rem', fontSize: '0.6rem', gap: '0.18rem', color: '#f3dfba' }}
-                        title="Relay this message publicly to the Town Square"
-                        onClick={() => onRelayToTable(m.senderId, m.senderName, m.body)}
-                      >
-                        <Megaphone size={10} /> Relay
-                      </button>
-                    )}
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      {isStoryteller && silentWitnessActive && !sendTarget.isPublic && !mine && onRelayToTable && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '0.06rem 0.3rem', fontSize: '0.6rem', gap: '0.18rem', color: '#f3dfba' }}
+                          title="Relay this message publicly to the Town Square"
+                          onClick={() => onRelayToTable(m.senderId, m.senderName, m.body)}
+                        >
+                          <Megaphone size={10} /> Relay
+                        </button>
+                      )}
+                      {isStoryteller && onDeleteWhisper && (
+                        <button
+                          type="button"
+                          data-testid="delete-whisper-btn"
+                          aria-label={`Clear message from ${m.senderName}`}
+                          title="Clear message"
+                          onClick={() => onDeleteWhisper(m.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '0.08rem',
+                            border: 'none',
+                            borderRadius: '4px',
+                            background: 'transparent',
+                            color: 'var(--text-muted)',
+                            cursor: 'pointer',
+                            lineHeight: 1,
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="serif-body" style={{ fontSize: '0.88rem', lineHeight: 1.32, color: '#efe5d1' }}>
                     {m.body}

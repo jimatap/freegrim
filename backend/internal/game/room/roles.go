@@ -560,9 +560,16 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			r.State.Nomination = nil
 			r.State.VoteHistory = []VoteRecord{}
 			r.State.Bluffs = []string{}
+			r.State.Whispers = nil
+			r.State.WhisperPulses = nil
+			r.State.SpectatorChat = nil
+			r.State.RoomChat = nil
 			r.State.Notices = nil
 			r.State.NightCompletedSteps = nil
 			r.State.StorytellerPings = nil
+			r.State.VoiceInvites = nil
+			r.State.VoiceJoinRequests = nil
+			r.State.SeatMoveRequests = nil
 			r.State.NightMasks = nil
 			r.State.ActiveMyths = nil
 			r.State.CustomMyths = nil
@@ -572,6 +579,7 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			r.State.OpenGraveReveal = nil
 			r.State.TownRecallAt = 0
 			r.State.CustomWanderers = nil
+			r.State.GrimResetCount++
 			for _, p := range r.State.Players {
 				p.RoleID = ""
 				p.PerceivedRoleID = ""

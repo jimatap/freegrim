@@ -36,7 +36,10 @@ import {
   type WhisperTrailStyle,
 } from '../whisperTrail';
 import { api } from '../api/client';
+import { getDisableGifAnimations, saveDisableGifAnimations } from '../avatarMotion';
 import { BASE_AVATARS, isBaseAvatarUrl } from '../baseAvatars';
+import { AvatarImage } from './AvatarImage';
+import { getInitials } from '../utils/initials';
 import type { NameplateStyleId, NameplateThemeId, PointerPreference, PointerStyle, Role, SpeakingColorId, TableThemeId, TokenArtStyle, WaxSealColorId } from '../types/game';
 
 export interface UserPreferencesValues {
@@ -58,13 +61,6 @@ export interface UserPreferencesValues {
 
 const MAX_AVATAR_RAW_BYTES = 10 * 1024 * 1024;
 const MAX_AVATAR_DATA_URL_LEN = 115_000;
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
 
 async function processPortraitFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
@@ -199,6 +195,9 @@ export const UserPreferencesModal: React.FC<Props> = ({
   const [whisperTrailStyle, setWhisperTrailStyle] = useState<WhisperTrailStyle>(() =>
     initialValues.whisperTrailStyle || getWhisperTrailStyle()
   );
+  const [disableGifAnimations, setDisableGifAnimations] = useState<boolean>(() =>
+    getDisableGifAnimations()
+  );
   const [avatarUrl, setAvatarUrl] = useState<string>(() => {
     const val = (initialValues.avatarUrl || '').trim();
     return val && (hasPro || isBaseAvatarUrl(val)) ? val : '';
@@ -235,9 +234,15 @@ export const UserPreferencesModal: React.FC<Props> = ({
   const [hoveredTheme, setHoveredTheme] = useState<TableThemeId | null>(null);
   const [hoveredTokenArt, setHoveredTokenArt] = useState<TokenArtStyle | null>(null);
   const [hoveredPointer, setHoveredPointer] = useState<PointerStyle | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setActiveTab('profile');
     setDisplayName(initialValues.displayName);
     setPronouns(initialValues.pronouns);
@@ -247,6 +252,7 @@ export const UserPreferencesModal: React.FC<Props> = ({
     setTableTheme(hasPro ? initialValues.tableTheme || DEFAULT_TABLE_THEME : DEFAULT_TABLE_THEME);
     setTokenArtStyle(initialValues.tokenArtStyle || DEFAULT_TOKEN_ART_STYLE);
     setWhisperTrailStyle(initialValues.whisperTrailStyle || getWhisperTrailStyle());
+    setDisableGifAnimations(getDisableGifAnimations());
     setAvatarUrl(
       initialValues.avatarUrl && (hasPro || isBaseAvatarUrl(initialValues.avatarUrl))
         ? initialValues.avatarUrl
@@ -271,22 +277,7 @@ export const UserPreferencesModal: React.FC<Props> = ({
     setHoveredNameplateStyle(null);
     setHoveredTheme(null);
     setHoveredPointer(null);
-  }, [
-    open,
-    hasPro,
-    initialValues.displayName,
-    initialValues.pronouns,
-    initialValues.pttKey,
-    initialValues.nominationPointer,
-    initialValues.pointerPreference,
-    initialValues.tableTheme,
-    initialValues.avatarUrl,
-    initialValues.waxSealColor,
-    initialValues.speakingColor,
-    initialValues.nameplateTheme,
-    initialValues.nameplateStyle,
-    initialValues.keybinds,
-  ]);
+  }, [open, hasPro, initialValues]);
 
   useEffect(() => {
     if (!open || !capturingAction) return;
@@ -322,7 +313,7 @@ export const UserPreferencesModal: React.FC<Props> = ({
     onClose();
   };
 
-const MAX_ANIMATED_AVATAR_BYTES = 1024 * 1024; // 1 MB
+const MAX_ANIMATED_AVATAR_BYTES = 3 * 1024 * 1024; // 3 MB
 
 async function isAnimatedImageFile(file: File): Promise<boolean> {
   if (file.type === 'image/gif' || /\.gif$/i.test(file.name)) return true;
@@ -368,7 +359,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
       const animated = await isAnimatedImageFile(file);
       if (animated) {
         if (file.size > MAX_ANIMATED_AVATAR_BYTES) {
-          throw new Error('Animated portraits must be 1 MB or smaller. Try a shorter or smaller GIF/WebP.');
+          throw new Error('Animated portraits must be 3 MB or smaller. Try a shorter or smaller GIF/WebP.');
         }
         const uploaded = await api.uploadAvatar(file, file.name || 'avatar.gif');
         setAvatarUrl(uploaded.avatarUrl);
@@ -406,6 +397,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
     }
     const resolvedPtt = pttKey && pttKey !== 'Space' ? pttKey : 'KeyV';
     saveWhisperTrailStyle(whisperTrailStyle);
+    saveDisableGifAnimations(disableGifAnimations);
     void onSave({
       displayName: trimmedName,
       pronouns: pronouns.trim(),
@@ -677,9 +669,10 @@ function dataUrlToBlob(dataUrl: string): Blob {
                 }}
               >
                 {avatarUrl && (hasPro || isBaseAvatarUrl(avatarUrl)) ? (
-                  <img
+                  <AvatarImage
                     src={avatarUrl}
                     alt={displayName || 'Portrait preview'}
+                    freezeOverride={disableGifAnimations}
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
@@ -688,7 +681,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-                  Shown on your seat pod when your camera is off. Pick any of the 16 illustrated portraits free, or upload a custom image or animated GIF (up to 1 MB) with Supporter.
+                  Shown on your seat pod when your camera is off. Pick any of the 16 illustrated portraits free, or upload a custom image or animated GIF (up to 3 MB) with Supporter.
                 </div>
                 <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.42rem', flexWrap: 'wrap' }}>
                   <input
@@ -804,6 +797,63 @@ function dataUrlToBlob(dataUrl: string): Blob {
               Custom Player Portraits are a Supporter ($4/mo) perk. Connect your Patreon from the Lobby to upload a custom seat portrait.
             </div>
           )}
+        </div>
+
+        {/* GIF Portrait Animations (Table-wide for all portraits) */}
+        <div style={{ marginTop: '0.15rem' }}>
+          <div
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.07em',
+              color: 'var(--text-muted)',
+              marginBottom: '0.4rem',
+            }}
+          >
+            GIF Portrait Animations (All Players)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.45rem' }}>
+            {([
+              {
+                disabled: false,
+                label: 'Animate GIFs',
+                desc: 'Play animated player and Storyteller portraits',
+              },
+              {
+                disabled: true,
+                label: 'First Frame Only',
+                desc: 'Freeze all GIF portraits across the table',
+              },
+            ] as const).map((opt) => {
+              const active = disableGifAnimations === opt.disabled;
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setDisableGifAnimations(opt.disabled)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: '0.16rem',
+                    padding: '0.48rem 0.6rem',
+                    borderRadius: '8px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                    color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                    transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                  }}
+                >
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '0.63rem', color: 'var(--text-muted)', lineHeight: 1.25 }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
           </div>
         )}
@@ -970,6 +1020,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
                 <button
                   key={opt.id}
                   type="button"
+                  title={opt.name}
                   aria-pressed={active}
                   onMouseEnter={() => setHoveredNameplate(opt.id)}
                   onMouseLeave={() => setHoveredNameplate((prev) => (prev === opt.id ? null : prev))}
@@ -1542,9 +1593,10 @@ function dataUrlToBlob(dataUrl: string): Blob {
                   }}
                 >
                   {avatarUrl && (hasPro || isBaseAvatarUrl(avatarUrl)) ? (
-                    <img
+                    <AvatarImage
                       src={avatarUrl}
                       alt={previewDisplayName}
+                      freezeOverride={disableGifAnimations}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   ) : (

@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const maxHostedAvatarBytes = 1 << 20 // 1 MB
+const maxHostedAvatarBytes = 3 << 20 // 3 MB
 
 var hostedAvatarIDRe = regexp.MustCompile(`^[a-f0-9]{8,32}$`)
 
@@ -36,7 +36,7 @@ func isAllowedAvatarContentType(ct string) bool {
 }
 
 // UploadAvatar handles POST /api/auth/me/avatar for Supporter accounts.
-// Stores static or animated (GIF/WebP) portraits up to 1 MB in Postgres and returns a cacheable URL.
+// Stores static or animated (GIF/WebP) portraits up to 3 MB in Postgres and returns a cacheable URL.
 func (h *Handler) UploadAvatar(c *gin.Context) {
 	claims := GetClaims(c)
 	if claims == nil || claims.IsGuest {
@@ -68,7 +68,7 @@ func (h *Handler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	if fileHeader.Size > maxHostedAvatarBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "portrait file must be 1 MB or smaller"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "portrait file must be 3 MB or smaller"})
 		return
 	}
 
@@ -89,7 +89,7 @@ func (h *Handler) UploadAvatar(c *gin.Context) {
 		return
 	}
 	if len(data) > maxHostedAvatarBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "portrait file must be 1 MB or smaller"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "portrait file must be 3 MB or smaller"})
 		return
 	}
 

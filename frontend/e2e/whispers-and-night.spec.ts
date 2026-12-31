@@ -169,8 +169,26 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       await seatModal.getByRole('button', { name: /Grimoire Peek/i }).click();
       await expect(p1Page.locator('.modal-panel').getByText(/Grimoire Peek/i)).toBeVisible();
       await p1Page.locator('.modal-backdrop').click({ position: { x: 10, y: 10 } });
-      await stPage.keyboard.press('Escape');
+
+      // Whisper shortcut from StorytellerSeatModal closes the modal and opens Alice's DM thread
+      await seatModal.getByTestId('st-seat-whisper-btn').click();
       await expect(seatModal).toBeHidden();
+      const stDmInput = stPage.getByPlaceholder(/Direct message Alice/i);
+      await expect(stDmInput).toBeVisible();
+      const stDmMsg = 'Quick private note from the Storyteller.';
+      await stDmInput.fill(stDmMsg);
+      await stDmInput.press('Enter');
+      await expect(stPage.getByText(stDmMsg, { exact: true })).toBeVisible();
+      await p1Page.getByRole('button', { name: /DM Storyteller/i }).click();
+      await expect(p1Page.getByText(stDmMsg)).toBeVisible();
+      await expect(p2Page.getByText(stDmMsg)).toHaveCount(0);
+      await expect(p3Page.getByText(stDmMsg)).toHaveCount(0);
+
+      // Storyteller clears the whisper message immediately via the upper-right X button (no confirmation)
+      await expect(p1Page.getByTestId('delete-whisper-btn')).toHaveCount(0);
+      await stPage.getByTestId('delete-whisper-btn').first().click();
+      await expect(stPage.getByText(stDmMsg)).toHaveCount(0);
+      await expect(p1Page.getByText(stDmMsg)).toHaveCount(0);
 
       // Inspect Cora -> Mark Dead -> Revive
       await stPage.getByRole('button', { name: /\bCora\b/ }).first().click();
