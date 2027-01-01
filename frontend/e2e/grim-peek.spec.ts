@@ -75,6 +75,15 @@ test('Undocked floating panels keep z-index below modals, allow selecting whispe
   const floatingWhispers = page.getByTestId('floating-panel-right:whispers');
   await expect(floatingWhispers).toBeVisible();
 
+  // Move pointer away from the right drawer so it collapses, then hover over the undocked floating window:
+  // hovering a portaled floating panel must NOT pop out its parent drawer.
+  const rightDrawer = page.getByTestId('right-drawer');
+  await page.mouse.move(200, 200);
+  await expect(rightDrawer).toHaveAttribute('data-open', 'false');
+  await floatingWhispers.hover({ position: { x: 40, y: 12 } });
+  await expect(rightDrawer).toHaveAttribute('data-open', 'false');
+  await expect(rightDrawer).toHaveAttribute('data-pinned', 'false');
+
   // Click repeatedly inside the floating panel and verify z-index stays bounded <= 49
   const whispersTabBtn = floatingWhispers.getByRole('tab', { name: /Whispers/i });
   await whispersTabBtn.click();
@@ -127,7 +136,23 @@ test('Undocked floating panels keep z-index below modals, allow selecting whispe
   await expect(floatingWhispers).toHaveAttribute('data-collapsed', 'false');
   await expect(dmSelect).toBeVisible();
 
-  // Dock back cleanly
+  // Dock back cleanly without pinning the drawer open
   await page.getByTestId('floating-panel-dock-right:whispers').click();
   await expect(floatingWhispers).toHaveCount(0);
+  await expect(rightDrawer).toHaveAttribute('data-pinned', 'false');
+
+  // Opening whispers from a player portrait opens the right drawer temporarily (unpinned)
+  // and clicking on the game table hides it again.
+  const firstPod = page.locator('.wt-seat-pod').first();
+  await firstPod.hover();
+  const podWhisperBtn = firstPod.getByTestId('pod-whisper-btn');
+  await expect(podWhisperBtn).toBeVisible();
+  await podWhisperBtn.click();
+  await expect(rightDrawer).toHaveAttribute('data-open', 'true');
+  await expect(rightDrawer).toHaveAttribute('data-pinned', 'false');
+
+  // Clicking outside the drawer on the game table dismisses it cleanly
+  await page.mouse.click(200, 200);
+  await expect(rightDrawer).toHaveAttribute('data-open', 'false');
+  await expect(rightDrawer).toHaveAttribute('data-pinned', 'false');
 });

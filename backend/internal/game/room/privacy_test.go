@@ -1,6 +1,7 @@
 package room
 
 import (
+	"strings"
 	"testing"
 
 	"freegrim/backend/internal/scripts"
@@ -771,6 +772,59 @@ func TestSecretKnockScopesAndPrivacy(t *testing.T) {
 	}
 	if !room.CheckAndRecordSecretKnock("spec2", false, true, "moon99") {
 		t.Fatalf("expected new spectator with valid knock to pass when scope='all'")
+	}
+}
+
+func TestSecretKnockSpectatorClaimSeatEnforcement(t *testing.T) {
+	room := NewRoom(&State{
+		Code:             "KNOCK2",
+		HostUserID:       "st1",
+		SecretKnock:      "ash-crow-bell-mist",
+		SecretKnockScope: "players",
+		Players: []*Player{
+			{ID: "seat-0", Seat: 0, IsEmpty: true},
+			{ID: "seat-1", Seat: 1, IsEmpty: true},
+		},
+	}, nil)
+
+	// Spectator enters without a knock under "players" scope.
+	if !room.CheckAndRecordSecretKnock("spec1", false, true, "") {
+		t.Fatalf("expected spectator to enter without knock when scope='players'")
+	}
+	specClient := &Client{ID: "spec1", Name: "Spec One", IsSpectator: true, Send: make(chan []byte, 8)}
+
+	// 1. Direct claim_seat without a knock must NOT seat the spectator (queues ST approval instead).
+	sendAction(room, specClient, ActionMessage{Type: "claim_seat", TargetID: "seat-0"})
+	if !room.State.Players[0].IsEmpty {
+		t.Fatalf("expected unverified spectator claim_seat without knock not to take seat immediately")
+	}
+	if len(room.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected 1 queued seat request for unverified claim_seat, got %d", len(room.State.SeatMoveRequests))
+	}
+
+	// 2. claim_seat with a wrong knock must NOT seat the spectator, must NOT queue another request,
+	// and must emit a secret_knock_error event to the client.
+	room.State.SeatMoveRequests = nil
+	sendAction(room, specClient, ActionMessage{Type: "claim_seat", TargetID: "seat-0", SecretKnock: "wrong-code"})
+	if !room.State.Players[0].IsEmpty {
+		t.Fatalf("expected wrong knock claim_seat to be rejected")
+	}
+	if len(room.State.SeatMoveRequests) != 0 {
+		t.Fatalf("expected wrong knock not to queue a seat request, got %d", len(room.State.SeatMoveRequests))
+	}
+	select {
+	case raw := <-specClient.Send:
+		if !strings.Contains(string(raw), `"type":"secret_knock_error"`) {
+			t.Fatalf("expected secret_knock_error payload, got %s", string(raw))
+		}
+	default:
+		t.Fatalf("expected secret_knock_error event on client channel")
+	}
+
+	// 3. claim_seat with the matching knock verifies the spectator and seats them immediately in pregame.
+	sendAction(room, specClient, ActionMessage{Type: "claim_seat", TargetID: "seat-0", SecretKnock: "ASH-CROW-BELL-MIST"})
+	if room.State.Players[0].IsEmpty || room.State.Players[0].ID != "spec1" {
+		t.Fatalf("expected valid knock claim_seat to seat spec1 in seat-0, got %+v", room.State.Players[0])
 	}
 }
 

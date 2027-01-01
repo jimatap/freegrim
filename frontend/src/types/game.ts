@@ -489,6 +489,7 @@ export interface GameState {
   secretKnock?: string;
   secretKnockScope?: 'players' | 'all' | '';
   hasSecretKnock?: boolean;
+  needsSecretKnockForSeat?: boolean;
   script: Script;
   phase: 'day' | 'night';
   dayNumber: number;

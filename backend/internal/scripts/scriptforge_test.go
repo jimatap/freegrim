@@ -107,7 +107,7 @@ func TestScriptForgeChatAndHeaders(t *testing.T) {
 
 	forge := NewScriptForge(ScriptForgeConfig{
 		APIKey:      "or-test-key",
-		Model:       "anthropic/claude-haiku-5.5",
+		Model:       "mistralai/mistral-5-flash",
 		BaseURL:     "https://openrouter.example.test/api/v1",
 		FrontendURL: "https://grimcircle.app",
 	})
@@ -147,7 +147,7 @@ func TestScriptForgeChatAndHeaders(t *testing.T) {
 	if capturedTitle != "GrimCircle Script Forge" {
 		t.Fatalf("unexpected X-Title header: %q", capturedTitle)
 	}
-	if capturedModel != "anthropic/claude-haiku-5.5" {
+	if capturedModel != "mistralai/mistral-5-flash" {
 		t.Fatalf("unexpected model: %q", capturedModel)
 	}
 	if !strings.Contains(capturedSystem, "Draft One") || !strings.Contains(capturedSystem, "crystal_orb") {
@@ -299,7 +299,7 @@ func TestScriptForgeHandlers(t *testing.T) {
 
 	// 4. Signed-in subscriber with configured Script Forge -> 200
 	{
-		h := NewHandler(svc, ScriptForgeConfig{APIKey: "test-key", Model: "anthropic/claude-haiku-5.5"})
+		h := NewHandler(svc, ScriptForgeConfig{APIKey: "test-key", Model: "mistralai/mistral-5-flash"})
 		h.forge.client = &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				respJSON := `{"choices":[{"message":{"content":"{\"reply\":\"Here you go!\",\"script\":null}"}}]}`
@@ -349,7 +349,7 @@ func TestScriptForgeImport(t *testing.T) {
 
 	h := NewHandler(svc, ScriptForgeConfig{
 		APIKey:  "or-import-key",
-		Model:   "anthropic/claude-haiku-5.5",
+		Model:   "mistralai/mistral-5-flash",
 		BaseURL: "https://openrouter.example.test/api/v1",
 	})
 	h.forge.client = &http.Client{

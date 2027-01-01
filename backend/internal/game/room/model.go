@@ -337,9 +337,10 @@ type State struct {
 	CoHost              *CoStoryteller       `json:"coHost,omitempty"`
 	CoHosts             []*CoStoryteller     `json:"coHosts,omitempty"`
 	CoHostInviteToken   string               `json:"coHostInviteToken,omitempty"`
-	SecretKnock         string               `json:"secretKnock,omitempty"`
-	SecretKnockScope    string               `json:"secretKnockScope,omitempty"` // "" | "players" | "all"
-	HasSecretKnock      bool                 `json:"hasSecretKnock,omitempty"`
+	SecretKnock             string               `json:"secretKnock,omitempty"`
+	SecretKnockScope        string               `json:"secretKnockScope,omitempty"` // "" | "players" | "all"
+	HasSecretKnock          bool                 `json:"hasSecretKnock,omitempty"`
+	NeedsSecretKnockForSeat bool                 `json:"needsSecretKnockForSeat,omitempty"`
 	Script              scripts.Script       `json:"script"`
 	Phase               string               `json:"phase"` // "day" | "night"
 	DayNumber           int                  `json:"dayNumber"`

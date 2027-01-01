@@ -50,7 +50,7 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-FreeGrim <noreply@freegrim.local>}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-anthropic/claude-haiku-5.5}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-mistralai/mistral-5-flash}
 
   livekit:
     image: livekit/livekit-server:latest

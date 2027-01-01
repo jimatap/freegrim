@@ -15,7 +15,7 @@ import (
 
 const (
 	defaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
-	defaultOpenRouterModel   = "anthropic/claude-haiku-5.5"
+	defaultOpenRouterModel   = "mistralai/mistral-5-flash"
 
 	maxForgeRequestBytes       = 256 << 10 // 256 KiB
 	maxForgeImportRequestBytes = 512 << 10 // 512 KiB

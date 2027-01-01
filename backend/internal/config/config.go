@@ -179,7 +179,7 @@ func Load() Config {
 		AppleRedirectURI:         envOr("APPLE_REDIRECT_URI", "http://localhost:8080/api/auth/oauth/apple/callback"),
 		OAuthMockBaseURL:         envOr("OAUTH_MOCK_BASE_URL", ""),
 		OpenRouterAPIKey:         envOr("OPENROUTER_API_KEY", ""),
-		OpenRouterModel:          envOr("OPENROUTER_MODEL", "anthropic/claude-haiku-5.5"),
+		OpenRouterModel:          envOr("OPENROUTER_MODEL", "mistralai/mistral-5-flash"),
 		OpenRouterBaseURL:        envOr("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
 		OpenRouterProviderOnly:   envOr("OPENROUTER_PROVIDER_ONLY", ""),
 	}

@@ -28,7 +28,7 @@ func TestAdminOverview_OpenRouterAndRuntime(t *testing.T) {
 	voiceH := voice.NewHandler("", "", "")
 	cfg := config.Config{
 		OpenRouterAPIKey:  "test-or-key",
-		OpenRouterModel:   "anthropic/claude-haiku-5.5",
+		OpenRouterModel:   "mistralai/mistral-5-flash",
 		OpenRouterBaseURL: "https://openrouter.test/api/v1",
 		ResendAPIKey:      "re_test",
 	}
