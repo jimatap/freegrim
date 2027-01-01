@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type Handler struct {
 	hub            *Hub
 	allowedOrigins map[string]bool
 	upgrader       websocket.Upgrader
+	knockLimiter   *knockRateLimiter
 }
 
 func NewHandler(hub *Hub, allowedOrigins ...[]string) *Handler {
@@ -40,6 +42,7 @@ func NewHandler(hub *Hub, allowedOrigins ...[]string) *Handler {
 	h := &Handler{
 		hub:            hub,
 		allowedOrigins: originSet,
+		knockLimiter:   newKnockRateLimiter(),
 	}
 	h.upgrader = websocket.Upgrader{
 		CheckOrigin: h.checkWSOrigin,
@@ -150,7 +153,26 @@ func (h *Handler) Get(c *gin.Context) {
 	view := room.SnapshotFor(viewerID, isST)
 	knock := strings.TrimSpace(c.Query("knock"))
 	asSpectator := c.Query("spectator") == "true" && !isST
+
+	if view.HasSecretKnock && !isST && knock != "" {
+		if allowed, retryAfter := h.knockLimiter.Check(c.ClientIP(), code, time.Now()); !allowed {
+			secs := int(retryAfter.Seconds())
+			if secs < 1 {
+				secs = 1
+			}
+			c.Header("Retry-After", strconv.Itoa(secs))
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error": "Too many incorrect Secret Knock attempts. Please wait a few minutes and try again.",
+				"code":  "secret_knock_rate_limited",
+			})
+			return
+		}
+	}
+
 	knockValid := room.VerifySecretKnock(viewerID, isST, asSpectator, knock)
+	if view.HasSecretKnock && !isST && knock != "" && !knockValid {
+		h.knockLimiter.RecordFailure(c.ClientIP(), code, time.Now())
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"state":            view,
@@ -227,7 +249,24 @@ func (h *Handler) ServeWS(c *gin.Context) {
 	}
 
 	knock := strings.TrimSpace(c.Query("knock"))
+	if !isST && room.SecretKnockScope() != "" && knock != "" {
+		if allowed, retryAfter := h.knockLimiter.Check(c.ClientIP(), code, time.Now()); !allowed {
+			secs := int(retryAfter.Seconds())
+			if secs < 1 {
+				secs = 1
+			}
+			c.Header("Retry-After", strconv.Itoa(secs))
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error": "Too many incorrect Secret Knock attempts. Please wait a few minutes and try again.",
+				"code":  "secret_knock_rate_limited",
+			})
+			return
+		}
+	}
 	if !room.CheckAndRecordSecretKnock(clientID, isST, isSpectator, knock) {
+		if !isST && knock != "" {
+			h.knockLimiter.RecordFailure(c.ClientIP(), code, time.Now())
+		}
 		c.JSON(http.StatusForbidden, gin.H{
 			"error":            "secret knock required",
 			"code":             "secret_knock_required",

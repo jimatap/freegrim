@@ -361,21 +361,44 @@ export const GamePage: React.FC<Props> = ({
   const [rightPanelPinned, setRightPanelPinned] = useState(false);
   const [rightPanelHovered, setRightPanelHovered] = useState(false);
   const [rightPanelFocused, setRightPanelFocused] = useState(false);
+  const FLOATING_Z_BASE = 41;
+  const FLOATING_Z_MAX = 49;
+
+  const normalizeFloatingZ = (
+    panels: Record<string, FloatingPanelRect>,
+    topId?: string
+  ): Record<string, FloatingPanelRect> => {
+    const entries = Object.entries(panels);
+    if (entries.length === 0) return panels;
+    const ordered = [...entries].sort(([idA, a], [idB, b]) => {
+      if (topId && idA === topId) return 1;
+      if (topId && idB === topId) return -1;
+      return (a.z || FLOATING_Z_BASE) - (b.z || FLOATING_Z_BASE);
+    });
+    const next: Record<string, FloatingPanelRect> = {};
+    ordered.forEach(([id, rect], idx) => {
+      const z = Math.min(FLOATING_Z_MAX, FLOATING_Z_BASE + idx);
+      next[id] = rect.z === z ? rect : { ...rect, z };
+    });
+    return next;
+  };
+
   const [undockedPanels, setUndockedPanels] = useState<Record<string, FloatingPanelRect>>(() => {
     try {
       const raw = localStorage.getItem('wt_undocked_panels_v1');
       if (!raw) return {};
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, FloatingPanelRect>) : {};
+      return parsed && typeof parsed === 'object'
+        ? normalizeFloatingZ(parsed as Record<string, FloatingPanelRect>)
+        : {};
     } catch {
       return {};
     }
   });
-  const floatingZRef = useRef<number>(48);
   const [globalAltPeek, setGlobalAltPeek] = useState(false);
 
   const hasVisibleFloatingPanel = useMemo(
-    () => Object.values(undockedPanels).some((r) => !r.minimized),
+    () => Object.values(undockedPanels).some((r) => !r.minimized && !r.collapsed),
     [undockedPanels]
   );
 
@@ -411,22 +434,37 @@ export const GamePage: React.FC<Props> = ({
 
   const isPanelUndocked = (panelId: string): boolean => Boolean(undockedPanels[panelId]);
 
-  const focusOrRestorePanel = (panelId: string) => {
-    floatingZRef.current += 1;
-    const nextZ = floatingZRef.current;
+  const focusOrRestorePanel = (panelId: string, expandIfCollapsed = false) => {
     setUndockedPanels((prev) => {
       const cur = prev[panelId];
       if (!cur) return prev;
-      return { ...prev, [panelId]: { ...cur, minimized: false, z: nextZ } };
+      const maxVisibleZ = Object.values(prev).reduce(
+        (m, r) => (!r.minimized ? Math.max(m, r.z || FLOATING_Z_BASE) : m),
+        FLOATING_Z_BASE
+      );
+      const nextCollapsed = expandIfCollapsed ? false : Boolean(cur.collapsed);
+      if (
+        !cur.minimized &&
+        Boolean(cur.collapsed) === nextCollapsed &&
+        cur.z >= maxVisibleZ &&
+        cur.z <= FLOATING_Z_MAX
+      ) {
+        return prev;
+      }
+      return normalizeFloatingZ(
+        { ...prev, [panelId]: { ...cur, minimized: false, collapsed: nextCollapsed } },
+        panelId
+      );
     });
   };
 
   const undockPanel = (panelId: string) => {
-    floatingZRef.current += 1;
-    const nextZ = floatingZRef.current;
     setUndockedPanels((prev) => {
       if (prev[panelId]) {
-        return { ...prev, [panelId]: { ...prev[panelId], minimized: false, z: nextZ } };
+        return normalizeFloatingZ(
+          { ...prev, [panelId]: { ...prev[panelId], minimized: false } },
+          panelId
+        );
       }
       const existingCount = Object.keys(prev).length;
       const isRight = panelId.startsWith('right:');
@@ -438,10 +476,13 @@ export const GamePage: React.FC<Props> = ({
       const offset = (existingCount % 5) * 28;
       const x = Math.max(16, Math.min(vw - defaultW - 16, baseX + (isRight ? -offset : offset)));
       const y = Math.max(66, Math.min(vh - defaultH - 24, 78 + offset));
-      return {
-        ...prev,
-        [panelId]: { x, y, w: defaultW, h: defaultH, z: nextZ, minimized: false },
-      };
+      return normalizeFloatingZ(
+        {
+          ...prev,
+          [panelId]: { x, y, w: defaultW, h: defaultH, z: FLOATING_Z_MAX, minimized: false },
+        },
+        panelId
+      );
     });
     // Switch the drawer to another docked tab on the same side if available
     if (panelId.startsWith('left:')) {
@@ -480,15 +521,15 @@ export const GamePage: React.FC<Props> = ({
     }
   };
 
-  const toggleMinimizePanel = (panelId: string) => {
+  const toggleCollapsePanel = (panelId: string) => {
     setUndockedPanels((prev) => {
       const cur = prev[panelId];
       if (!cur) return prev;
-      floatingZRef.current += 1;
-      return {
-        ...prev,
-        [panelId]: { ...cur, minimized: !cur.minimized, z: floatingZRef.current },
-      };
+      const nextCollapsed = !cur.collapsed;
+      return normalizeFloatingZ(
+        { ...prev, [panelId]: { ...cur, minimized: false, collapsed: nextCollapsed } },
+        nextCollapsed ? undefined : panelId
+      );
     });
   };
 
@@ -1125,8 +1166,12 @@ export const GamePage: React.FC<Props> = ({
           setNeighborWhisperBubblesOpen(false);
           return;
         }
-        setSideTab('whispers');
-        setRightPanelPinned(true);
+        if (isPanelUndocked('right:whispers')) {
+          focusOrRestorePanel('right:whispers', true);
+        } else {
+          setSideTab('whispers');
+          setRightPanelPinned(true);
+        }
         const canQuickChatNow =
           canFollowAnyTarget ||
           (!isSpectator &&
@@ -1136,7 +1181,7 @@ export const GamePage: React.FC<Props> = ({
         }
         window.setTimeout(() => {
           const input = document.querySelector<HTMLInputElement>(
-            'aside input[placeholder*="Message"], aside input[placeholder*="Whisper"], aside input[placeholder*="Typing"]'
+            '[data-testid="floating-panel-right:whispers"] input[placeholder*="Message"], [data-testid="floating-panel-right:whispers"] input[placeholder*="Whisper"], [data-testid="floating-panel-right:whispers"] input[placeholder*="Typing"], aside input[placeholder*="Message"], aside input[placeholder*="Whisper"], aside input[placeholder*="Typing"]'
           );
           input?.focus();
         }, 60);
@@ -1144,7 +1189,9 @@ export const GamePage: React.FC<Props> = ({
       }
       if (activeKeybinds.toggleScript && code === activeKeybinds.toggleScript) {
         e.preventDefault();
-        if (rightPanelPinned && sideTab === 'sheet') {
+        if (isPanelUndocked('right:sheet')) {
+          toggleCollapsePanel('right:sheet');
+        } else if (rightPanelPinned && sideTab === 'sheet') {
           setRightPanelPinned(false);
         } else {
           setSideTab('sheet');
@@ -1165,7 +1212,9 @@ export const GamePage: React.FC<Props> = ({
           return;
         }
         e.preventDefault();
-        if (rightPanelPinned && sideTab === 'history') {
+        if (isPanelUndocked('right:history')) {
+          toggleCollapsePanel('right:history');
+        } else if (rightPanelPinned && sideTab === 'history') {
           setRightPanelPinned(false);
         } else {
           setSideTab('history');
@@ -1577,8 +1626,12 @@ export const GamePage: React.FC<Props> = ({
       activeKey: threadKey,
       lastPrivateKey: threadKey && threadKey !== 'public' ? threadKey : prev.lastPrivateKey,
     }));
-    setSideTab('whispers');
-    setRightPanelPinned(true);
+    if (isPanelUndocked('right:whispers')) {
+      focusOrRestorePanel('right:whispers', true);
+    } else {
+      setSideTab('whispers');
+      setRightPanelPinned(true);
+    }
   };
 
   const handleWhisperNeighbor = (neighbor: Player) => {
@@ -1595,7 +1648,11 @@ export const GamePage: React.FC<Props> = ({
 
   useEffect(() => {
     const whispers = state?.whispers ?? [];
-    const floatingWhispersVisible = Boolean(undockedPanels['right:whispers'] && !undockedPanels['right:whispers'].minimized);
+    const floatingWhispersVisible = Boolean(
+      undockedPanels['right:whispers'] &&
+        !undockedPanels['right:whispers'].minimized &&
+        !undockedPanels['right:whispers'].collapsed
+    );
     const viewingChat = floatingWhispersVisible || ((rightPanelPinned || rightPanelHovered || rightPanelFocused) && sideTab === 'whispers');
     if (seenWhisperIdsRef.current === null) {
       if (state) {
@@ -1625,7 +1682,11 @@ export const GamePage: React.FC<Props> = ({
 
   useEffect(() => {
     const specMsgs = state?.spectatorChat ?? [];
-    const floatingSpecVisible = Boolean(undockedPanels['right:spectators'] && !undockedPanels['right:spectators'].minimized);
+    const floatingSpecVisible = Boolean(
+      undockedPanels['right:spectators'] &&
+        !undockedPanels['right:spectators'].minimized &&
+        !undockedPanels['right:spectators'].collapsed
+    );
     const viewingSpec = floatingSpecVisible || ((rightPanelPinned || rightPanelHovered || rightPanelFocused) && sideTab === 'spectators');
     if (seenSpecIdsRef.current === null) {
       if (state) {
@@ -1939,13 +2000,6 @@ export const GamePage: React.FC<Props> = ({
         .catch(() => {});
     }
   };
-  const visibilityRestrictedCount = [
-    !tableVisibility.showVoteHistory,
-    tableVisibility.showVoteHistory && !tableVisibility.showVoterNames,
-    !tableVisibility.hideNightDeathsUntilDawn,
-    !tableVisibility.showNightOrder,
-    !tableVisibility.allowNightWhispers,
-  ].filter(Boolean).length;
 
   const leftPanelOpen = leftPanelPinned || leftPanelHovered || leftPanelFocused;
   const rightPanelOpen = rightPanelPinned || rightPanelHovered || rightPanelFocused;
@@ -2537,7 +2591,7 @@ export const GamePage: React.FC<Props> = ({
         headerExtra={headerExtra}
         onFocus={() => focusOrRestorePanel(panelId)}
         onRectChange={(patch) => updateFloatingRect(panelId, patch)}
-        onToggleMinimize={() => toggleMinimizePanel(panelId)}
+        onToggleCollapse={() => toggleCollapsePanel(panelId)}
         onDock={() => dockPanel(panelId)}
       >
         {node}
@@ -2972,12 +3026,12 @@ export const GamePage: React.FC<Props> = ({
                       }}
                       title="Configure Hearth & Shadow mode, player visibility, and night info preferences"
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', whiteSpace: 'nowrap' }}>
                         <SlidersHorizontal size={13} /> ST Preferences...
                       </span>
-                      {(hearthShadowMode || visibilityRestrictedCount > 0) && (
-                        <span className="badge" style={{ fontSize: '0.65rem', color: hearthShadowMode ? '#dce8ff' : '#f6e6c2' }}>
-                          {hearthShadowMode ? 'Hearth & Shadow' : `${visibilityRestrictedCount} custom`}
+                      {hearthShadowMode && (
+                        <span className="badge" style={{ fontSize: '0.65rem', color: '#dce8ff', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                          Hearth &amp; Shadow
                         </span>
                       )}
                     </button>
@@ -3745,7 +3799,11 @@ export const GamePage: React.FC<Props> = ({
               }
             }
           }}
-          onFocusCapture={() => setLeftPanelFocused(true)}
+          onFocusCapture={(e) => {
+            if (e.currentTarget.contains(e.target as Node | null)) {
+              setLeftPanelFocused(true);
+            }
+          }}
           onBlurCapture={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
               setLeftPanelFocused(false);
@@ -4137,24 +4195,16 @@ export const GamePage: React.FC<Props> = ({
                 background: hearthShadowMode ? activeSlotTheme.bgTint : undefined,
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.4rem',
-                  marginBottom: '0.5rem',
-                }}
-              >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.55rem' }}>
                 <div style={{ fontSize: '0.72rem', color: hearthShadowMode ? activeSlotTheme.bright : '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                   {hearthShadowMode ? `${activeSlotTheme.label} Fiend Bluffs` : 'Fiend Bluffs'}
                 </div>
                 {isStoryteller && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem' }}>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      style={{ fontSize: '0.68rem', padding: '0.16rem 0.45rem' }}
+                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
                       onClick={() => setShowNightOrder(true)}
                       title="Open First Night to send auto-generated Fiend & Accomplice intro cards"
                     >
@@ -4163,7 +4213,7 @@ export const GamePage: React.FC<Props> = ({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      style={{ fontSize: '0.68rem', padding: '0.16rem 0.45rem' }}
+                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
                       onClick={() => setShowBluffPicker(true)}
                     >
                       <Send size={11} /> {activeState.bluffs && activeState.bluffs.length > 0 ? 'Edit / Send' : 'Choose'}
@@ -5321,8 +5371,12 @@ export const GamePage: React.FC<Props> = ({
                   className={`btn btn-sm ${media.joined ? 'btn-primary' : ''}`}
                   disabled={!youId}
                   onClick={() => {
-                    setLeftTab('voice');
-                    setLeftPanelPinned(true);
+                    if (isPanelUndocked('left:voice')) {
+                      focusOrRestorePanel('left:voice');
+                    } else {
+                      setLeftTab('voice');
+                      setLeftPanelPinned(true);
+                    }
                   }}
                   title="Open Chat Rooms panel"
                   style={{ borderRadius: '999px', padding: '0.42rem 0.85rem' }}
@@ -5341,8 +5395,12 @@ export const GamePage: React.FC<Props> = ({
                   if (!media.joined) {
                     void media.join('town-square');
                   }
-                  setLeftTab('voice');
-                  setLeftPanelPinned(true);
+                  if (isPanelUndocked('left:voice')) {
+                    focusOrRestorePanel('left:voice');
+                  } else {
+                    setLeftTab('voice');
+                    setLeftPanelPinned(true);
+                  }
                 }}
                 title={
                   media.joined
@@ -5536,7 +5594,11 @@ export const GamePage: React.FC<Props> = ({
               }
             }
           }}
-          onFocusCapture={() => setRightPanelFocused(true)}
+          onFocusCapture={(e) => {
+            if (e.currentTarget.contains(e.target as Node | null)) {
+              setRightPanelFocused(true);
+            }
+          }}
           onBlurCapture={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
               setRightPanelFocused(false);

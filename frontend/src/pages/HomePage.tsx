@@ -111,7 +111,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
       return;
     }
     let cancelled = false;
-    const stored = joinSecretKnock.trim() || getStoredSecretKnock(trimmed);
+    const stored = getStoredSecretKnock(trimmed);
     const timer = window.setTimeout(() => {
       api
         .getGame(trimmed, stored, false)
@@ -131,7 +131,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [joinCode, joinSecretKnock]);
+  }, [joinCode]);
 
   useEffect(() => {
     if (initialAuthModal) {
@@ -1268,7 +1268,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                   className="input"
                   data-testid="create-secret-knock-input"
                   maxLength={40}
-                  placeholder="Optional passcode for streaming (e.g. candle42)"
+                  placeholder="Optional passcode for streaming (e.g. ash-crow-bell-mist)"
                   value={createSecretKnock}
                   onChange={(e) => setCreateSecretKnock(e.target.value)}
                 />
