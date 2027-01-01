@@ -1,28 +1,41 @@
 const STORAGE_PREFIX = 'wt_secret_knock_';
 
-const KNOCK_WORDS = [
-  'candle',
-  'velvet',
-  'lantern',
-  'ravens',
-  'parchment',
-  'chalice',
-  'shadow',
-  'ember',
-  'belfry',
-  'dagger',
-  'hearth',
-  'sigil',
-  'garnet',
-  'votive',
-  'cloak',
-  'steeple',
+// 100 in-universe 3-5 letter words. 4-word passphrases yield 100^4 = 100,000,000 combinations.
+export const SECRET_KNOCK_WORDS: readonly string[] = [
+  'ash', 'axe', 'balm', 'bane', 'bard', 'bark', 'bat', 'bell', 'bier', 'birch',
+  'blade', 'bluff', 'boar', 'bone', 'book', 'bough', 'brine', 'briar', 'cairn', 'cape',
+  'cask', 'chime', 'cider', 'cloak', 'clock', 'coal', 'coven', 'cowl', 'crag', 'creak',
+  'crest', 'crow', 'crown', 'crypt', 'curse', 'dark', 'dawn', 'dew', 'dirge', 'door',
+  'dusk', 'dust', 'elder', 'elm', 'ember', 'fable', 'fang', 'fen', 'fern', 'fiend',
+  'flame', 'flint', 'fog', 'forge', 'fox', 'frost', 'gale', 'gate', 'ghost', 'glade',
+  'gleam', 'gloom', 'grave', 'grim', 'grove', 'hall', 'hare', 'haze', 'helm', 'herb',
+  'hex', 'hound', 'ink', 'iron', 'ivy', 'jade', 'key', 'knell', 'knife', 'lamp',
+  'lark', 'latch', 'leaf', 'lock', 'loom', 'lore', 'lute', 'manor', 'mask', 'mist',
+  'moat', 'moon', 'moss', 'moth', 'myth', 'night', 'oak', 'oath', 'owl', 'quill',
 ];
 
+const SECRET_KNOCK_WORD_COUNT = 4;
+
+function randomIndex(max: number): number {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / max) * max;
+    let val = 0;
+    do {
+      crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return val % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
 export function generateRandomSecretKnock(): string {
-  const word = KNOCK_WORDS[Math.floor(Math.random() * KNOCK_WORDS.length)];
-  const num = Math.floor(10 + Math.random() * 90);
-  return `${word}${num}`;
+  const words: string[] = [];
+  for (let i = 0; i < SECRET_KNOCK_WORD_COUNT; i += 1) {
+    words.push(SECRET_KNOCK_WORDS[randomIndex(SECRET_KNOCK_WORDS.length)]);
+  }
+  return words.join('-');
 }
 
 export function encodeSecretKnock(knock: string): string {

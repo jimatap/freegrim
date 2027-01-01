@@ -5,6 +5,15 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2027-01-01
+### Fixed
+- **In-Game Mini Character Editor Layout & Styling**: Replaced non-existent Tailwind utility classes in `MiniCharacterEditorModal` with dedicated theme-aware CSS classes in `frontend/src/index.css` so the modal renders as a centered Parchment & Wax dialog with proper two-column layout, scrollable role list, live token preview, glyph picker, Custom Library drawer, and responsive mobile stacking, plus null-safe handling for optional role fields and Playwright E2E coverage (`frontend/e2e/mini-character-editor.spec.ts`).
+- **Fiend Bluffs Action Row & ST Preferences Menu Wrapping**: Split the **Fiend Bluffs** card header into a dedicated title line above an equal-width 2-button row (`Evil Intro` and `Edit / Send` / `Choose`), removed the customization count badge from **ST Preferences...**, and widened `.nav-popover` (`256px`) with `white-space: nowrap` so menu rows stay cleanly on a single line.
+- **Undocked Floating Panel Interactions & Layering**: Bounded floating panel z-index values to `41-49` (repairing previously persisted values in `localStorage`) so modals (role/icon pickers, preferences, Mini Character Editor, confirmations) and header menus always render above undocked panels, made redundant panel focus clicks a no-op and deferred focus on `<select>` clicks so whisper target dropdowns stay open, prevented React portal focus events from sliding open docked drawers, added a dedicated **Collapse / Expand** header button (plus header double-click) to roll floating panels up to just their title bar in place and automatic icon-only compact controls when floating panels are narrow, and routed portrait Whisper clicks, Chat buttons, and keyboard shortcuts to focus/restore undocked panels cleanly (with Playwright E2E coverage in `frontend/e2e/grim-peek.spec.ts`).
+
+### Security
+- **Hardened Secret Knocks & Rate Limiting**: Upgraded random Secret Knock generation to 4 cryptographically chosen 3-5 letter in-universe words from a 100-word list (`100^4 = 100,000,000` combinations, e.g., `ash-crow-bell-mist`), switched server-side verification to constant-time comparison, stopped keystroke-by-keystroke knock checks on the Join screen, and added sliding-window Secret Knock rate limiting (`5` failed attempts per `5` minutes per IP+room and `15` per `10` minutes per IP, returning `429 Too Many Requests` with `Retry-After`).
+
 ## [0.4.1] - 2027-01-01
 ### Changed
 - **Portrait Hover Actions & Icon**: Moved the **Whisper** quick-action button to the upper-right of portraits and moved **Hide/Show Portrait & Camera** to the upper-left with an image-off icon (`ImageOff`) so it is visually distinct from the **Follow** eye icon.

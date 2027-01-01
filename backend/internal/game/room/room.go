@@ -1,6 +1,7 @@
 package room
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -151,7 +152,19 @@ func (r *Room) VerifySecretKnock(userID string, isStoryteller, isSpectator bool,
 		return true
 	}
 	cleaned := strings.TrimSpace(knock)
-	return cleaned != "" && strings.EqualFold(cleaned, r.State.SecretKnock)
+	return secretKnockMatches(cleaned, r.State.SecretKnock)
+}
+
+func secretKnockMatches(candidate, expected string) bool {
+	if candidate == "" || expected == "" {
+		return false
+	}
+	a := []byte(strings.ToLower(candidate))
+	b := []byte(strings.ToLower(expected))
+	if len(a) != len(b) {
+		return false
+	}
+	return subtle.ConstantTimeCompare(a, b) == 1
 }
 
 // CheckAndRecordSecretKnock validates the Secret Knock for a connecting client and records
@@ -172,7 +185,7 @@ func (r *Room) CheckAndRecordSecretKnock(userID string, isStoryteller, isSpectat
 		return true
 	}
 	cleaned := strings.TrimSpace(knock)
-	if cleaned != "" && strings.EqualFold(cleaned, r.State.SecretKnock) {
+	if secretKnockMatches(cleaned, r.State.SecretKnock) {
 		if userID != "" {
 			if r.knockVerified == nil {
 				r.knockVerified = make(map[string]bool)

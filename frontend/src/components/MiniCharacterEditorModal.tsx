@@ -52,6 +52,20 @@ function createBlankRole(): Role {
   };
 }
 
+function cloneRoleForDraft(role: Role): Role {
+  return {
+    ...role,
+    ability: role.ability || '',
+    firstNight: role.firstNight || 0,
+    firstNightReminder: role.firstNightReminder || '',
+    otherNight: role.otherNight || 0,
+    otherNightReminder: role.otherNightReminder || '',
+    reminders: [...(role.reminders || [])],
+    setup: Boolean(role.setup),
+    iconKey: role.iconKey || 'eye',
+  };
+}
+
 export const MiniCharacterEditorModal: React.FC<Props> = ({
   open,
   onClose,
@@ -69,7 +83,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
 
   const [selectedId, setSelectedId] = useState<string>('');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
-  const [draft, setDraft] = useState<Role>(() => roles[0] || createBlankRole());
+  const [draft, setDraft] = useState<Role>(() => (roles[0] ? cloneRoleForDraft(roles[0]) : createBlankRole()));
 
   const [search, setSearch] = useState('');
   const [teamFilter, setTeamFilter] = useState<'all' | TeamType>('all');
@@ -118,7 +132,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
       if (target) {
         setIsCreatingNew(false);
         setSelectedId(target.id);
-        setDraft({ ...target, reminders: [...(target.reminders || [])] });
+        setDraft(cloneRoleForDraft(target));
       } else {
         setIsCreatingNew(true);
         setSelectedId('');
@@ -154,7 +168,13 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
     const q = search.trim().toLowerCase();
     return roles.filter((r) => {
       if (teamFilter !== 'all' && r.team !== teamFilter) return false;
-      if (q && !r.name.toLowerCase().includes(q) && !r.ability.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !(r.name || '').toLowerCase().includes(q) &&
+        !(r.ability || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [roles, search, teamFilter]);
@@ -164,8 +184,8 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
     return library.filter((c) => {
       if (!q) return true;
       return (
-        c.name.toLowerCase().includes(q) ||
-        c.ability.toLowerCase().includes(q) ||
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.ability || '').toLowerCase().includes(q) ||
         TEAM_LABELS[c.team].toLowerCase().includes(q)
       );
     });
@@ -187,7 +207,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
   const selectRole = (role: Role) => {
     setIsCreatingNew(false);
     setSelectedId(role.id);
-    setDraft({ ...role, reminders: [...(role.reminders || [])] });
+    setDraft(cloneRoleForDraft(role));
     setConfirmDelete(false);
     setPendingOverwriteMatch(null);
   };
@@ -207,10 +227,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
       showToast(`"${libRole.name}" is already in this game`);
       return;
     }
-    const copy: Role = {
-      ...libRole,
-      reminders: [...(libRole.reminders || [])],
-    };
+    const copy = cloneRoleForDraft(libRole);
     onUpsertRole(copy);
     setIsCreatingNew(false);
     setSelectedId(copy.id);
@@ -221,7 +238,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
 
   const handleSaveToGame = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = draft.name.trim();
+    const cleanName = (draft.name || '').trim();
     if (!cleanName) {
       showToast('Please enter a character name', 'err');
       return;
@@ -229,9 +246,9 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
     const cleaned: Role = {
       ...draft,
       name: cleanName,
-      ability: draft.ability.trim(),
-      firstNightReminder: draft.firstNight > 0 ? draft.firstNightReminder.trim() : '',
-      otherNightReminder: draft.otherNight > 0 ? draft.otherNightReminder.trim() : '',
+      ability: (draft.ability || '').trim(),
+      firstNightReminder: draft.firstNight > 0 ? (draft.firstNightReminder || '').trim() : '',
+      otherNightReminder: draft.otherNight > 0 ? (draft.otherNightReminder || '').trim() : '',
       reminders: (draft.reminders || []).map((r) => r.trim()).filter(Boolean),
     };
     onUpsertRole(cleaned);
@@ -242,7 +259,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
   };
 
   const executeSaveToLibrary = async (overwrite: boolean, targetId?: string) => {
-    const cleanName = draft.name.trim();
+    const cleanName = (draft.name || '').trim();
     if (!cleanName) {
       showToast('Please enter a character name first', 'err');
       return;
@@ -252,7 +269,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
         {
           ...draft,
           name: cleanName,
-          ability: draft.ability.trim(),
+          ability: (draft.ability || '').trim(),
         },
         user,
         { overwrite, targetId }
@@ -270,7 +287,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
   };
 
   const handleClickSaveToLibrary = () => {
-    if (!draft.name.trim()) {
+    if (!(draft.name || '').trim()) {
       showToast('Please enter a character name first', 'err');
       return;
     }
@@ -284,8 +301,9 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
   const handleAddReminder = () => {
     const val = newReminder.trim();
     if (!val) return;
-    if (!draft.reminders.some((r) => r.toLowerCase() === val.toLowerCase())) {
-      setDraft((prev) => ({ ...prev, reminders: [...prev.reminders, val] }));
+    const currentReminders = draft.reminders || [];
+    if (!currentReminders.some((r) => r.toLowerCase() === val.toLowerCase())) {
+      setDraft((prev) => ({ ...prev, reminders: [...(prev.reminders || []), val] }));
     }
     setNewReminder('');
   };
@@ -295,7 +313,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
     const orig = editedBaseRoles?.[selectedId];
     onRevertRole(selectedId);
     if (orig) {
-      setDraft({ ...orig, reminders: [...(orig.reminders || [])] });
+      setDraft(cloneRoleForDraft(orig));
     }
     showToast('Reverted character to base script');
   };
@@ -327,76 +345,49 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
   const activeIsEdited = !isCreatingNew && editedSet.has(selectedId);
   const activeIsCustom = !isCreatingNew && customSet.has(selectedId);
   const totalChanges = editedSet.size + customSet.size;
+  const reminders = draft.reminders || [];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
-      style={{ background: 'rgba(10, 7, 5, 0.78)', backdropFilter: 'blur(4px)' }}
+      className="mce-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-xl overflow-hidden shadow-2xl"
-        style={{
-          background: 'var(--bg-panel, #221a15)',
-          border: '1px solid var(--border-warm, #4a392a)',
-          color: 'var(--text-primary, #f0e4ce)',
-        }}
-      >
+      <div className="mce-modal" role="dialog" aria-modal="true" aria-label="Mini Character Editor">
         {/* Header */}
-        <div
-          className="px-4 py-3 flex items-center justify-between gap-3 border-b"
-          style={{ borderColor: 'var(--border-warm, #3d2f24)', background: 'rgba(0,0,0,0.22)' }}
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight" style={{ fontFamily: 'var(--font-serif, Georgia, serif)' }}>
-                Mini Character Editor
-              </h2>
-              <span
-                className="px-2 py-0.5 rounded-full text-xs font-medium"
-                style={{ background: 'rgba(196, 152, 82, 0.16)', color: '#d4aa5a', border: '1px solid rgba(196, 152, 82, 0.35)' }}
-              >
-                Current Game Only
-              </span>
+        <div className="mce-header">
+          <div className="mce-header-info">
+            <div className="mce-header-title-row">
+              <h2 className="mce-title">Mini Character Editor</h2>
+              <span className="mce-scope-pill">Current Game Only</span>
             </div>
-            <p className="text-xs opacity-75 mt-0.5">
+            <p className="mce-subtitle">
               Edit roles on this script, invent custom characters, or load and save characters with your Custom Library without leaving the game.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10 transition-colors shrink-0"
+            className="btn btn-sm btn-icon"
             aria-label="Close Mini Character Editor"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         {/* Main Body */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
+        <div className="mce-body">
           {/* Left Rail: Active Game Roles + Library Quick Load */}
-          <aside
-            className="md:col-span-4 flex flex-col min-h-0 border-b md:border-b-0 md:border-r"
-            style={{ borderColor: 'var(--border-warm, #3d2f24)', background: 'rgba(0,0,0,0.14)' }}
-          >
-            <div className="p-3 space-y-2 border-b" style={{ borderColor: 'var(--border-warm, #3d2f24)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider opacity-70">
-                  Game Roles ({roles.length})
-                </span>
-                <div className="flex items-center gap-1.5">
+          <aside className="mce-sidebar">
+            <div className="mce-sidebar-controls">
+              <div className="mce-sidebar-top">
+                <span className="mce-section-label">Game Roles ({roles.length})</span>
+                <div className="mce-sidebar-actions">
                   <button
                     type="button"
                     onClick={() => setShowLibraryDrawer((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border transition-colors"
-                    style={{
-                      borderColor: showLibraryDrawer ? '#c49852' : 'rgba(255,255,255,0.15)',
-                      background: showLibraryDrawer ? 'rgba(196,152,82,0.18)' : 'rgba(255,255,255,0.04)',
-                      color: showLibraryDrawer ? '#e6c580' : 'inherit',
-                    }}
+                    className={`btn btn-sm ${showLibraryDrawer ? 'btn-brass' : ''}`}
                     title="Load a saved character from your Custom Library"
                   >
                     <BookOpen size={12} />
@@ -405,8 +396,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={startNewRole}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold transition-opacity hover:opacity-90"
-                    style={{ background: '#c49852', color: '#1a120b' }}
+                    className="btn btn-sm btn-brass"
                   >
                     <Plus size={12} />
                     <span>New</span>
@@ -416,21 +406,17 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
 
               {/* Load From Custom Library Drawer */}
               {showLibraryDrawer && (
-                <div
-                  className="p-2.5 rounded-lg space-y-2 border"
-                  style={{ background: 'rgba(15, 11, 8, 0.72)', borderColor: 'rgba(196, 152, 82, 0.4)' }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold" style={{ color: '#e6c580' }}>
-                      Load from Custom Library
-                    </span>
+                <div className="mce-lib-drawer">
+                  <div className="mce-lib-drawer-head">
+                    <span>Load from Custom Library</span>
                     <button
                       type="button"
                       onClick={() => setShowLibraryDrawer(false)}
-                      className="opacity-70 hover:opacity-100"
+                      className="btn btn-sm btn-icon"
                       aria-label="Close library drawer"
+                      style={{ minWidth: 24, minHeight: 24, padding: '0.18rem' }}
                     >
-                      <X size={13} />
+                      <X size={12} />
                     </button>
                   </div>
                   <input
@@ -438,13 +424,13 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                     value={librarySearch}
                     onChange={(e) => setLibrarySearch(e.target.value)}
                     placeholder="Search saved characters..."
-                    className="w-full px-2 py-1 rounded text-xs bg-black/30 border border-white/15 focus:outline-none focus:border-amber-500/60"
+                    className="mce-input"
                   />
-                  <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                  <div className="mce-lib-list">
                     {libraryLoading ? (
-                      <div className="text-xs opacity-65 py-2 text-center">Loading library...</div>
+                      <div className="mce-lib-empty">Loading library...</div>
                     ) : filteredLibrary.length === 0 ? (
-                      <div className="text-xs opacity-65 py-2 text-center">
+                      <div className="mce-lib-empty">
                         {library.length === 0
                           ? 'No saved custom characters yet. Edit or create a role and click "Save to Library".'
                           : 'No saved characters match your search.'}
@@ -453,15 +439,16 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                       filteredLibrary.map((c) => {
                         const alreadyInGame = roles.some((r) => r.id === c.id);
                         return (
-                          <div
-                            key={c.id}
-                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-white/5 border border-white/10"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <TokenGlyph iconKey={c.iconKey || 'eye'} size={14} style={{ color: TEAM_COLORS[c.team] }} />
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium truncate">{c.name}</div>
-                                <div className="text-[11px] opacity-70 truncate" style={{ color: TEAM_COLORS[c.team] }}>
+                          <div key={c.id} className="mce-lib-item">
+                            <div className="mce-lib-item-info">
+                              <TokenGlyph
+                                iconKey={c.iconKey || 'eye'}
+                                size={14}
+                                style={{ color: TEAM_COLORS[c.team], flexShrink: 0 }}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div className="mce-lib-item-name">{c.name}</div>
+                                <div className="mce-lib-item-team" style={{ color: TEAM_COLORS[c.team] }}>
                                   {TEAM_LABELS[c.team]}
                                 </div>
                               </div>
@@ -469,12 +456,8 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => handleLoadFromLibrary(c)}
-                              className="shrink-0 px-2 py-0.5 rounded text-[11px] font-semibold"
-                              style={
-                                alreadyInGame
-                                  ? { background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.6)' }
-                                  : { background: '#c49852', color: '#1a120b' }
-                              }
+                              className={`btn btn-sm ${alreadyInGame ? '' : 'btn-brass'}`}
+                              style={{ flexShrink: 0, padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
                             >
                               {alreadyInGame ? 'In Game' : '+ Load'}
                             </button>
@@ -487,28 +470,23 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
               )}
 
               {/* Search Active Roles */}
-              <div className="relative">
-                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50" />
+              <div className="mce-search-wrap">
+                <Search size={13} className="mce-search-icon" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter active game roles..."
-                  className="w-full pl-7 pr-2.5 py-1.5 rounded text-xs bg-black/25 border border-white/15 focus:outline-none focus:border-amber-500/60"
+                  className="mce-input has-icon"
                 />
               </div>
 
               {/* Team Filter Pills */}
-              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              <div className="mce-team-pills">
                 <button
                   type="button"
                   onClick={() => setTeamFilter('all')}
-                  className="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border"
-                  style={
-                    teamFilter === 'all'
-                      ? { background: '#c49852', color: '#1a120b', borderColor: '#c49852', fontWeight: 600 }
-                      : { background: 'transparent', borderColor: 'rgba(255,255,255,0.15)', opacity: 0.78 }
-                  }
+                  className={`mce-team-pill ${teamFilter === 'all' ? 'is-all-active' : ''}`}
                 >
                   All
                 </button>
@@ -517,14 +495,19 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                     key={t}
                     type="button"
                     onClick={() => setTeamFilter(t)}
-                    className="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border inline-flex items-center gap-1"
+                    className="mce-team-pill"
                     style={
                       teamFilter === t
-                        ? { background: `${TEAM_COLORS[t]}28`, color: TEAM_COLORS[t], borderColor: TEAM_COLORS[t], fontWeight: 600 }
-                        : { background: 'transparent', borderColor: 'rgba(255,255,255,0.15)', opacity: 0.78 }
+                        ? {
+                            background: `${TEAM_COLORS[t]}28`,
+                            color: TEAM_COLORS[t],
+                            borderColor: TEAM_COLORS[t],
+                            fontWeight: 600,
+                          }
+                        : undefined
                     }
                   >
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: TEAM_COLORS[t] }} />
+                    <span className="team-dot" style={{ width: 6, height: 6, background: TEAM_COLORS[t] }} />
                     {TEAM_LABELS[t]}
                   </button>
                 ))}
@@ -532,9 +515,11 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
             </div>
 
             {/* Active Role List */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/5 max-h-[220px] md:max-h-none">
+            <div className="mce-role-list">
               {filteredRoles.length === 0 ? (
-                <div className="p-4 text-xs text-center opacity-60">No roles match your filter.</div>
+                <div className="mce-lib-empty" style={{ padding: '1.2rem' }}>
+                  No roles match your filter.
+                </div>
               ) : (
                 filteredRoles.map((r) => {
                   const selected = !isCreatingNew && r.id === selectedId;
@@ -545,30 +530,21 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                       key={r.id}
                       type="button"
                       onClick={() => selectRole(r)}
-                      className="w-full text-left px-3 py-2 flex items-center gap-2.5 transition-colors hover:bg-white/5"
-                      style={selected ? { background: 'rgba(196, 152, 82, 0.14)' } : undefined}
+                      className={`mce-role-row ${selected ? 'is-selected' : ''}`}
                     >
                       <span
-                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 border"
+                        className="mce-role-glyph"
                         style={{ borderColor: TEAM_COLORS[r.team], background: `${TEAM_COLORS[r.team]}18` }}
                       >
                         <TokenGlyph iconKey={r.iconKey || 'eye'} size={14} style={{ color: TEAM_COLORS[r.team] }} />
                       </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold truncate">{r.name}</span>
-                          {isCu && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold" style={{ background: 'rgba(212,170,90,0.2)', color: '#e6c580' }}>
-                              Custom
-                            </span>
-                          )}
-                          {isEd && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold" style={{ background: 'rgba(224,122,66,0.2)', color: '#f09d67' }}>
-                              Edited
-                            </span>
-                          )}
+                      <div className="mce-role-meta">
+                        <div className="mce-role-name-row">
+                          <span className="mce-role-name">{r.name}</span>
+                          {isCu && <span className="mce-tag mce-tag-custom">Custom</span>}
+                          {isEd && <span className="mce-tag mce-tag-edited">Edited</span>}
                         </div>
-                        <div className="text-[11px] opacity-65 truncate">{r.ability || 'No ability text'}</div>
+                        <div className="mce-role-ability">{r.ability || 'No ability text'}</div>
                       </div>
                     </button>
                   );
@@ -577,36 +553,34 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
             </div>
 
             {/* Roster Footer */}
-            <div
-              className="px-3 py-2 border-t flex items-center justify-between text-xs"
-              style={{ borderColor: 'var(--border-warm, #3d2f24)', background: 'rgba(0,0,0,0.22)' }}
-            >
-              <span className="opacity-70">
+            <div className="mce-sidebar-footer">
+              <span>
                 {editedSet.size} edited, {customSet.size} custom
               </span>
               {totalChanges > 0 && !confirmRevertAll && (
                 <button
                   type="button"
                   onClick={() => setConfirmRevertAll(true)}
-                  className="text-xs underline opacity-80 hover:opacity-100"
+                  className="mce-link-btn"
                 >
                   Revert all
                 </button>
               )}
               {confirmRevertAll && (
-                <div className="flex items-center gap-1.5">
+                <div className="mce-banner-actions">
                   <button
                     type="button"
                     onClick={() => setConfirmRevertAll(false)}
-                    className="px-1.5 py-0.5 rounded border border-white/20 text-[11px]"
+                    className="btn btn-sm"
+                    style={{ padding: '0.18rem 0.45rem', fontSize: '0.7rem' }}
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleRevertAll}
-                    className="px-1.5 py-0.5 rounded text-[11px] font-semibold"
-                    style={{ background: '#b01c24', color: '#fff' }}
+                    className="btn btn-sm btn-danger"
+                    style={{ padding: '0.18rem 0.45rem', fontSize: '0.7rem' }}
                   >
                     Confirm
                   </button>
@@ -616,26 +590,23 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
           </aside>
 
           {/* Right Pane: Live Token Preview + Editor Form */}
-          <form onSubmit={handleSaveToGame} className="md:col-span-8 flex flex-col min-h-0 overflow-hidden">
+          <form onSubmit={handleSaveToGame} className="mce-form">
             {/* Live Preview Strip */}
-            <div
-              className="p-3.5 border-b flex items-center gap-3.5 shrink-0"
-              style={{ borderColor: 'var(--border-warm, #3d2f24)', background: 'rgba(0,0,0,0.18)' }}
-            >
-              <div className="shrink-0">
+            <div className="mce-preview-strip">
+              <div style={{ flexShrink: 0 }}>
                 <RoleIcon
-                  role={{ ...draft, name: draft.name.trim() || 'Unnamed' }}
+                  role={{ ...draft, name: (draft.name || '').trim() || 'Unnamed' }}
                   diameter={74}
                   showName
                 />
               </div>
-              <div className="flex-1 min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-base font-bold truncate" style={{ fontFamily: 'var(--font-serif, Georgia, serif)' }}>
-                    {draft.name.trim() || 'Unnamed Character'}
+              <div className="mce-preview-info">
+                <div className="mce-preview-title-row">
+                  <span className="mce-preview-name">
+                    {(draft.name || '').trim() || 'Unnamed Character'}
                   </span>
                   <span
-                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                    className="mce-tag"
                     style={{
                       background: `${TEAM_COLORS[draft.team]}22`,
                       color: TEAM_COLORS[draft.team],
@@ -644,38 +615,22 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                   >
                     {TEAM_LABELS[draft.team]}
                   </span>
-                  {isCreatingNew && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ background: 'rgba(212,170,90,0.2)', color: '#e6c580' }}>
-                      New Character
-                    </span>
-                  )}
-                  {activeIsCustom && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ background: 'rgba(212,170,90,0.2)', color: '#e6c580' }}>
-                      Custom for This Game
-                    </span>
-                  )}
-                  {activeIsEdited && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ background: 'rgba(224,122,66,0.2)', color: '#f09d67' }}>
-                      Edited for This Game
-                    </span>
-                  )}
-                  {libraryMatch && (
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ background: 'rgba(76,181,168,0.18)', color: '#6fd1c5' }}>
-                      In Custom Library
-                    </span>
-                  )}
+                  {isCreatingNew && <span className="mce-tag mce-tag-custom">New Character</span>}
+                  {activeIsCustom && <span className="mce-tag mce-tag-custom">Custom for This Game</span>}
+                  {activeIsEdited && <span className="mce-tag mce-tag-edited">Edited for This Game</span>}
+                  {libraryMatch && <span className="mce-tag mce-tag-library">In Custom Library</span>}
                 </div>
-                <p className="text-xs opacity-75 line-clamp-2">
-                  {draft.ability.trim() || 'Describe this character ability below.'}
+                <p className="mce-preview-ability">
+                  {(draft.ability || '').trim() || 'Describe this character ability below.'}
                 </p>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] opacity-65">
+                <div className="mce-preview-meta">
                   <span>{draft.firstNight > 0 ? `First Night #${draft.firstNight}` : 'No First Night'}</span>
                   <span>&bull;</span>
                   <span>{draft.otherNight > 0 ? `Other Nights #${draft.otherNight}` : 'No Other Nights'}</span>
-                  {draft.reminders.length > 0 && (
+                  {reminders.length > 0 && (
                     <>
                       <span>&bull;</span>
-                      <span>Reminders: {draft.reminders.join(', ')}</span>
+                      <span>Reminders: {reminders.join(', ')}</span>
                     </>
                   )}
                 </div>
@@ -684,7 +639,8 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={handleRevertCurrent}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs border border-white/20 hover:bg-white/10"
+                  className="btn btn-sm"
+                  style={{ flexShrink: 0 }}
                   title="Restore original script definition"
                 >
                   <RotateCcw size={12} />
@@ -694,11 +650,11 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
             </div>
 
             {/* Scrollable Form Fields */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="mce-form-scroll">
               {/* Name & Team */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold opacity-85">Character Name</label>
+              <div className="mce-grid-2">
+                <div className="mce-field">
+                  <label className="mce-label">Character Name</label>
                   <input
                     type="text"
                     value={draft.name}
@@ -706,12 +662,12 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                     maxLength={40}
                     required
                     placeholder="e.g. Watchmaker"
-                    className="w-full px-3 py-1.5 rounded text-xs bg-black/25 border border-white/15 focus:outline-none focus:border-amber-500/60"
+                    className="mce-input"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold opacity-85">Team</label>
-                  <div className="grid grid-cols-3 gap-1.5">
+                <div className="mce-field">
+                  <label className="mce-label">Team</label>
+                  <div className="mce-team-grid">
                     {TEAMS.map((t) => {
                       const active = draft.team === t;
                       return (
@@ -719,15 +675,23 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                           key={t}
                           type="button"
                           onClick={() => setDraft((prev) => ({ ...prev, team: t }))}
-                          className="px-2 py-1 rounded text-xs border flex items-center gap-1.5 transition-colors"
+                          className="mce-team-btn"
                           style={
                             active
-                              ? { background: `${TEAM_COLORS[t]}26`, borderColor: TEAM_COLORS[t], color: TEAM_COLORS[t], fontWeight: 600 }
-                              : { background: 'rgba(0,0,0,0.2)', borderColor: 'rgba(255,255,255,0.12)', opacity: 0.78 }
+                              ? {
+                                  background: `${TEAM_COLORS[t]}26`,
+                                  borderColor: TEAM_COLORS[t],
+                                  color: TEAM_COLORS[t],
+                                  fontWeight: 600,
+                                }
+                              : undefined
                           }
                         >
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: TEAM_COLORS[t] }} />
-                          <span className="truncate">{TEAM_LABELS[t]}</span>
+                          <span
+                            className="team-dot"
+                            style={{ width: 7, height: 7, flexShrink: 0, background: TEAM_COLORS[t] }}
+                          />
+                          <span className="mce-team-btn-label">{TEAM_LABELS[t]}</span>
                         </button>
                       );
                     })}
@@ -736,26 +700,27 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
               </div>
 
               {/* Ability Text */}
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold opacity-85">Ability Text</label>
+              <div className="mce-field">
+                <label className="mce-label">Ability Text</label>
                 <textarea
                   rows={3}
                   value={draft.ability}
                   onChange={(e) => setDraft((prev) => ({ ...prev, ability: e.target.value }))}
                   placeholder="Each night, choose a player: you learn..."
-                  className="w-full px-3 py-2 rounded text-xs bg-black/25 border border-white/15 focus:outline-none focus:border-amber-500/60 resize-y"
+                  className="mce-input"
+                  style={{ resize: 'vertical', lineHeight: 1.45 }}
                 />
               </div>
 
               {/* Engraved Token Glyph Picker */}
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold opacity-85">Token Glyph</label>
-                  <div className="flex items-center gap-1.5">
+              <div className="mce-field">
+                <div className="mce-icon-header">
+                  <label className="mce-label">Token Glyph</label>
+                  <div className="mce-icon-filters">
                     <select
                       value={iconCategory}
                       onChange={(e) => setIconCategory(e.target.value as 'all' | IconCategory)}
-                      className="px-2 py-0.5 rounded text-[11px] bg-black/30 border border-white/15"
+                      className="mce-select"
                     >
                       <option value="all">All categories</option>
                       {ICON_CATEGORIES.map((cat) => (
@@ -769,11 +734,12 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                       value={iconSearch}
                       onChange={(e) => setIconSearch(e.target.value)}
                       placeholder="Search icons..."
-                      className="w-28 px-2 py-0.5 rounded text-[11px] bg-black/30 border border-white/15"
+                      className="mce-input"
+                      style={{ width: 132, padding: '0.26rem 0.55rem', fontSize: '0.74rem' }}
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-8 sm:grid-cols-10 gap-1.5 max-h-28 overflow-y-auto p-1.5 rounded bg-black/20 border border-white/10">
+                <div className="mce-icon-grid">
                   {filteredIcons.map((ic) => {
                     const active = draft.iconKey === ic.key;
                     return (
@@ -782,12 +748,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                         type="button"
                         title={ic.label}
                         onClick={() => setDraft((prev) => ({ ...prev, iconKey: ic.key }))}
-                        className="h-8 rounded border flex items-center justify-center transition-colors"
-                        style={
-                          active
-                            ? { borderColor: '#c49852', background: 'rgba(196, 152, 82, 0.22)' }
-                            : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.03)' }
-                        }
+                        className={`mce-icon-btn ${active ? 'is-active' : ''}`}
                       >
                         <TokenGlyph
                           iconKey={ic.key}
@@ -801,28 +762,27 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
               </div>
 
               {/* Reminders & Setup Flag */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-8 space-y-1.5">
-                  <label className="block text-xs font-semibold opacity-85">Reminder Tokens</label>
-                  <div className="flex flex-wrap gap-1.5 min-h-[26px]">
-                    {draft.reminders.length === 0 ? (
-                      <span className="text-xs opacity-50 italic self-center">No reminder tokens</span>
+              <div className="mce-reminders-setup-grid">
+                <div className="mce-field">
+                  <label className="mce-label">Reminder Tokens</label>
+                  <div className="mce-reminder-chips">
+                    {reminders.length === 0 ? (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                        No reminder tokens
+                      </span>
                     ) : (
-                      draft.reminders.map((rem, idx) => (
-                        <span
-                          key={`${rem}-${idx}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-white/10 border border-white/15"
-                        >
+                      reminders.map((rem, idx) => (
+                        <span key={`${rem}-${idx}`} className="mce-reminder-chip">
                           <span>{rem}</span>
                           <button
                             type="button"
                             onClick={() =>
                               setDraft((prev) => ({
                                 ...prev,
-                                reminders: prev.reminders.filter((_, i) => i !== idx),
+                                reminders: (prev.reminders || []).filter((_, i) => i !== idx),
                               }))
                             }
-                            className="opacity-70 hover:text-red-400"
+                            className="mce-chip-remove"
                             aria-label={`Remove reminder ${rem}`}
                           >
                             &times;
@@ -831,7 +791,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                       ))
                     )}
                   </div>
-                  <div className="flex gap-1.5">
+                  <div className="mce-reminder-add-row">
                     <input
                       type="text"
                       value={newReminder}
@@ -844,56 +804,60 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                       }}
                       maxLength={32}
                       placeholder="Add reminder (e.g. Poisoned, Safe)"
-                      className="flex-1 px-2.5 py-1 rounded text-xs bg-black/25 border border-white/15 focus:outline-none focus:border-amber-500/60"
+                      className="mce-input"
+                      style={{ flex: 1 }}
                     />
                     <button
                       type="button"
                       onClick={handleAddReminder}
-                      className="px-2.5 py-1 rounded text-xs font-medium bg-white/10 border border-white/15 hover:bg-white/15"
+                      className="btn btn-sm"
                     >
                       Add
                     </button>
                   </div>
                 </div>
 
-                <div className="sm:col-span-4 space-y-1.5">
-                  <label className="block text-xs font-semibold opacity-85">Setup</label>
-                  <label className="flex items-start gap-2 p-2 rounded bg-black/20 border border-white/10 cursor-pointer text-xs">
+                <div className="mce-field">
+                  <label className="mce-label">Setup</label>
+                  <label className="mce-setup-card">
                     <input
                       type="checkbox"
-                      checked={draft.setup}
+                      checked={Boolean(draft.setup)}
                       onChange={(e) => setDraft((prev) => ({ ...prev, setup: e.target.checked }))}
-                      className="mt-0.5 accent-amber-500"
                     />
                     <span>
-                      <span className="font-medium block">Modifies Setup</span>
-                      <span className="text-[11px] opacity-65">Flags role in Custom Bag</span>
+                      <span style={{ fontWeight: 600, display: 'block', color: 'var(--text-primary)' }}>
+                        Modifies Setup
+                      </span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                        Flags role in Custom Bag
+                      </span>
                     </span>
                   </label>
                 </div>
               </div>
 
               {/* Night Order Section */}
-              <div className="rounded-lg border border-white/12 overflow-hidden">
+              <div className="mce-night-card">
                 <button
                   type="button"
                   onClick={() => setNightOpen((v) => !v)}
-                  className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold bg-white/5 hover:bg-white/10"
+                  className="mce-night-toggle"
                 >
-                  <span className="inline-flex items-center gap-1.5">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                     {nightOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     Night Order &amp; ST Wake Prompts
                   </span>
-                  <span className="font-normal opacity-65">
+                  <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: '0.72rem' }}>
                     {draft.firstNight > 0 ? `N1 #${draft.firstNight}` : 'No N1'} /{' '}
                     {draft.otherNight > 0 ? `Other #${draft.otherNight}` : 'No Other'}
                   </span>
                 </button>
                 {nightOpen && (
-                  <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-black/20 border-t border-white/10">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
+                  <div className="mce-night-body">
+                    <div className="mce-night-col">
+                      <div className="mce-night-col-head">
+                        <label className="mce-night-check">
                           <input
                             type="checkbox"
                             checked={draft.firstNight > 0}
@@ -903,12 +867,11 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                                 firstNight: e.target.checked ? prev.firstNight || 20 : 0,
                               }))
                             }
-                            className="accent-amber-500"
                           />
                           Wakes First Night
                         </label>
-                        <div className="inline-flex items-center gap-1 text-xs">
-                          <span className="opacity-65">#</span>
+                        <div className="mce-night-num-wrap">
+                          <span>#</span>
                           <input
                             type="number"
                             min={1}
@@ -921,7 +884,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                                 firstNight: Math.max(1, Number(e.target.value) || 1),
                               }))
                             }
-                            className="w-14 px-1.5 py-0.5 rounded bg-black/30 border border-white/15 text-xs text-center disabled:opacity-40"
+                            className="mce-input mce-night-num"
                           />
                         </div>
                       </div>
@@ -931,13 +894,14 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                         value={draft.firstNightReminder}
                         onChange={(e) => setDraft((prev) => ({ ...prev, firstNightReminder: e.target.value }))}
                         placeholder="ST wake prompt for First Night..."
-                        className="w-full px-2.5 py-1.5 rounded text-xs bg-black/30 border border-white/15 resize-none disabled:opacity-40"
+                        className="mce-input"
+                        style={{ resize: 'none' }}
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
+                    <div className="mce-night-col">
+                      <div className="mce-night-col-head">
+                        <label className="mce-night-check">
                           <input
                             type="checkbox"
                             checked={draft.otherNight > 0}
@@ -947,12 +911,11 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                                 otherNight: e.target.checked ? prev.otherNight || 20 : 0,
                               }))
                             }
-                            className="accent-amber-500"
                           />
                           Wakes Other Nights
                         </label>
-                        <div className="inline-flex items-center gap-1 text-xs">
-                          <span className="opacity-65">#</span>
+                        <div className="mce-night-num-wrap">
+                          <span>#</span>
                           <input
                             type="number"
                             min={1}
@@ -965,7 +928,7 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                                 otherNight: Math.max(1, Number(e.target.value) || 1),
                               }))
                             }
-                            className="w-14 px-1.5 py-0.5 rounded bg-black/30 border border-white/15 text-xs text-center disabled:opacity-40"
+                            className="mce-input mce-night-num"
                           />
                         </div>
                       </div>
@@ -975,7 +938,8 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                         value={draft.otherNightReminder}
                         onChange={(e) => setDraft((prev) => ({ ...prev, otherNightReminder: e.target.value }))}
                         placeholder="ST wake prompt for Other Nights..."
-                        className="w-full px-2.5 py-1.5 rounded text-xs bg-black/30 border border-white/15 resize-none disabled:opacity-40"
+                        className="mce-input"
+                        style={{ resize: 'none' }}
                       />
                     </div>
                   </div>
@@ -985,33 +949,29 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
 
             {/* Inline Overwrite vs Save as New Bar */}
             {pendingOverwriteMatch && (
-              <div
-                className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
-                style={{ background: 'rgba(196, 152, 82, 0.14)', borderColor: 'rgba(196, 152, 82, 0.4)' }}
-              >
+              <div className="mce-banner mce-banner-warn">
                 <span>
                   <strong>&ldquo;{pendingOverwriteMatch.name}&rdquo;</strong> is already in your Custom Library. Overwrite it or save as a new character?
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="mce-banner-actions">
                   <button
                     type="button"
                     onClick={() => setPendingOverwriteMatch(null)}
-                    className="px-2.5 py-1 rounded border border-white/20 hover:bg-white/10"
+                    className="btn btn-sm"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={() => void executeSaveToLibrary(false)}
-                    className="px-2.5 py-1 rounded border border-amber-400/50 text-amber-200 hover:bg-amber-500/20 font-medium"
+                    className="btn btn-sm btn-brass"
                   >
                     Save as New
                   </button>
                   <button
                     type="button"
                     onClick={() => void executeSaveToLibrary(true, pendingOverwriteMatch.id)}
-                    className="px-2.5 py-1 rounded font-semibold"
-                    style={{ background: '#c49852', color: '#1a120b' }}
+                    className="btn btn-sm btn-primary"
                   >
                     Overwrite Existing
                   </button>
@@ -1021,24 +981,20 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
 
             {/* Inline Delete Confirmation Bar */}
             {confirmDelete && (
-              <div
-                className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
-                style={{ background: 'rgba(176, 28, 36, 0.16)', borderColor: 'rgba(224, 72, 80, 0.45)' }}
-              >
+              <div className="mce-banner mce-banner-danger">
                 <span>Remove this custom character from the current game? Any assigned seats will be cleared.</span>
-                <div className="flex items-center gap-1.5">
+                <div className="mce-banner-actions">
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="px-2.5 py-1 rounded border border-white/20 hover:bg-white/10"
+                    className="btn btn-sm"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleDeleteCurrent}
-                    className="px-2.5 py-1 rounded font-semibold text-white"
-                    style={{ background: '#b01c24' }}
+                    className="btn btn-sm btn-danger"
                   >
                     Remove from Game
                   </button>
@@ -1047,47 +1003,36 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
             )}
 
             {/* Footer Action Bar */}
-            <div
-              className="px-4 py-3 border-t flex flex-wrap items-center justify-between gap-2 shrink-0"
-              style={{ borderColor: 'var(--border-warm, #3d2f24)', background: 'rgba(0,0,0,0.25)' }}
-            >
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="mce-footer">
+              <div className="mce-footer-left">
                 {activeIsCustom && !confirmDelete && (
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs border border-red-400/35 text-red-300 hover:bg-red-500/15"
+                    className="btn btn-sm btn-danger"
                   >
                     <Trash2 size={12} />
                     <span>Remove</span>
                   </button>
                 )}
                 {toast && (
-                  <span
-                    className="inline-flex items-center gap-1 text-xs font-medium truncate"
-                    style={{ color: toast.kind === 'err' ? '#f87171' : '#6fd1c5' }}
-                  >
+                  <span className={`mce-toast ${toast.kind === 'err' ? 'is-err' : 'is-ok'}`}>
                     {toast.kind === 'ok' && <Check size={13} />}
                     {toast.text}
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="mce-footer-right">
                 <button
                   type="button"
                   onClick={handleClickSaveToLibrary}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold border transition-colors hover:bg-amber-500/15"
-                  style={{ borderColor: 'rgba(196, 152, 82, 0.55)', color: '#e6c580' }}
+                  className="btn btn-sm btn-brass"
                 >
                   <Sparkles size={12} />
                   <span>Save to Library</span>
                 </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded text-xs font-semibold transition-opacity hover:opacity-90"
-                  style={{ background: '#c49852', color: '#1a120b' }}
-                >
+                <button type="submit" className="btn btn-sm btn-primary">
                   <Save size={12} />
                   <span>{isCreatingNew ? 'Add to Game' : 'Save to Game'}</span>
                 </button>

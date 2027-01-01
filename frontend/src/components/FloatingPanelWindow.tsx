@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDownLeft, Eye, GripHorizontal, Maximize2 } from 'lucide-react';
+import { ArrowDownLeft, ChevronDown, ChevronUp, Eye, GripHorizontal, Maximize2 } from 'lucide-react';
 
 export interface FloatingPanelRect {
   x: number;
@@ -8,6 +8,7 @@ export interface FloatingPanelRect {
   h: number;
   z: number;
   minimized?: boolean;
+  collapsed?: boolean;
 }
 
 interface FloatingPanelWindowProps {
@@ -18,7 +19,7 @@ interface FloatingPanelWindowProps {
   headerExtra?: React.ReactNode;
   onFocus: () => void;
   onRectChange: (next: Partial<FloatingPanelRect>) => void;
-  onToggleMinimize: () => void;
+  onToggleCollapse: () => void;
   onDock: () => void;
   children: React.ReactNode;
 }
@@ -31,11 +32,12 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
   headerExtra,
   onFocus,
   onRectChange,
-  onToggleMinimize,
+  onToggleCollapse,
   onDock,
   children,
 }) => {
   const [hoverPeek, setHoverPeek] = useState(false);
+  const [pinnedPeek, setPinnedPeek] = useState(false);
   const dragRef = useRef<{
     kind: 'move' | 'resize';
     startX: number;
@@ -75,20 +77,32 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
 
   if (rect.minimized) return null;
 
-  const isPeeking = hoverPeek || globalAltPeek;
+  const isCollapsed = Boolean(rect.collapsed);
+  const isPeeking = !isCollapsed && (hoverPeek || pinnedPeek || globalAltPeek);
+  const compactControls = rect.w < (headerExtra ? 430 : 370);
+  const controlBtnStyle: React.CSSProperties = compactControls
+    ? { padding: '0.2rem 0.34rem', fontSize: '0.68rem', minWidth: 24, justifyContent: 'center' }
+    : { padding: '0.16rem 0.42rem', fontSize: '0.68rem', gap: '0.22rem' };
 
   return (
     <div
       data-testid={`floating-panel-${id}`}
       data-peeking={isPeeking ? 'true' : 'false'}
+      data-collapsed={isCollapsed ? 'true' : 'false'}
       className="card wt-pop-in"
-      onPointerDown={onFocus}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('select')) {
+          window.requestAnimationFrame(() => onFocus());
+          return;
+        }
+        onFocus();
+      }}
       style={{
         position: 'fixed',
         left: `${rect.x}px`,
         top: `${rect.y}px`,
         width: `${rect.w}px`,
-        height: `${rect.h}px`,
+        height: isCollapsed ? 'auto' : `${rect.h}px`,
         zIndex: rect.z,
         display: 'flex',
         flexDirection: 'column',
@@ -106,6 +120,12 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
     >
       {/* Draggable Header */}
       <div
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          setHoverPeek(false);
+          setPinnedPeek(false);
+          onToggleCollapse();
+        }}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
           onFocus();
@@ -125,7 +145,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
           justifyContent: 'space-between',
           gap: '0.4rem',
           padding: '0.48rem 0.65rem',
-          borderBottom: isPeeking ? '1px solid rgba(196, 152, 82, 0.2)' : '1px solid var(--border-subtle)',
+          borderBottom: isCollapsed
+            ? 'none'
+            : isPeeking
+            ? '1px solid rgba(196, 152, 82, 0.2)'
+            : '1px solid var(--border-subtle)',
           background: isPeeking ? 'rgba(24, 18, 14, 0.25)' : 'rgba(15, 11, 9, 0.75)',
           cursor: 'grab',
           userSelect: 'none',
@@ -151,97 +175,124 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
           </span>
         </div>
 
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
-          {headerExtra}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.26rem', flexShrink: 0 }}>
+          {!isCollapsed && headerExtra}
+          {!isCollapsed && (
+            <button
+              type="button"
+              data-testid={`floating-panel-peek-${id}`}
+              className={`btn btn-sm ${isPeeking ? 'btn-brass' : ''}`}
+              style={controlBtnStyle}
+              onMouseEnter={() => setHoverPeek(true)}
+              onMouseLeave={() => setHoverPeek(false)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setHoverPeek(false);
+                setPinnedPeek((v) => !v);
+              }}
+              title="Hover (or click / hold Alt) to GrimPeek through to the Grimoire"
+              aria-label={`GrimPeek ${title}`}
+              aria-pressed={pinnedPeek}
+            >
+              <Eye size={12} />
+              {!compactControls && <span>Peek</span>}
+            </button>
+          )}
           <button
             type="button"
-            data-testid={`floating-panel-peek-${id}`}
-            className={`btn btn-sm ${isPeeking ? 'btn-brass' : ''}`}
-            style={{ padding: '0.16rem 0.4rem', fontSize: '0.68rem', gap: '0.24rem' }}
-            onMouseEnter={() => setHoverPeek(true)}
-            onMouseLeave={() => setHoverPeek(false)}
+            data-testid={`floating-panel-collapse-${id}`}
+            className={`btn btn-sm ${isCollapsed ? 'btn-brass' : ''}`}
+            style={controlBtnStyle}
             onClick={(e) => {
               e.stopPropagation();
               setHoverPeek(false);
-              onToggleMinimize();
+              setPinnedPeek(false);
+              onToggleCollapse();
             }}
-            title="Hover (or hold Alt) to GrimPeek through to the Grimoire. Click to minimize into a bottom pill."
-            aria-label={`GrimPeek or minimize ${title}`}
+            title={isCollapsed ? `Expand ${title}` : `Collapse ${title} to title bar`}
+            aria-label={isCollapsed ? `Expand ${title}` : `Collapse ${title}`}
+            aria-expanded={!isCollapsed}
           >
-            <Eye size={12} />
-            <span>Peek</span>
+            {isCollapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+            {!compactControls && <span>{isCollapsed ? 'Expand' : 'Collapse'}</span>}
           </button>
           <button
             type="button"
             data-testid={`floating-panel-dock-${id}`}
             className="btn btn-sm"
-            style={{ padding: '0.16rem 0.42rem', fontSize: '0.68rem', gap: '0.22rem' }}
+            style={controlBtnStyle}
             onClick={(e) => {
               e.stopPropagation();
+              setHoverPeek(false);
+              setPinnedPeek(false);
               onDock();
             }}
             title={`Dock ${title} back into its side drawer`}
             aria-label={`Dock ${title}`}
           >
             <ArrowDownLeft size={12} />
-            <span>Dock</span>
+            {!compactControls && <span>Dock</span>}
           </button>
         </div>
       </div>
 
       {/* Scrollable Body */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          padding: '0.7rem 0.78rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.65rem',
-          opacity: isPeeking ? 0.06 : 1,
-          pointerEvents: isPeeking ? 'none' : 'auto',
-          transition: 'opacity 140ms ease',
-        }}
-      >
-        {children}
-      </div>
+      {!isCollapsed && (
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            padding: '0.7rem 0.78rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.65rem',
+            opacity: isPeeking ? 0.06 : 1,
+            pointerEvents: isPeeking ? 'none' : 'auto',
+            transition: 'opacity 140ms ease',
+          }}
+        >
+          {children}
+        </div>
+      )}
 
       {/* Bottom-right resize handle */}
-      <div
-        aria-hidden="true"
-        title="Drag to resize"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onFocus();
-          dragRef.current = {
-            kind: 'resize',
-            startX: e.clientX,
-            startY: e.clientY,
-            origX: rect.x,
-            origY: rect.y,
-            origW: rect.w,
-            origH: rect.h,
-          };
-        }}
-        style={{
-          position: 'absolute',
-          right: 2,
-          bottom: 2,
-          width: 16,
-          height: 16,
-          cursor: 'nwse-resize',
-          display: 'grid',
-          placeItems: 'center',
-          opacity: isPeeking ? 0.15 : 0.6,
-          color: '#c49852',
-          userSelect: 'none',
-        }}
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-          <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      </div>
+      {!isCollapsed && (
+        <div
+          aria-hidden="true"
+          title="Drag to resize"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onFocus();
+            dragRef.current = {
+              kind: 'resize',
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: rect.x,
+              origY: rect.y,
+              origW: rect.w,
+              origH: rect.h,
+            };
+          }}
+          style={{
+            position: 'absolute',
+            right: 2,
+            bottom: 2,
+            width: 16,
+            height: 16,
+            cursor: 'nwse-resize',
+            display: 'grid',
+            placeItems: 'center',
+            opacity: isPeeking ? 0.15 : 0.6,
+            color: '#c49852',
+            userSelect: 'none',
+          }}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </div>
+      )}
     </div>
   );
 };
