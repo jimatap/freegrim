@@ -740,6 +740,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		r.State.HostUserID = c.ID
 		r.State.HostName = display
+		r.State.HostPronouns = c.Pronouns
 		r.State.HostAvatarURL = c.AvatarURL
 		r.State.HostSpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
 		r.State.HostSupporterTier = c.SupporterTier
