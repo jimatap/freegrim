@@ -125,6 +125,41 @@ func parseKeybinds(raw []byte) map[string]string {
 	return normalizeKeybinds(parsed)
 }
 
+// NormalizeRoleAliases trims and bounds a user's custom role display-name aliases.
+func NormalizeRoleAliases(in map[string]string) map[string]string {
+	out := make(map[string]string)
+	for rawID, rawAlias := range in {
+		id := strings.TrimSpace(rawID)
+		alias := strings.TrimSpace(rawAlias)
+		if id == "" || alias == "" || len(id) > 80 {
+			continue
+		}
+		if len(alias) > 48 {
+			alias = strings.TrimSpace(alias[:48])
+		}
+		if alias == "" {
+			continue
+		}
+		out[id] = alias
+		if len(out) >= 300 {
+			break
+		}
+	}
+	return out
+}
+
+// ParseRoleAliases unmarshals and normalizes a JSONB role_aliases column.
+func ParseRoleAliases(raw []byte) map[string]string {
+	if len(raw) == 0 {
+		return map[string]string{}
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return map[string]string{}
+	}
+	return NormalizeRoleAliases(parsed)
+}
+
 type userResponse struct {
 	ID                 string          `json:"id"`
 	Email              string          `json:"email,omitempty"`
@@ -142,6 +177,7 @@ type userResponse struct {
 	NameplateStyle     string            `json:"nameplateStyle"`
 	TableVisibility     TableVisibility   `json:"tableVisibility"`
 	Keybinds            map[string]string `json:"keybinds,omitempty"`
+	RoleAliases         map[string]string `json:"roleAliases,omitempty"`
 	CompactScriptDrawer bool              `json:"compactScriptDrawer"`
 	Role                string            `json:"role"`
 	PlanTier           string `json:"planTier"`
@@ -441,6 +477,7 @@ type updateProfileRequest struct {
 	NameplateStyle    *string           `json:"nameplateStyle"`
 	TableVisibility     *TableVisibility  `json:"tableVisibility"`
 	Keybinds            map[string]string `json:"keybinds"`
+	RoleAliases         map[string]string `json:"roleAliases"`
 	CompactScriptDrawer *bool             `json:"compactScriptDrawer"`
 }
 
@@ -694,6 +731,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	curNameplateStyle := u.NameplateStyle
 	curVisibilityRaw := u.TableVisibilityRaw
 	curKeybindsRaw := u.KeybindsRaw
+	curRoleAliasesRaw := u.RoleAliasesRaw
 	curCompactScriptDrawer := u.CompactScriptDrawer
 	role := u.Role
 	planTier := u.PlanTier
@@ -852,6 +890,16 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
+	nextRoleAliases := ParseRoleAliases(curRoleAliasesRaw)
+	if req.RoleAliases != nil {
+		nextRoleAliases = NormalizeRoleAliases(req.RoleAliases)
+	}
+	nextRoleAliasesJSON, err := json.Marshal(nextRoleAliases)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encode role alias preferences"})
+		return
+	}
+
 	nextCompactScriptDrawer := curCompactScriptDrawer
 	if req.CompactScriptDrawer != nil {
 		nextCompactScriptDrawer = *req.CompactScriptDrawer
@@ -859,9 +907,9 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 
 	_, err = h.pool.Exec(c.Request.Context(), `
 		UPDATE users
-		SET display_name = $2, pronouns = $3, ptt_key = $4, nomination_pointer = $5, pointer_preference = $6, table_theme = $7, token_art_style = $8, avatar_url = $9, wax_seal_color = $10, speaking_color = $11, nameplate_theme = $12, nameplate_style = $13, table_visibility = $14, keybinds = $15, compact_script_drawer = $16, updated_at = NOW()
+		SET display_name = $2, pronouns = $3, ptt_key = $4, nomination_pointer = $5, pointer_preference = $6, table_theme = $7, token_art_style = $8, avatar_url = $9, wax_seal_color = $10, speaking_color = $11, nameplate_theme = $12, nameplate_style = $13, table_visibility = $14, keybinds = $15, role_aliases = $16, compact_script_drawer = $17, updated_at = NOW()
 		WHERE id = $1
-	`, claims.UserID, nextName, nextPronouns, nextPttKey, nextPointer, nextPointerPref, storedTheme, nextTokenArtStyle, nextAvatar, storedWaxSeal, storedSpeakingColor, nextNameplateTheme, nextNameplateStyle, nextVisibilityJSON, nextKeybindsJSON, nextCompactScriptDrawer)
+	`, claims.UserID, nextName, nextPronouns, nextPttKey, nextPointer, nextPointerPref, storedTheme, nextTokenArtStyle, nextAvatar, storedWaxSeal, storedSpeakingColor, nextNameplateTheme, nextNameplateStyle, nextVisibilityJSON, nextKeybindsJSON, nextRoleAliasesJSON, nextCompactScriptDrawer)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
 		return
@@ -910,6 +958,7 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	resp.NameplateStyle = nextNameplateStyle
 	resp.TableVisibility = nextVisibility
 	resp.Keybinds = nextKeybinds
+	resp.RoleAliases = nextRoleAliases
 	resp.CompactScriptDrawer = nextCompactScriptDrawer
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,

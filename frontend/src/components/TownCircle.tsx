@@ -12,7 +12,7 @@ import {
 } from '../whisperTrail';
 import { WhisperTrailOverlay } from './WhisperTrailOverlay';
 import type { GameSlot, GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
-import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
+import { HEARTH_SHADOW_THEMES, applyRoleAlias } from '../utils/hearthShadow';
 import { getInitials } from '../utils/initials';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { COMMON_REMINDER_PRESETS, REMINDER_COLOR_OPTIONS, ReminderArtwork, ReminderTokenBadge } from './ReminderTokenBadge';
@@ -560,9 +560,9 @@ export const TownCircle: React.FC<Props> = ({
   onToggleGameSlot,
 }) => {
   const roleMap = new Map<string, Role>();
-  for (const r of PLATFORM_WANDERERS) roleMap.set(r.id, r);
-  for (const r of state.customWanderers || []) roleMap.set(r.id, r);
-  for (const r of state.script.roles) roleMap.set(r.id, r);
+  for (const r of PLATFORM_WANDERERS) roleMap.set(r.id, applyRoleAlias(r, state.roleAliases));
+  for (const r of state.customWanderers || []) roleMap.set(r.id, applyRoleAlias(r, state.roleAliases));
+  for (const r of state.script.roles) roleMap.set(r.id, applyRoleAlias(r, state.roleAliases));
   const players = state.players;
   const count = players.length;
 
@@ -2318,11 +2318,12 @@ export const TownCircle: React.FC<Props> = ({
                 const otherTheme = HEARTH_SHADOW_THEMES[otherSlot];
                 const compPlayer = companionState.players.find((cp) => cp.id === p.id);
                 if (!compPlayer) return null;
-                const compRole = compPlayer.roleId
+                const compRoleRaw = compPlayer.roleId
                   ? (companionState.script.roles.find((r) => r.id === compPlayer.roleId) ||
                       companionState.customWanderers?.find((r) => r.id === compPlayer.roleId) ||
                       PLATFORM_WANDERERS.find((r) => r.id === compPlayer.roleId))
                   : undefined;
+                const compRole = compRoleRaw ? applyRoleAlias(compRoleRaw, companionState.roleAliases) : undefined;
                 const compVisible = Boolean(compRole && (showGrim || isYou || companionState.grimRevealed || compPlayer.roleRevealed));
                 const compRemCount = showGrim ? (compPlayer.reminders?.length || 0) : 0;
                 const compStatus = compPlayer.isDead
@@ -3062,7 +3063,7 @@ export const TownCircle: React.FC<Props> = ({
                     transform: 'translate(-50%, -50%)',
                     animationDelay: `${idx * 35 + 40}ms`,
                     zIndex: showAnyQuickBubble
-                      ? 26
+                      ? 39
                       : selected || isNominee || isNominator || isPickAnchor || isOnTheBlock
                         ? 14
                         : isSpeaking

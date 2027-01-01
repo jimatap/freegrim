@@ -5,6 +5,32 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-01
+### Added
+- **18 New Platform Wanderers**: Expanded the built-in platform Wanderer library from 6 to 24 roles available at every table, adding Pauper, Town Clerk, Duelist, Martyr, Pickpocket, Novice, Vicar, Magistrate, Governess, Medium, Roaster, Grave Robber, Carver, Misfit, Temptress, Trickster, Enforcer, and Familiar with full night-order reminders and icons.
+- **Quick Character Renaming & Account Aliases**: Added a **Quick Rename...** modal in the Storyteller menu and an inline rename button inside the Seat Modal so Storytellers can quickly rename script roles and platform Wanderers for the table and optionally save those custom aliases to their account (automatically applied on future tables they host without modifying underlying scripts).
+- **Dynamic Sitemap, Enhanced Robots & JSON-LD Structured Data**: Added server-generated `/sitemap.xml`, dynamic `/robots.txt` with `Sitemap:` and `Disallow: /game/`, and `WebSite` + `WebApplication` JSON-LD structured data on `/` (or `/join` when self-hosted) so search engines index all public routes and recognize the configured site name.
+- **Themed 404 Not Found Page & True HTTP 404 Status**: Added a candlelit `NotFoundPage` for unknown routes and disabled hosted-only paths, backed by real HTTP `404` responses and `noindex` headers instead of falling back to the landing page with HTTP `200`.
+- **Script Forge Provider Pinning & Model Badge**: Added optional `OPENROUTER_PROVIDER_ONLY` configuration so self-hosters can pin OpenRouter Script Forge requests to specific upstream providers (for example `Mistral`) with third-party fallbacks disabled, plus a subtle badge above the Script Forge chat composer showing which model is powering Script Forge.
+- **Script Editor Local Draft Persistence**: Automatically persist the active Script Editor draft, selected role, and recent Script Forge chat history in `localStorage` so refreshing the page preserves converted or in-progress scripts instead of reverting to the starter template.
+- **Visual Reminder Token Picker & Custom Builder in Script Editor**: Upgraded both per-role Reminder Tokens and script-level Statuses in the Script Editor with one-click prebuilt presets (Drunk, Poisoned, Protected, Dead, Marked, False Info, No Ability, Linked, plus custom script statuses), live circular token previews, a 16-icon picker, 8 color swatches, and ParlorSpec persistence (`reminderStyles`) carried straight into the in-game Grimoire token picker.
+
+### Changed
+- **Per-Route Metadata, Canonical Links & Homepage SEO Copy**: Injected route-specific `<title>`, `<meta name="description">`, Open Graph/Twitter tags, `<link rel="canonical">`, and `noindex` tags (on `/admin`, `/game/*`, and 404s) server-side, synchronized `document.title` across client navigation, and updated the homepage title and hero copy to clearly describe the online social deduction tabletop and virtual Grimoire.
+- **Self-Hosted Root Redirect to `/join`**: When `SHOW_HOSTED_PAGES` is `false` (the open-source/self-hosted default), `/` now redirects directly to `/join` (preserving query parameters) on both the server (`302 Found`) and client, hides the Features tour links, and centers the sitemap and JSON-LD metadata on `/join`.
+- **Script Forge Conversion Progress Bar & Timeout**: Added a "Hold tight" status banner with an animated brass progress bar, stage labels, and elapsed timer inside the **Import from Another Platform** modal so users know full script conversion can take a couple minutes, and increased the backend conversion timeout to 3 minutes.
+- **Themed Wax Seal Checkboxes, Candlelit Brass Toggles & Number Steppers**: Styled all native `<input type="checkbox">` controls globally as circular Wax Seal stamps synced to the user's Vote Wax Seal color, converted on/off settings switches across `VoicePanel`, `AmbiencePopover`, and `StorytellerModals` to the unified Candlelit Brass Toggle (`.wt-toggle`), and replaced bare `<input type="number">` spinners in `ScriptEditorPage` and `MiniCharacterEditorModal` with a themed `<NumberStepper />` component.
+- **Patreon Membership, Secret Knock & Voice Relay Copy Polish**: Updated Patreon supporter phrasing across the UI to clear "requires a ($4/mo) Patreon membership" language, refined Secret Knock and spectator helper copy, added a **Copy Knock** button inside the unrevealed Secret Knock popover, and hid the **Lantern / Cloudveil** Voice Relay switcher when only one provider is configured.
+
+### Fixed
+- **Initial App Name & Web Manifest Branding**: Seeded the frontend's initial `appName` synchronously from `<meta property="og:site_name">` and served `/site.webmanifest` dynamically from `APP_NAME` so `document.title`, header branding, and the PWA manifest no longer briefly revert to `FreeGrim` on custom-branded deployments.
+- **Script Forge JSON Parsing for Mistral & Large Scripts**: Enabled OpenRouter `response_format: { "type": "json_object" }`, doubled the import token budget to 32768 tokens, added clean truncation detection (`finish_reason: "length"`), and hardened `parseForgeContent` to extract `{"reply", "script"}` envelopes from fenced or prose-wrapped responses.
+- **Deal Random Roles Duplicate Prevention & Seat Preservation**: Fixed **Deal Random Roles** (both Hearth and Shadow games) so it never assigns duplicate roles when a script has fewer unique roles than seated players and never overwrites already-assigned seats such as Wanderers or manually placed roles.
+- **Blurry Reminder Tokens, Hovered Player Pod Layering & Celestial Centering**: Removed `will-change: transform` from `.wt-rem-hover` and `.wt-seat-btn` for crisp hover zoom, raised hovered player pods and quick-chat bubbles to `z-index: 39` so portrait actions are never blocked by adjacent tokens, and added a base `transform: translate(-50%, -50%)` to `.wt-celestial-sun` and `.wt-celestial-moon` so the center watermark never jumps under reduced motion.
+
+### Removed
+- **Saved Script Accent Dots**: Removed the unlabeled colored accent dots next to saved scripts on the Host / Join screen to avoid looking like status indicators.
+
 ## [0.4.2] - 2027-01-01
 ### Fixed
 - **In-Game Mini Character Editor Layout & Styling**: Replaced non-existent Tailwind utility classes in `MiniCharacterEditorModal` with dedicated theme-aware CSS classes in `frontend/src/index.css` so the modal renders as a centered Parchment & Wax dialog with proper two-column layout, scrollable role list, live token preview, glyph picker, Custom Library drawer, and responsive mobile stacking, plus null-safe handling for optional role fields and Playwright E2E coverage (`frontend/e2e/mini-character-editor.spec.ts`).
@@ -15,15 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Hardened Secret Knocks & Rate Limiting**: Upgraded random Secret Knock generation to 4 cryptographically chosen 3-5 letter in-universe words from a 100-word list (`100^4 = 100,000,000` combinations, e.g., `ash-crow-bell-mist`), switched server-side verification to constant-time comparison, stopped keystroke-by-keystroke knock checks on the Join screen, and added sliding-window Secret Knock rate limiting (`5` failed attempts per `5` minutes per IP+room and `15` per `10` minutes per IP, returning `429 Too Many Requests` with `Retry-After`).
 
 ## [0.4.1] - 2027-01-01
-### Changed
-- **Portrait Hover Actions & Icon**: Moved the **Whisper** quick-action button to the upper-right of portraits and moved **Hide/Show Portrait & Camera** to the upper-left with an image-off icon (`ImageOff`) so it is visually distinct from the **Follow** eye icon.
-- **Storyteller Portrait Actions & Crown Placement**: Added upper-left **Hide/Show Portrait & Camera** and upper-right **Whisper** quick actions (plus `Enter`-key Whisper pill) to Storyteller portraits alongside **Follow** and **Private Chat**, and centered the Storyteller crown crest at the top of the portrait so it never overlaps corner actions.
-
-### Fixed
-- **Storyteller Pronouns Display & Sync**: Passed host pronouns when creating a table, fell back to saved account pronouns on WebSocket connect and Storyteller seat claims, and displayed Storyteller pronouns across single, multi-Storyteller, and compact card views when set.
-
-## [0.4.1]
-
 ### Changed
 - **Portrait Hover Actions & Icon**: Moved the **Whisper** quick-action button to the upper-right of portraits and moved **Hide/Show Portrait & Camera** to the upper-left with an image-off icon (`ImageOff`) so it is visually distinct from the **Follow** eye icon.
 - **Storyteller Portrait Actions & Crown Placement**: Added upper-left **Hide/Show Portrait & Camera** and upper-right **Whisper** quick actions (plus `Enter`-key Whisper pill) to Storyteller portraits alongside **Follow** and **Private Chat**, and centered the Storyteller crown crest at the top of the portrait so it never overlaps corner actions.

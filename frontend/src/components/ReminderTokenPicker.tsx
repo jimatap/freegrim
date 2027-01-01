@@ -57,17 +57,20 @@ export const ReminderTokenPicker: React.FC<Props> = ({
       label: string;
       role: Role;
       color: string;
+      iconKey: string;
       inPlay: boolean;
     }> = [];
     for (const r of roles) {
       if (!r.reminders || r.reminders.length === 0) continue;
-      const color = TEAM_RING_COLORS[r.team]?.rim || '#b88428';
+      const defaultColor = TEAM_RING_COLORS[r.team]?.rim || '#b88428';
       r.reminders.forEach((label, idx) => {
+        const customStyle = r.reminderStyles?.[label];
         items.push({
           key: `${r.id}:${idx}:${label}`,
           label,
           role: r,
-          color,
+          color: customStyle?.color || defaultColor,
+          iconKey: customStyle?.iconKey || r.iconKey,
           inPlay: inPlaySet.has(r.id),
         });
       });
@@ -222,7 +225,7 @@ export const ReminderTokenPicker: React.FC<Props> = ({
                   id: item.key,
                   label: item.label,
                   color: item.color,
-                  iconKey: item.role.iconKey,
+                  iconKey: item.iconKey,
                   roleId: item.role.id,
                 };
                 return (
@@ -241,7 +244,7 @@ export const ReminderTokenPicker: React.FC<Props> = ({
                         onAdd({
                           label: item.label,
                           color: item.color,
-                          iconKey: item.role.iconKey,
+                          iconKey: item.iconKey,
                           roleId: item.role.id,
                         })
                       }

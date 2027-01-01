@@ -13,7 +13,7 @@ const userProfileColumns = `
 	COALESCE(pointer_preference, 'storyteller'),
 	COALESCE(table_theme, 'parchment_wax'), COALESCE(token_art_style, 'woodcut'), COALESCE(avatar_url, ''),
 	COALESCE(wax_seal_color, 'crimson'), COALESCE(speaking_color, 'amber'),
-	COALESCE(nameplate_theme, 'none'), COALESCE(nameplate_style, 'halo'), table_visibility, keybinds,
+	COALESCE(nameplate_theme, 'none'), COALESCE(nameplate_style, 'halo'), table_visibility, keybinds, role_aliases,
 	COALESCE(compact_script_drawer, FALSE),
 	role, plan_tier, subscription_status,
 	COALESCE(email_verified, FALSE), (patreon_user_id IS NOT NULL), COALESCE(patreon_tier, 'none'), COALESCE(gratis_tier, 'none')
@@ -37,6 +37,7 @@ type userRow struct {
 	NameplateStyle     string
 	TableVisibilityRaw  []byte
 	KeybindsRaw         []byte
+	RoleAliasesRaw      []byte
 	CompactScriptDrawer bool
 	Role                string
 	PlanTier           string
@@ -54,7 +55,7 @@ func scanUserRow(row pgx.Row) (userRow, error) {
 		&u.PttKey, &u.NominationPointer, &u.PointerPreference,
 		&u.TableTheme, &u.TokenArtStyle, &u.AvatarURL,
 		&u.WaxSealColor, &u.SpeakingColor,
-		&u.NameplateTheme, &u.NameplateStyle, &u.TableVisibilityRaw, &u.KeybindsRaw,
+		&u.NameplateTheme, &u.NameplateStyle, &u.TableVisibilityRaw, &u.KeybindsRaw, &u.RoleAliasesRaw,
 		&u.CompactScriptDrawer,
 		&u.Role, &u.PlanTier, &u.SubscriptionStatus,
 		&u.EmailVerified, &u.PatreonLinked, &u.PatreonTier, &u.GratisTier,
@@ -91,6 +92,7 @@ func (u userRow) toUserResponse(viewAs string) userResponse {
 	resp.NameplateStyle = normalizeNameplateStyle(u.NameplateStyle)
 	resp.TableVisibility = parseTableVisibility(u.TableVisibilityRaw)
 	resp.Keybinds = parseKeybinds(u.KeybindsRaw)
+	resp.RoleAliases = ParseRoleAliases(u.RoleAliasesRaw)
 	resp.CompactScriptDrawer = u.CompactScriptDrawer
 	return resp
 }

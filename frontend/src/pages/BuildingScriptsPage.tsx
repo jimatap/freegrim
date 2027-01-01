@@ -229,7 +229,7 @@ export const BuildingScriptsPage: React.FC<Props> = ({ onBack, onOpenScriptEdito
             </li>
             <li style={{ display: 'flex', gap: '0.45rem', alignItems: 'flex-start' }}>
               <Check size={14} color="#c49852" style={{ marginTop: 3, flexShrink: 0 }} />
-              <span>Save directly to your account library with Supporter ($4/mo)</span>
+              <span>Save directly to your account library with a ($4/mo) Patreon membership</span>
             </li>
           </ul>
         </article>

@@ -73,6 +73,7 @@ type ActionMessage struct {
 	SecretKnock       string            `json:"secretKnock,omitempty"`
 	SecretKnockScope  string            `json:"secretKnockScope,omitempty"`
 	IsSecret          bool              `json:"isSecret,omitempty"`
+	RoleAliases       map[string]string `json:"roleAliases,omitempty"`
 }
 
 func (r *Room) HandleAction(c *Client, raw []byte) {

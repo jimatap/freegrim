@@ -1,8 +1,19 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api, type PublicAppConfig } from '../api/client';
 
+function readInitialAppName(): string {
+  if (typeof document !== 'undefined') {
+    const meta = document
+      .querySelector('meta[property="og:site_name"]')
+      ?.getAttribute('content')
+      ?.trim();
+    if (meta) return meta;
+  }
+  return 'FreeGrim';
+}
+
 const DEFAULT_APP_CONFIG: PublicAppConfig = {
-  appName: 'FreeGrim',
+  appName: readInitialAppName(),
   baseProjectName: 'FreeGrim',
   sourceUrl: 'https://github.com/jimatap/freegrim',
   copyrightHolder: 'Artist Point LLC',
@@ -22,10 +33,19 @@ const DEFAULT_APP_CONFIG: PublicAppConfig = {
   },
 };
 
-const AppConfigContext = createContext<PublicAppConfig>(DEFAULT_APP_CONFIG);
+interface AppConfigContextValue {
+  config: PublicAppConfig;
+  loaded: boolean;
+}
+
+const AppConfigContext = createContext<AppConfigContextValue>({
+  config: DEFAULT_APP_CONFIG,
+  loaded: false,
+});
 
 export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [config, setConfig] = useState<PublicAppConfig>(DEFAULT_APP_CONFIG);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -44,16 +64,15 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       })
       .catch(() => {
-        // Keep FreeGrim defaults if /api/config is unreachable.
+        // Keep defaults if /api/config is unreachable.
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
       });
     return () => {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    document.title = `${config.appName}: Gather the Circle. Keep Your Secrets.`;
-  }, [config.appName]);
 
   useEffect(() => {
     const websiteId = config.umamiWebsiteId?.trim();
@@ -68,9 +87,17 @@ export const AppConfigProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     document.head.appendChild(script);
   }, [config.umamiWebsiteId, config.umamiScriptUrl]);
 
-  return <AppConfigContext.Provider value={config}>{children}</AppConfigContext.Provider>;
+  return (
+    <AppConfigContext.Provider value={{ config, loaded }}>
+      {children}
+    </AppConfigContext.Provider>
+  );
 };
 
 export function useAppConfig(): PublicAppConfig {
-  return useContext(AppConfigContext);
+  return useContext(AppConfigContext).config;
+}
+
+export function useAppConfigLoaded(): boolean {
+  return useContext(AppConfigContext).loaded;
 }

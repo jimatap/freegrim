@@ -29,25 +29,31 @@ type StatusEffect struct {
 	Color       string `json:"color,omitempty"`
 }
 
+type ReminderStyle struct {
+	IconKey string `json:"iconKey,omitempty"`
+	Color   string `json:"color,omitempty"`
+}
+
 type Role struct {
-	ID                 string       `json:"id"`
-	Name               string       `json:"name"`
-	Team               string       `json:"team"`              // citizen | stranger | accomplice | fiend | wanderer | myth
-	Subtype            string       `json:"subtype,omitempty"` // for myth roles: "rule" | "variant"
-	Ability            string       `json:"ability"`
-	FirstNight         int          `json:"firstNight"`
-	FirstNightReminder string       `json:"firstNightReminder"`
-	FirstNightAction   *NightAction `json:"firstNightAction,omitempty"`
-	OtherNight         int          `json:"otherNight"`
-	OtherNightReminder string       `json:"otherNightReminder"`
-	OtherNightAction   *NightAction `json:"otherNightAction,omitempty"`
-	Reminders            []string          `json:"reminders"`
-	ReminderDescriptions map[string]string `json:"reminderDescriptions,omitempty"`
-	Setup                bool              `json:"setup"`
-	SetupModifiers       []SetupModifier   `json:"setupModifiers,omitempty"`
-	DisguiseTeams        []string          `json:"disguiseTeams,omitempty"`
-	IconKey              string            `json:"iconKey"`
-	ImageURL             string            `json:"imageUrl,omitempty"`
+	ID                   string                   `json:"id"`
+	Name                 string                   `json:"name"`
+	Team                 string                   `json:"team"`              // citizen | stranger | accomplice | fiend | wanderer | myth
+	Subtype              string                   `json:"subtype,omitempty"` // for myth roles: "rule" | "variant"
+	Ability              string                   `json:"ability"`
+	FirstNight           int                      `json:"firstNight"`
+	FirstNightReminder   string                   `json:"firstNightReminder"`
+	FirstNightAction     *NightAction             `json:"firstNightAction,omitempty"`
+	OtherNight           int                      `json:"otherNight"`
+	OtherNightReminder   string                   `json:"otherNightReminder"`
+	OtherNightAction     *NightAction             `json:"otherNightAction,omitempty"`
+	Reminders            []string                 `json:"reminders"`
+	ReminderDescriptions map[string]string        `json:"reminderDescriptions,omitempty"`
+	ReminderStyles       map[string]ReminderStyle `json:"reminderStyles,omitempty"`
+	Setup                bool                     `json:"setup"`
+	SetupModifiers       []SetupModifier          `json:"setupModifiers,omitempty"`
+	DisguiseTeams        []string                 `json:"disguiseTeams,omitempty"`
+	IconKey              string                   `json:"iconKey"`
+	ImageURL             string                   `json:"imageUrl,omitempty"`
 }
 
 // EffectiveDisguiseTeams returns the teams a role believes it belongs to when dealt

@@ -147,7 +147,7 @@ test.describe('Script Editor, Engraved Icons & AI Script Forge', () => {
     await page.locator('header').getByRole('button', { name: /Menu/i }).click();
     await page.locator('header').getByRole('menuitem', { name: /Script Editor/i }).click();
     await expect(page.getByText('Subscriber Feature')).toBeVisible();
-    await expect(page.getByText(/Supporter \(\$4\/mo\)/i)).toBeVisible();
+    await expect(page.getByText(/\(\$4\/mo\) Patreon membership/i)).toBeVisible();
     await expect(page.getByPlaceholder(/Ask Script Forge/i)).toHaveCount(0);
   });
 

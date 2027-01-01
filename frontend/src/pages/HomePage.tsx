@@ -991,7 +991,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
           {!user || user.isGuest ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', flex: 1, justifyContent: 'space-between' }}>
               <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Hosting requires a signed-in <strong>Supporter ($4/mo)</strong> Patreon membership.
+                Hosting requires a <strong>($4/mo) Patreon membership</strong>.
                 You can still create a free Player account to join any table and connect Patreon anytime later.
               </p>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -1018,8 +1018,8 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', flex: 1, justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  Your account is currently on the <strong>Free Player</strong> tier.
-                  Join the <strong>Supporter ($4/mo)</strong> tier on Patreon to host tables, save scripts, and unlock all cosmetic perks.
+                  Hosting requires a <strong>($4/mo) Patreon membership</strong>.
+                  Connect Patreon to host tables, save scripts, and unlock all cosmetic perks.
                 </p>
                 {user.patreonLinked && (
                   <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
@@ -1189,14 +1189,6 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                                 {sc.difficulty ? `${sc.difficulty} • ` : ''}{sc.roleCount} roles
                               </div>
                             </div>
-                            <span
-                              style={{
-                                width: 10,
-                                height: 10,
-                                borderRadius: '999px',
-                                background: sc.accentColor || '#c49852',
-                              }}
-                            />
                           </button>
                           {onOpenScriptEditor && (
                             <button
@@ -1306,7 +1298,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                   </div>
                 )}
                 <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
-                  Copy Invite embeds the Secret Knock in a one-click link and strips it from the address bar on load.
+                  Copy Invite embeds the Secret Knock in a one-click link and helps keep your stream from experiencing unwanted tavern drop-ins.
                 </div>
               </div>
 
@@ -1466,7 +1458,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
             )}
 
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              Everyone enters as a spectator with no account required. Claim a seat at the table to play, or watch from the sidelines.
+              Everyone enters as a spectator with no account required. Claim a seat at the table to play, or watch from the second floor as a spectator.
             </div>
           </div>
 

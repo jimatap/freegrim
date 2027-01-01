@@ -24,8 +24,8 @@ const (
 	maxForgeImportSourceChars  = 120000
 	maxForgeImportNotesChars   = 1000
 	forgeRequestTimeout        = 45 * time.Second
-	forgeImportTimeout         = 90 * time.Second
-	forgeImportMaxTokens       = 16384
+	forgeImportTimeout         = 180 * time.Second
+	forgeImportMaxTokens       = 32768
 	maxForgeRequestsPerWindow  = 20
 	forgeRateWindow            = 10 * time.Minute
 )
@@ -74,10 +74,11 @@ var validTeams = map[string]bool{
 }
 
 type ScriptForgeConfig struct {
-	APIKey      string
-	Model       string
-	BaseURL     string
-	FrontendURL string
+	APIKey       string
+	Model        string
+	BaseURL      string
+	FrontendURL  string
+	ProviderOnly string
 }
 
 type ScriptForgeMessage struct {
@@ -103,11 +104,26 @@ type ScriptForgeResponse struct {
 }
 
 type ScriptForge struct {
-	cfg    ScriptForgeConfig
-	client *http.Client
+	cfg          ScriptForgeConfig
+	providerOnly []string
+	client       *http.Client
 
 	mu       sync.Mutex
 	requests map[string][]time.Time
+}
+
+func parseProviderList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func NewScriptForge(cfg ScriptForgeConfig) *ScriptForge {
@@ -119,7 +135,8 @@ func NewScriptForge(cfg ScriptForgeConfig) *ScriptForge {
 		cfg.Model = defaultOpenRouterModel
 	}
 	return &ScriptForge{
-		cfg: cfg,
+		cfg:          cfg,
+		providerOnly: parseProviderList(cfg.ProviderOnly),
 		client: &http.Client{
 			Timeout: forgeImportTimeout,
 		},
@@ -162,16 +179,28 @@ type openRouterMessage struct {
 	Content string `json:"content"`
 }
 
+type openRouterProvider struct {
+	Only           []string `json:"only,omitempty"`
+	AllowFallbacks bool     `json:"allow_fallbacks"`
+}
+
+type openRouterResponseFormat struct {
+	Type string `json:"type"`
+}
+
 type openRouterRequest struct {
-	Model       string              `json:"model"`
-	Messages    []openRouterMessage `json:"messages"`
-	MaxTokens   int                 `json:"max_tokens"`
-	Temperature float64             `json:"temperature"`
+	Model          string                    `json:"model"`
+	Messages       []openRouterMessage       `json:"messages"`
+	MaxTokens      int                       `json:"max_tokens"`
+	Temperature    float64                   `json:"temperature"`
+	ResponseFormat *openRouterResponseFormat `json:"response_format,omitempty"`
+	Provider       *openRouterProvider       `json:"provider,omitempty"`
 }
 
 type openRouterResponse struct {
 	Choices []struct {
-		Message struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
 			Content string `json:"content"`
 		} `json:"message"`
 	} `json:"choices"`
@@ -415,12 +444,20 @@ func (f *ScriptForge) sendCompletion(ctx context.Context, orMessages []openRoute
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	payload, err := json.Marshal(openRouterRequest{
-		Model:       f.Model(),
-		Messages:    orMessages,
-		MaxTokens:   maxTokens,
-		Temperature: temperature,
-	})
+	reqBody := openRouterRequest{
+		Model:          f.Model(),
+		Messages:       orMessages,
+		MaxTokens:      maxTokens,
+		Temperature:    temperature,
+		ResponseFormat: &openRouterResponseFormat{Type: "json_object"},
+	}
+	if len(f.providerOnly) > 0 {
+		reqBody.Provider = &openRouterProvider{
+			Only:           f.providerOnly,
+			AllowFallbacks: false,
+		}
+	}
+	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return ScriptForgeResponse{}, ErrScriptForgeUpstream
 	}
@@ -462,7 +499,12 @@ func (f *ScriptForge) sendCompletion(ctx context.Context, orMessages []openRoute
 		return ScriptForgeResponse{}, fmt.Errorf("%w: empty Script Forge response", ErrScriptForgeUpstream)
 	}
 
-	reply, script := parseForgeContent(parsed.Choices[0].Message.Content)
+	rawContent := parsed.Choices[0].Message.Content
+	finishReason := strings.ToLower(strings.TrimSpace(parsed.Choices[0].FinishReason))
+	reply, script := parseForgeContent(rawContent)
+	if script == nil && finishReason == "length" && looksLikeTruncatedJSON(rawContent) {
+		return ScriptForgeResponse{}, fmt.Errorf("%w: the response was cut off before finishing the script. Try again or split into a smaller script", ErrScriptForgeUpstream)
+	}
 	return ScriptForgeResponse{
 		Reply:  reply,
 		Script: script,
@@ -475,23 +517,33 @@ type forgeEnvelope struct {
 	Script json.RawMessage `json:"script"`
 }
 
+func tryParseForgeEnvelope(raw string) (string, *Script, bool) {
+	var env forgeEnvelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		return "", nil, false
+	}
+	if strings.TrimSpace(env.Reply) == "" && len(env.Script) == 0 {
+		return "", nil, false
+	}
+	reply := strings.TrimSpace(env.Reply)
+	var scPtr *Script
+	if len(env.Script) > 0 && string(bytes.TrimSpace(env.Script)) != "null" {
+		if sc, ok := sanitizeGeneratedScript(env.Script); ok {
+			scPtr = &sc
+		}
+	}
+	if reply == "" && scPtr != nil {
+		reply = fmt.Sprintf("Drafted \"%s\" with %d roles. Click Apply to Editor to load it.", scPtr.Name, len(scPtr.Roles))
+	}
+	return reply, scPtr, true
+}
+
 func parseForgeContent(raw string) (string, *Script) {
 	trimmed := strings.TrimSpace(raw)
 	candidate := stripCodeFence(trimmed)
 
 	// 1. Preferred structured JSON envelope: {"reply": "...", "script": {...}|null}
-	var env forgeEnvelope
-	if err := json.Unmarshal([]byte(candidate), &env); err == nil && (strings.TrimSpace(env.Reply) != "" || len(env.Script) > 0) {
-		reply := strings.TrimSpace(env.Reply)
-		var scPtr *Script
-		if len(env.Script) > 0 && string(bytes.TrimSpace(env.Script)) != "null" {
-			if sc, ok := sanitizeGeneratedScript(env.Script); ok {
-				scPtr = &sc
-			}
-		}
-		if reply == "" && scPtr != nil {
-			reply = fmt.Sprintf("Drafted \"%s\" with %d roles. Click Apply to Editor to load it.", scPtr.Name, len(scPtr.Roles))
-		}
+	if reply, scPtr, ok := tryParseForgeEnvelope(candidate); ok {
 		return reply, scPtr
 	}
 
@@ -502,8 +554,14 @@ func parseForgeContent(raw string) (string, *Script) {
 		}
 	}
 
-	// 3. Fallback: prose with an embedded ```json ... ``` fenced block
+	// 3. Fallback: prose with an embedded ```json ... ``` fenced block (envelope or raw script)
 	if block, prose, found := extractFencedJSON(trimmed); found {
+		if reply, scPtr, ok := tryParseForgeEnvelope(block); ok {
+			if reply == "" && prose != "" {
+				reply = prose
+			}
+			return reply, scPtr
+		}
 		if sc, ok := sanitizeGeneratedScript([]byte(block)); ok {
 			if prose == "" {
 				prose = fmt.Sprintf("Drafted \"%s\" with %d roles. Click Apply to Editor to load it.", sc.Name, len(sc.Roles))
@@ -512,7 +570,72 @@ func parseForgeContent(raw string) (string, *Script) {
 		}
 	}
 
+	// 4. Fallback: model omitted outer braces around "reply": ..., "script": {...}
+	if strings.HasPrefix(candidate, `"reply"`) {
+		wrapped := "{" + candidate + "}"
+		if reply, scPtr, ok := tryParseForgeEnvelope(wrapped); ok {
+			return reply, scPtr
+		}
+		if reply, scPtr, ok := tryParseForgeEnvelope("{" + candidate); ok {
+			return reply, scPtr
+		}
+	}
+
+	// 5. Fallback: outermost balanced JSON object surrounded by prose (unfenced)
+	if obj, ok := extractOutermostJSONObject(candidate); ok {
+		if reply, scPtr, ok := tryParseForgeEnvelope(obj); ok {
+			return reply, scPtr
+		}
+		if sc, ok := sanitizeGeneratedScript([]byte(obj)); ok {
+			return fmt.Sprintf("Drafted \"%s\" with %d roles. Click Apply to Editor to load it.", sc.Name, len(sc.Roles)), &sc
+		}
+	}
+
 	return trimmed, nil
+}
+
+func looksLikeTruncatedJSON(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	return strings.Contains(trimmed, `"script"`) || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "```")
+}
+
+func extractOutermostJSONObject(s string) (string, bool) {
+	start := strings.IndexByte(s, '{')
+	if start == -1 {
+		return "", false
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(s); i++ {
+		ch := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[start : i+1]), true
+			}
+		}
+	}
+	return "", false
 }
 
 func sanitizeGeneratedScript(raw []byte) (Script, bool) {

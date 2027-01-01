@@ -1549,6 +1549,7 @@ func TestDealRandomRolesSetupModifiers(t *testing.T) {
 	}
 
 	// 3. 8-player game (base: 5c/1s/1a/1f) with Necromancer (-1 Stranger) -> 6c/0s/1a/1f.
+	r.State.Players = makePlayers(8)
 	r.State.Script.Roles[len(r.State.Script.Roles)-1] = scripts.Role{
 		ID: "necro", Name: "Necromancer", Team: "fiend", Setup: true, Ability: "Setup removes one Stranger.",
 	}
@@ -1564,6 +1565,90 @@ func TestDealRandomRolesSetupModifiers(t *testing.T) {
 	if counts["stranger"] != 0 || counts["citizen"] != 6 || counts["accomplice"] != 1 || counts["fiend"] != 1 {
 		t.Fatalf("8-player Necromancer game expected 6c/0s/1a/1f, got %+v", counts)
 	}
+}
+
+func TestDealRandomRolesNoDuplicatesAndPreservesAssigned(t *testing.T) {
+	makePlayers := func(n int) []*Player {
+		ps := make([]*Player, n)
+		for i := 0; i < n; i++ {
+			ps[i] = &Player{ID: fmt.Sprintf("p%d", i+1), Name: fmt.Sprintf("Player %d", i+1), Seat: i, HasGhostVote: true}
+		}
+		return ps
+	}
+
+	sixRoles := []scripts.Role{
+		{ID: "c1", Name: "C1", Team: "citizen"},
+		{ID: "c2", Name: "C2", Team: "citizen"},
+		{ID: "c3", Name: "C3", Team: "citizen"},
+		{ID: "s1", Name: "S1", Team: "stranger"},
+		{ID: "a1", Name: "A1", Team: "accomplice"},
+		{ID: "f1", Name: "F1", Team: "fiend"},
+	}
+
+	t.Run("15 players on 6-role script never duplicates roles", func(t *testing.T) {
+		r := newTestRoomWithPlayers()
+		st := &Client{ID: "st-1", Name: "Storyteller", IsStoryteller: true}
+		r.State.Players = makePlayers(15)
+		r.State.Script = scripts.Script{ID: "small", Name: "Small Script", Roles: sixRoles}
+
+		sendAction(r, st, ActionMessage{Type: "deal_random_roles"})
+
+		seen := map[string]int{}
+		assigned := 0
+		unassigned := 0
+		for _, p := range r.State.Players {
+			if p.RoleID == "" {
+				unassigned++
+				continue
+			}
+			assigned++
+			seen[p.RoleID]++
+			if seen[p.RoleID] > 1 {
+				t.Fatalf("duplicate role %q assigned when dealing 15 players on 6-role script", p.RoleID)
+			}
+		}
+		if assigned != 6 || unassigned != 9 {
+			t.Fatalf("expected 6 assigned and 9 unassigned seats, got assigned=%d unassigned=%d", assigned, unassigned)
+		}
+	})
+
+	t.Run("preserves pre-assigned Wanderer and core role", func(t *testing.T) {
+		r := newTestRoomWithPlayers()
+		st := &Client{ID: "st-1", Name: "Storyteller", IsStoryteller: true}
+		r.State.Players = makePlayers(7)
+		wandererRole := scripts.Role{ID: "trav_guide", Name: "Guide", Team: "wanderer"}
+		r.State.Script = scripts.Script{
+			ID:    "preserve",
+			Name:  "Preserve Script",
+			Roles: append(append([]scripts.Role{}, sixRoles...), wandererRole),
+		}
+		// Pre-assign Seat 0 as Wanderer and Seat 1 as Fiend.
+		r.State.Players[0].RoleID = "trav_guide"
+		r.State.Players[0].RoleRevealed = true
+		r.State.Players[0].Alignment = "good"
+		r.State.Players[0].Reminders = []ReminderToken{{ID: "rem-1", Label: "Marked", Color: "#b88428"}}
+
+		r.State.Players[1].RoleID = "f1"
+
+		sendAction(r, st, ActionMessage{Type: "deal_random_roles"})
+
+		if r.State.Players[0].RoleID != "trav_guide" || !r.State.Players[0].RoleRevealed || r.State.Players[0].Alignment != "good" || len(r.State.Players[0].Reminders) != 1 {
+			t.Fatalf("expected pre-assigned Wanderer to remain intact, got %+v", r.State.Players[0])
+		}
+		if r.State.Players[1].RoleID != "f1" {
+			t.Fatalf("expected pre-assigned Fiend f1 to remain intact, got %q", r.State.Players[1].RoleID)
+		}
+		seen := map[string]int{}
+		for _, p := range r.State.Players {
+			if p.RoleID == "" {
+				t.Fatalf("expected all 7 seats to have unique roles, seat %d is empty", p.Seat)
+			}
+			seen[p.RoleID]++
+			if seen[p.RoleID] > 1 {
+				t.Fatalf("duplicate role %q assigned across seats", p.RoleID)
+			}
+		}
+	})
 }
 
 func TestDisguisedRolesPrivacyAndSelection(t *testing.T) {

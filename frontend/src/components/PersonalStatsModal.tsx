@@ -159,7 +159,7 @@ export const PersonalStatsModal: React.FC<Props> = ({ open, hasPro, onClose }) =
               Supporter Perk
             </div>
             <p className="serif-body" style={{ margin: 0, fontSize: '0.94rem', color: 'var(--text-secondary)', maxWidth: '420px', lineHeight: 1.45 }}>
-              Personal win/loss statistics by alignment and role unlock with the <strong>Supporter ($4/mo)</strong> Patreon tier.
+              Personal win/loss statistics by alignment and role require a <strong>($4/mo) Patreon membership</strong>.
             </p>
             <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)', maxWidth: '400px', lineHeight: 1.4 }}>
               Games you finish while signed in are recorded automatically, so your history will be waiting as soon as you connect Patreon.
