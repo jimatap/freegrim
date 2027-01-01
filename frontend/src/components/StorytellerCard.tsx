@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, ChevronDown, ChevronUp, Crown, Eye, Headphones, MessageSquare, UserMinus, Volume2, X } from 'lucide-react';
+import { Bell, BellRing, ChevronDown, ChevronUp, Crown, Eye, Headphones, ImageOff, MessageCircle, MessageSquare, UserMinus, Volume2, X } from 'lucide-react';
 import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import type { CoStoryteller, NameplateStyleId, NameplateThemeId, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
 import { getNameplateTheme, getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
@@ -46,6 +46,8 @@ interface Props {
   onInviteToPrivateChat?: (targetId: string) => void;
   followedTargetId?: string | null;
   onToggleFollow?: (targetId: string) => void;
+  hiddenPortraitIds?: Set<string>;
+  onToggleHidePortrait?: (targetId: string) => void;
   quickChatBubblesOpen?: boolean;
   canManageCoHost?: boolean;
   pings: StorytellerPing[];
@@ -116,6 +118,8 @@ export const StorytellerCard: React.FC<Props> = ({
   onInviteToPrivateChat,
   followedTargetId = null,
   onToggleFollow,
+  hiddenPortraitIds,
+  onToggleHidePortrait,
   quickChatBubblesOpen = false,
   canManageCoHost = false,
   pings,
@@ -217,6 +221,8 @@ export const StorytellerCard: React.FC<Props> = ({
     connectionQuality?: ParticipantConnectionQuality;
     awayVoiceRoom?: string;
     isSelf: boolean;
+    isVacant?: boolean;
+    hiddenOverride?: boolean;
     mirrored: boolean;
     size: number;
   }) => {
@@ -251,6 +257,7 @@ export const StorytellerCard: React.FC<Props> = ({
     const canInviteSt = Boolean(
       opts.id &&
         !opts.isSelf &&
+        !opts.isVacant &&
         !isSpectator &&
         !isAwayInVoice &&
         onInviteToPrivateChat &&
@@ -259,19 +266,40 @@ export const StorytellerCard: React.FC<Props> = ({
     const canFollowSt = Boolean(
       opts.id &&
         !opts.isSelf &&
+        !opts.isVacant &&
         onToggleFollow &&
         (isStoryteller || (isSpectator && canSeeGrim))
     );
+    const canHidePortraitSt = Boolean(
+      opts.id &&
+        !opts.isSelf &&
+        !opts.isVacant &&
+        onToggleHidePortrait
+    );
+    const isPortraitHidden = Boolean(
+      opts.hiddenOverride || (opts.id && hiddenPortraitIds?.has(opts.id))
+    );
+    const canWhisperSt = Boolean(
+      opts.id &&
+        !opts.isSelf &&
+        !opts.isVacant &&
+        onDmSpecificStoryteller
+    );
     const isFollowedSt = Boolean(canFollowSt && opts.id && followedTargetId === opts.id);
-    const showStEnterPills = Boolean(quickChatBubblesOpen && (canInviteSt || canFollowSt));
+    const showStEnterPills = Boolean(
+      quickChatBubblesOpen && (canWhisperSt || canInviteSt || canFollowSt)
+    );
+    const cornerBtnSize = opts.size <= 52 ? 20 : 24;
+    const cornerIconSize = opts.size <= 52 ? 10 : 12;
+    const cornerOffset = opts.size <= 52 ? -6 : -3;
     return (
-    <div className="wt-st-avatar-wrap" style={{ position: 'relative', flexShrink: 0 }}>
+    <div className="wt-st-avatar-wrap" style={{ position: 'relative', flexShrink: 0, marginTop: '3px' }}>
       {showStEnterPills && opts.id && (
         <div
           className="wt-tab-content"
           style={{
             position: 'absolute',
-            bottom: 'calc(100% + 6px)',
+            bottom: 'calc(100% + 10px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 14,
@@ -280,6 +308,35 @@ export const StorytellerCard: React.FC<Props> = ({
             gap: '0.24rem',
           }}
         >
+          {canWhisperSt && (
+            <button
+              type="button"
+              data-testid="st-whisper-bubble"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDmSpecificStoryteller?.(opts.id!);
+              }}
+              title={`Whisper ${opts.name}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.22rem',
+                padding: '0.18rem 0.48rem',
+                borderRadius: '999px',
+                background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                border: '1.5px solid #f5dfa4',
+                color: '#fff8ea',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75), 0 0 10px rgba(230, 194, 120, 0.45)',
+              }}
+            >
+              <MessageCircle size={11} strokeWidth={2.4} />
+              <span>Whisper</span>
+            </button>
+          )}
           {canInviteSt && (
             <button
               type="button"
@@ -384,7 +441,11 @@ export const StorytellerCard: React.FC<Props> = ({
           } as React.CSSProperties
         }
       >
-        {opts.track ? (
+        {isPortraitHidden ? (
+          <span style={isAwayInVoice ? { opacity: 0.45 } : undefined}>
+            {getInitials(opts.name, 'ST')}
+          </span>
+        ) : opts.track ? (
           <VideoTile track={opts.track} mirrored={opts.mirrored} />
         ) : opts.avatarUrl ? (
           <AvatarImage
@@ -406,6 +467,86 @@ export const StorytellerCard: React.FC<Props> = ({
         )}
       </div>
 
+      {/* Hover Hide/Show Portrait & Camera button (upper-left of ST portrait, local per-viewer toggle) */}
+      {canHidePortraitSt && opts.id && (
+        <button
+          type="button"
+          className={isPortraitHidden ? undefined : 'wt-pod-hover-action'}
+          data-testid="st-hide-portrait-btn"
+          aria-label={
+            isPortraitHidden
+              ? `Show ${opts.name}'s portrait and camera`
+              : `Hide ${opts.name}'s portrait and camera`
+          }
+          title={
+            isPortraitHidden
+              ? `Portrait & camera hidden for ${opts.name} (click to show)`
+              : `Hide ${opts.name}'s portrait & camera (local only)`
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.blur();
+            onToggleHidePortrait?.(opts.id!);
+          }}
+          style={{
+            position: 'absolute',
+            top: cornerOffset,
+            left: cornerOffset,
+            width: cornerBtnSize,
+            height: cornerBtnSize,
+            borderRadius: '999px',
+            padding: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: isPortraitHidden
+              ? 'linear-gradient(180deg, #5d4b3a, #3a2d22)'
+              : 'linear-gradient(180deg, #3a3430, #221d1a)',
+            border: `1.5px solid ${isPortraitHidden ? '#e6c280' : '#b8a993'}`,
+            color: isPortraitHidden ? '#ffe8b8' : '#efe5d1',
+            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8)',
+            cursor: 'pointer',
+            zIndex: 10,
+          }}
+        >
+          <ImageOff size={cornerIconSize} strokeWidth={isPortraitHidden ? 2.4 : 2.2} />
+        </button>
+      )}
+
+      {/* Hover Whisper button (upper-right of ST portrait) */}
+      {canWhisperSt && !quickChatBubblesOpen && opts.id && (
+        <button
+          type="button"
+          className="wt-pod-hover-action"
+          data-testid="st-whisper-btn"
+          aria-label={`Whisper ${opts.name}`}
+          title={`Whisper ${opts.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.blur();
+            onDmSpecificStoryteller?.(opts.id!);
+          }}
+          style={{
+            position: 'absolute',
+            top: cornerOffset,
+            right: cornerOffset,
+            width: cornerBtnSize,
+            height: cornerBtnSize,
+            borderRadius: '999px',
+            padding: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: 'linear-gradient(180deg, #b88836, #7d571c)',
+            border: '1.5px solid #f5dfa4',
+            color: '#fff8ea',
+            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(230, 194, 120, 0.45)',
+            cursor: 'pointer',
+            zIndex: 10,
+          }}
+        >
+          <MessageCircle size={cornerIconSize} strokeWidth={2.4} />
+        </button>
+      )}
+
       {canInviteSt && !quickChatBubblesOpen && opts.id && (
         <button
           type="button"
@@ -420,10 +561,10 @@ export const StorytellerCard: React.FC<Props> = ({
           }}
           style={{
             position: 'absolute',
-            bottom: -2,
-            right: -2,
-            width: 24,
-            height: 24,
+            bottom: cornerOffset,
+            right: cornerOffset,
+            width: cornerBtnSize,
+            height: cornerBtnSize,
             borderRadius: '999px',
             padding: 0,
             display: 'grid',
@@ -436,7 +577,7 @@ export const StorytellerCard: React.FC<Props> = ({
             zIndex: 10,
           }}
         >
-          <Volume2 size={12} strokeWidth={2.4} />
+          <Volume2 size={cornerIconSize} strokeWidth={2.4} />
         </button>
       )}
 
@@ -454,10 +595,10 @@ export const StorytellerCard: React.FC<Props> = ({
           }}
           style={{
             position: 'absolute',
-            bottom: -2,
-            ...(canInviteSt ? { left: -2 } : { right: -2 }),
-            width: 24,
-            height: 24,
+            bottom: cornerOffset,
+            ...(canInviteSt ? { left: cornerOffset } : { right: cornerOffset }),
+            width: cornerBtnSize,
+            height: cornerBtnSize,
             borderRadius: '999px',
             padding: 0,
             display: 'grid',
@@ -474,7 +615,7 @@ export const StorytellerCard: React.FC<Props> = ({
             zIndex: 10,
           }}
         >
-          <Eye size={12} strokeWidth={2.4} />
+          <Eye size={cornerIconSize} strokeWidth={2.4} />
         </button>
       )}
 
@@ -583,20 +724,24 @@ export const StorytellerCard: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Wax-and-brass Storyteller crown crest */}
+      {/* Wax-and-brass Storyteller crown crest (top-center so all 4 corner portrait actions stay clear) */}
       <span
         className="wt-wax-seal"
+        data-testid="st-crown-crest"
         title={stTitle}
         style={{
           position: 'absolute',
-          top: -3,
-          right: -3,
+          top: opts.size <= 52 ? -8 : -9,
+          left: '50%',
+          transform: 'translateX(-50%)',
           width: opts.size <= 52 ? 16 : 22,
           height: opts.size <= 52 ? 16 : 22,
           borderRadius: '999px',
           display: 'grid',
           placeItems: 'center',
           border: '1.5px solid #f3d89c',
+          zIndex: 4,
+          pointerEvents: 'none',
         }}
       >
         <Crown size={opts.size <= 52 ? 8 : 11} color="#fff4df" strokeWidth={2.4} />
@@ -786,6 +931,8 @@ export const StorytellerCard: React.FC<Props> = ({
                 connectionQuality: featuredStoryteller.connectionQuality,
                 awayVoiceRoom: featuredStoryteller.voiceRoom,
                 isSelf: featuredStoryteller.isSelf,
+                isVacant: hostVacant && featuredStoryteller.isPrimary,
+                hiddenOverride: Boolean(hiddenPortraitIds?.has(featuredStoryteller.id)),
                 mirrored: featuredStoryteller.isSelf,
                 size: 46,
               })}
@@ -804,6 +951,22 @@ export const StorytellerCard: React.FC<Props> = ({
                 >
                   {featuredStoryteller.name}
                 </div>
+                {featuredStoryteller.pronouns && (
+                  <div
+                    data-testid="st-pronouns"
+                    style={{
+                      fontSize: '0.58rem',
+                      fontStyle: 'italic',
+                      color: '#cbb48a',
+                      lineHeight: 1.08,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {featuredStoryteller.pronouns}
+                  </div>
+                )}
                 <div
                   style={{
                     fontSize: '0.6rem',
@@ -936,6 +1099,7 @@ export const StorytellerCard: React.FC<Props> = ({
                     flexDirection: 'column',
                     alignItems: 'center',
                     gap: isCompactMulti ? '0.16rem' : '0.26rem',
+                    paddingTop: '4px',
                     minWidth: 0,
                     textAlign: 'center',
                   }}
@@ -981,6 +1145,7 @@ export const StorytellerCard: React.FC<Props> = ({
                     connectionQuality: st.connectionQuality,
                     awayVoiceRoom: st.voiceRoom,
                     isSelf: st.isSelf,
+                    isVacant: hostVacant && st.isPrimary,
                     mirrored: st.isSelf,
                     size: multiPortraitSize,
                   })}
@@ -1006,8 +1171,9 @@ export const StorytellerCard: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
-                  {st.pronouns && (
+                  {st.pronouns && !(hostVacant && st.isPrimary) && (
                     <div
+                      data-testid="st-pronouns"
                       style={{
                         fontSize: isCompactMulti ? '0.58rem' : '0.64rem',
                         fontStyle: 'italic',
@@ -1140,6 +1306,7 @@ export const StorytellerCard: React.FC<Props> = ({
               connectionQuality,
               awayVoiceRoom: hostVoiceRoom,
               isSelf: isPrimarySelf,
+              isVacant: hostVacant,
               mirrored: isStoryteller,
               size: portraitSize,
             })}
@@ -1198,8 +1365,9 @@ export const StorytellerCard: React.FC<Props> = ({
                   </span>
                 )}
               </div>
-              {hostPronouns && (
+              {!hostVacant && hostPronouns && (
                 <div
+                  data-testid="st-pronouns"
                   style={{
                     fontSize: '0.68rem',
                     fontStyle: 'italic',

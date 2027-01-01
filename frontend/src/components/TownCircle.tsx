@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Axe, BookOpen, Check, Coffee, Crown, DoorOpen, Eye, EyeOff, Feather, Flame, Hand, Headphones, MessageCircle, Moon, Pencil, Plus, Sparkles, Sun, Volume2, X } from 'lucide-react';
+import { Axe, BookOpen, Check, Coffee, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, ImageOff, MessageCircle, Moon, Pencil, Plus, Sparkles, Sun, Volume2, X } from 'lucide-react';
 import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '../themes';
@@ -83,6 +83,8 @@ interface Props {
   quickChatBubblesOpen?: boolean;
   onInviteToPrivateChat?: (targetId: string) => void;
   onToggleFollow?: (targetId: string) => void;
+  hiddenPortraitIds?: Set<string>;
+  onToggleHidePortrait?: (targetId: string) => void;
   showBaseCounts?: boolean;
   onToggleBaseCounts?: () => void;
   activeChatPeerIds?: Set<string>;
@@ -537,6 +539,8 @@ export const TownCircle: React.FC<Props> = ({
   quickChatBubblesOpen = false,
   onInviteToPrivateChat,
   onToggleFollow,
+  hiddenPortraitIds: hiddenPortraitIdsProp,
+  onToggleHidePortrait: onToggleHidePortraitProp,
   showBaseCounts = false,
   onToggleBaseCounts,
   activeChatPeerIds,
@@ -566,7 +570,7 @@ export const TownCircle: React.FC<Props> = ({
   const circleRef = useRef<HTMLDivElement | null>(null);
   const [circleSize, setCircleSize] = useState<number>(680);
   const [dragState, setDragState] = useState<SeatDragState | null>(null);
-  const [hiddenPortraitIds, setHiddenPortraitIds] = useState<Set<string>>(() => {
+  const [localHiddenPortraitIds, setLocalHiddenPortraitIds] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(`wt_hidden_portraits_${state.code.toUpperCase()}`);
       if (!raw) return new Set();
@@ -576,8 +580,13 @@ export const TownCircle: React.FC<Props> = ({
       return new Set();
     }
   });
+  const hiddenPortraitIds = hiddenPortraitIdsProp ?? localHiddenPortraitIds;
   const toggleHidePortrait = (playerId: string) => {
-    setHiddenPortraitIds((prev) => {
+    if (onToggleHidePortraitProp) {
+      onToggleHidePortraitProp(playerId);
+      return;
+    }
+    setLocalHiddenPortraitIds((prev) => {
       const next = new Set(prev);
       if (next.has(playerId)) next.delete(playerId);
       else next.add(playerId);
@@ -3672,7 +3681,7 @@ export const TownCircle: React.FC<Props> = ({
                     )}
                   </button>
 
-                  {/* Hover Hide/Show Portrait & Camera button (top-right of pod, local per-viewer toggle) */}
+                  {/* Hover Hide/Show Portrait & Camera button (upper-left of pod, local per-viewer toggle) */}
                   {!p.isEmpty && !isYou && (
                     <button
                       type="button"
@@ -3697,7 +3706,7 @@ export const TownCircle: React.FC<Props> = ({
                       style={{
                         position: 'absolute',
                         top: 2,
-                        right: 2,
+                        left: 2,
                         width: 24,
                         height: 24,
                         borderRadius: '999px',
@@ -3714,11 +3723,7 @@ export const TownCircle: React.FC<Props> = ({
                         zIndex: 12,
                       }}
                     >
-                      {hiddenPortraitIds.has(p.id) ? (
-                        <EyeOff size={12} strokeWidth={2.4} />
-                      ) : (
-                        <EyeOff size={12} strokeWidth={2.2} />
-                      )}
+                      <ImageOff size={12} strokeWidth={hiddenPortraitIds.has(p.id) ? 2.4 : 2.2} />
                     </button>
                   )}
 
@@ -3798,7 +3803,7 @@ export const TownCircle: React.FC<Props> = ({
                     </button>
                   )}
 
-                  {/* Hover Whisper text-chat button (top-left of pod; neighbors only for players, all seats for ST) */}
+                  {/* Hover Whisper text-chat button (upper-right of pod; neighbors only for players, all seats for ST) */}
                   {canQuickWhisper && !showWhisperBubble && (
                     <button
                       type="button"
@@ -3815,7 +3820,7 @@ export const TownCircle: React.FC<Props> = ({
                       style={{
                         position: 'absolute',
                         top: 2,
-                        left: 2,
+                        right: 2,
                         width: 24,
                         height: 24,
                         borderRadius: '999px',

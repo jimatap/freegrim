@@ -5,6 +5,23 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2027-01-01
+### Changed
+- **Portrait Hover Actions & Icon**: Moved the **Whisper** quick-action button to the upper-right of portraits and moved **Hide/Show Portrait & Camera** to the upper-left with an image-off icon (`ImageOff`) so it is visually distinct from the **Follow** eye icon.
+- **Storyteller Portrait Actions & Crown Placement**: Added upper-left **Hide/Show Portrait & Camera** and upper-right **Whisper** quick actions (plus `Enter`-key Whisper pill) to Storyteller portraits alongside **Follow** and **Private Chat**, and centered the Storyteller crown crest at the top of the portrait so it never overlaps corner actions.
+
+### Fixed
+- **Storyteller Pronouns Display & Sync**: Passed host pronouns when creating a table, fell back to saved account pronouns on WebSocket connect and Storyteller seat claims, and displayed Storyteller pronouns across single, multi-Storyteller, and compact card views when set.
+
+## [0.4.1]
+
+### Changed
+- **Portrait Hover Actions & Icon**: Moved the **Whisper** quick-action button to the upper-right of portraits and moved **Hide/Show Portrait & Camera** to the upper-left with an image-off icon (`ImageOff`) so it is visually distinct from the **Follow** eye icon.
+- **Storyteller Portrait Actions & Crown Placement**: Added upper-left **Hide/Show Portrait & Camera** and upper-right **Whisper** quick actions (plus `Enter`-key Whisper pill) to Storyteller portraits alongside **Follow** and **Private Chat**, and centered the Storyteller crown crest at the top of the portrait so it never overlaps corner actions.
+
+### Fixed
+- **Storyteller Pronouns Display & Sync**: Passed host pronouns when creating a table, fell back to saved account pronouns on WebSocket connect and Storyteller seat claims, and displayed Storyteller pronouns across single, multi-Storyteller, and compact card views when set.
+
 ## [0.4.0] - 2027-01-01
 
 ### Fixed

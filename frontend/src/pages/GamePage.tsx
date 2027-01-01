@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -232,7 +232,7 @@ export const GamePage: React.FC<Props> = ({
   } = useGameSocket({
     code,
     playerName,
-    playerPronouns: playerPronouns || '',
+    playerPronouns: playerPronouns || user?.pronouns || localStorage.getItem('wt_pronouns') || '',
     asHost,
     asSpectator: asSpectator || joinAsSpectatorOverride,
     coHostToken,
@@ -527,6 +527,37 @@ export const GamePage: React.FC<Props> = ({
       return {};
     }
   });
+  const [hiddenPortraitIds, setHiddenPortraitIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(`wt_hidden_portraits_${code.toUpperCase()}`);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((x): x is string => typeof x === 'string'))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleHidePortrait = useCallback(
+    (targetId: string) => {
+      setHiddenPortraitIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(targetId)) next.delete(targetId);
+        else next.add(targetId);
+        try {
+          localStorage.setItem(
+            `wt_hidden_portraits_${code.toUpperCase()}`,
+            JSON.stringify(Array.from(next))
+          );
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [code]
+  );
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreadSpecCount, setUnreadSpecCount] = useState(0);
   const seenWhisperIdsRef = useRef<Set<string> | null>(null);
@@ -2413,6 +2444,8 @@ export const GamePage: React.FC<Props> = ({
     onToggleFollow: canFollowAnyTarget
       ? (targetId: string) => handleFollowPlayer(followedPlayerId === targetId ? null : targetId)
       : undefined,
+    hiddenPortraitIds,
+    onToggleHidePortrait: toggleHidePortrait,
     quickChatBubblesOpen: neighborWhisperBubblesOpen,
     canManageCoHost: isPrimaryHost,
     pings: state.storytellerPings || [],
@@ -5086,6 +5119,8 @@ export const GamePage: React.FC<Props> = ({
                 ? (targetId) => handleFollowPlayer(followedPlayerId === targetId ? null : targetId)
                 : undefined
             }
+            hiddenPortraitIds={hiddenPortraitIds}
+            onToggleHidePortrait={toggleHidePortrait}
             showBaseCounts={showBaseCounts}
             onToggleBaseCounts={() => setShowBaseCounts((v) => !v)}
             activeChatPeerIds={activeChatPeerIds}

@@ -445,7 +445,7 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
       if (cleanedKnock) {
         saveStoredSecretKnock(res.code, cleanedKnock);
       }
-      onEnterGame(res.code, hostName, true, res.hostId);
+      onEnterGame(res.code, hostName, true, res.hostId, pronouns.trim() || user?.pronouns?.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create game');
     } finally {

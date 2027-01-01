@@ -200,7 +200,11 @@ func (h *Handler) ServeWS(c *gin.Context) {
 	clientNameplateStyle := "halo"
 	clientSupporterTier := ""
 	if !claims.IsGuest {
-		clientAvatar, clientWaxSeal, clientSpeakingColor, clientNameplateTheme, clientNameplateStyle, clientSupporterTier = h.hub.GetUserCosmetics(c.Request.Context(), claims.UserID, claims)
+		var dbPronouns string
+		clientAvatar, clientWaxSeal, clientSpeakingColor, clientNameplateTheme, clientNameplateStyle, clientSupporterTier, dbPronouns = h.hub.GetUserCosmetics(c.Request.Context(), claims.UserID, claims)
+		if clientPronouns == "" && dbPronouns != "" {
+			clientPronouns = dbPronouns
+		}
 	} else {
 		clientAvatar = gameroom.NormalizeBaseAvatarURL(c.Query("avatarUrl"))
 		clientNameplateTheme = gameroom.NormalizeNameplateTheme(c.Query("nameplateTheme"))

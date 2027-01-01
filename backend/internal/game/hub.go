@@ -401,33 +401,38 @@ func (h *Hub) GetRoom(ctx context.Context, code string) (*Room, bool) {
 // GetUserCosmetics returns a signed-in user's profile cosmetics
 // (supporter-gated portrait, wax seal color, speaking glow color, supporter tier badge,
 // plus free nameplate theme and style).
-func (h *Hub) GetUserCosmetics(ctx context.Context, userID string, claims ...*auth.Claims) (avatarURL, waxSealColor, speakingColor, nameplateTheme, nameplateStyle, supporterTier string) {
+func (h *Hub) GetUserCosmetics(ctx context.Context, userID string, claims ...*auth.Claims) (avatarURL, waxSealColor, speakingColor, nameplateTheme, nameplateStyle, supporterTier, pronouns string) {
 	if h.pool == nil || strings.TrimSpace(userID) == "" {
-		return "", "crimson", "amber", "none", "halo", ""
+		return "", "crimson", "amber", "none", "halo", "", ""
 	}
 	var activeClaims *auth.Claims
 	if len(claims) > 0 {
 		activeClaims = claims[0]
 	}
-	var av, wax, spk, npTheme, npStyle, role, patreonTier, gratisTier string
+	var av, wax, spk, npTheme, npStyle, role, patreonTier, gratisTier, dbPronouns string
 	err := h.pool.QueryRow(ctx, `
 		SELECT COALESCE(avatar_url, ''), COALESCE(wax_seal_color, 'crimson'),
 		       COALESCE(speaking_color, 'amber'),
 		       COALESCE(nameplate_theme, 'none'), COALESCE(nameplate_style, 'halo'),
-		       role, COALESCE(patreon_tier, 'none'), COALESCE(gratis_tier, 'none')
+		       role, COALESCE(patreon_tier, 'none'), COALESCE(gratis_tier, 'none'),
+		       COALESCE(pronouns, '')
 		FROM users WHERE id = $1
-	`, userID).Scan(&av, &wax, &spk, &npTheme, &npStyle, &role, &patreonTier, &gratisTier)
+	`, userID).Scan(&av, &wax, &spk, &npTheme, &npStyle, &role, &patreonTier, &gratisTier, &dbPronouns)
 	if err != nil {
-		return "", "crimson", "amber", "none", "halo", ""
+		return "", "crimson", "amber", "none", "halo", "", ""
+	}
+	cleanPronouns := strings.TrimSpace(dbPronouns)
+	if len(cleanPronouns) > 32 {
+		cleanPronouns = cleanPronouns[:32]
 	}
 	cleanNPTheme := room.NormalizeNameplateTheme(npTheme)
 	cleanNPStyle := room.NormalizeNameplateStyle(npStyle)
 	eff, _, hasPro := auth.EffectiveTierForClaims(activeClaims, role, patreonTier, gratisTier)
 	cleanAvatar := auth.NormalizeAvatarURL(av, hasPro)
 	if !hasPro {
-		return cleanAvatar, "crimson", "amber", cleanNPTheme, cleanNPStyle, ""
+		return cleanAvatar, "crimson", "amber", cleanNPTheme, cleanNPStyle, "", cleanPronouns
 	}
-	return cleanAvatar, room.NormalizeWaxSealColor(wax), room.NormalizeSpeakingColor(spk), cleanNPTheme, cleanNPStyle, eff
+	return cleanAvatar, room.NormalizeWaxSealColor(wax), room.NormalizeSpeakingColor(spk), cleanNPTheme, cleanNPStyle, eff, cleanPronouns
 }
 
 // ApplyUserProfileUpdate propagates a user's updated preferences (display name,
