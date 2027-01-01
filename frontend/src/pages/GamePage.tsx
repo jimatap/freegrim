@@ -219,6 +219,11 @@ export const GamePage: React.FC<Props> = ({
   const [showSecretKnockModal, setShowSecretKnockModal] = useState<boolean>(false);
   const [stKnockDraft, setStKnockDraft] = useState<string>('');
   const [stKnockScopeDraft, setStKnockScopeDraft] = useState<'all' | 'players'>('all');
+  const [seatKnockModal, setSeatKnockModal] = useState<
+    { mode: 'claim_seat'; targetId: string; seatNumber: number } | { mode: 'take_seat' } | null
+  >(null);
+  const [seatKnockInput, setSeatKnockInput] = useState<string>('');
+  const [seatKnockError, setSeatKnockError] = useState<string>('');
 
   const {
     state,
@@ -244,6 +249,9 @@ export const GamePage: React.FC<Props> = ({
     playerId,
     onKicked: () => {
       void mediaLeaveRef.current();
+    },
+    onSecretKnockError: (message) => {
+      setSeatKnockError(message);
     },
     onVoiceIdleWarning: () => {
       if (mediaJoinedRef.current) {
@@ -290,6 +298,19 @@ export const GamePage: React.FC<Props> = ({
   const pendingGrimRequests = isStoryteller
     ? (state?.spectators || []).filter((sp) => sp.grimRequested && !sp.grimApproved)
     : [];
+
+  // Auto-close the spectator seat Secret Knock modal once verified or seated.
+  useEffect(() => {
+    if (!seatKnockModal) return;
+    if (!isSpectator || !state?.needsSecretKnockForSeat) {
+      if (seatKnockInput.trim()) {
+        saveStoredSecretKnock(code, seatKnockInput.trim());
+      }
+      setSeatKnockModal(null);
+      setSeatKnockInput('');
+      setSeatKnockError('');
+    }
+  }, [seatKnockModal, isSpectator, state?.needsSecretKnockForSeat, seatKnockInput, code]);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [showScriptLoader, setShowScriptLoader] = useState(false);
   const [showMiniCharEditor, setShowMiniCharEditor] = useState(false);
@@ -361,11 +382,121 @@ export const GamePage: React.FC<Props> = ({
   const [revealClickMode, setRevealClickMode] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmConfig | null>(null);
   const [leftPanelPinned, setLeftPanelPinned] = useState(false);
+  const [leftPanelTempOpen, setLeftPanelTempOpen] = useState(false);
   const [leftPanelHovered, setLeftPanelHovered] = useState(false);
   const [leftPanelFocused, setLeftPanelFocused] = useState(false);
   const [rightPanelPinned, setRightPanelPinned] = useState(false);
+  const [rightPanelTempOpen, setRightPanelTempOpen] = useState(false);
   const [rightPanelHovered, setRightPanelHovered] = useState(false);
   const [rightPanelFocused, setRightPanelFocused] = useState(false);
+  // Use native DOM mouseenter/mouseleave on the drawer <aside> elements so React
+  // synthetic hover events from portaled FloatingPanelWindow children never pop out the drawer.
+  const leftAsideElRef = useRef<HTMLElement | null>(null);
+  const leftAsideCleanupRef = useRef<(() => void) | null>(null);
+  const leftAsideRef = useCallback((el: HTMLElement | null) => {
+    leftAsideElRef.current = el;
+    leftAsideCleanupRef.current?.();
+    leftAsideCleanupRef.current = null;
+    if (!el) return;
+    const onEnter = () => setLeftPanelHovered(true);
+    const onLeave = () => {
+      setLeftPanelHovered(false);
+      const active = document.activeElement as HTMLElement | null;
+      const isTextField =
+        active &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+      if (!isTextField) {
+        setLeftPanelFocused(false);
+        if (active && el.contains(active)) {
+          active.blur();
+        }
+      }
+    };
+    el.addEventListener('mouseenter', onEnter);
+    el.addEventListener('mouseleave', onLeave);
+    leftAsideCleanupRef.current = () => {
+      el.removeEventListener('mouseenter', onEnter);
+      el.removeEventListener('mouseleave', onLeave);
+    };
+  }, []);
+  const rightAsideElRef = useRef<HTMLElement | null>(null);
+  const rightAsideCleanupRef = useRef<(() => void) | null>(null);
+  const rightAsideRef = useCallback((el: HTMLElement | null) => {
+    rightAsideElRef.current = el;
+    rightAsideCleanupRef.current?.();
+    rightAsideCleanupRef.current = null;
+    if (!el) return;
+    const onEnter = () => setRightPanelHovered(true);
+    const onLeave = () => {
+      setRightPanelHovered(false);
+      const active = document.activeElement as HTMLElement | null;
+      const isTextField =
+        active &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+      if (!isTextField) {
+        setRightPanelFocused(false);
+        if (active && el.contains(active)) {
+          active.blur();
+        }
+      }
+    };
+    el.addEventListener('mouseenter', onEnter);
+    el.addEventListener('mouseleave', onLeave);
+    rightAsideCleanupRef.current = () => {
+      el.removeEventListener('mouseenter', onEnter);
+      el.removeEventListener('mouseleave', onLeave);
+    };
+  }, []);
+
+  // Dismiss temporarily opened (non-pinned) drawers when clicking outside them on the table or pressing Escape.
+  useEffect(() => {
+    if (!leftPanelTempOpen && !rightPanelTempOpen) return;
+    const dismissOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-testid="neighbor-whisper-bubble"]')) {
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      if (leftPanelTempOpen && leftAsideElRef.current && !leftAsideElRef.current.contains(target)) {
+        setLeftPanelTempOpen(false);
+        setLeftPanelFocused(false);
+        if (active && leftAsideElRef.current.contains(active)) {
+          active.blur();
+        }
+      }
+      if (rightPanelTempOpen && rightAsideElRef.current && !rightAsideElRef.current.contains(target)) {
+        setRightPanelTempOpen(false);
+        setRightPanelFocused(false);
+        if (active && rightAsideElRef.current.contains(active)) {
+          active.blur();
+        }
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const active = document.activeElement as HTMLElement | null;
+      if (leftPanelTempOpen) {
+        setLeftPanelTempOpen(false);
+        setLeftPanelFocused(false);
+        if (active && leftAsideElRef.current?.contains(active)) {
+          active.blur();
+        }
+      }
+      if (rightPanelTempOpen) {
+        setRightPanelTempOpen(false);
+        setRightPanelFocused(false);
+        if (active && rightAsideElRef.current?.contains(active)) {
+          active.blur();
+        }
+      }
+    };
+    document.addEventListener('pointerdown', dismissOutside, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [leftPanelTempOpen, rightPanelTempOpen]);
   const FLOATING_Z_BASE = 41;
   const FLOATING_Z_MAX = 49;
 
@@ -491,10 +622,12 @@ export const GamePage: React.FC<Props> = ({
     });
     // Switch the drawer to another docked tab on the same side if available
     if (panelId.startsWith('left:')) {
+      setLeftPanelTempOpen(false);
       const leftOrder: ('role' | 'voice' | 'modifiers')[] = ['role', 'voice', 'modifiers'];
       const nextDocked = leftOrder.find((t) => `left:${t}` !== panelId && !undockedPanels[`left:${t}`]);
       if (nextDocked) setLeftTab(nextDocked);
     } else if (panelId.startsWith('right:')) {
+      setRightPanelTempOpen(false);
       const rightOrder: ('sheet' | 'whispers' | 'spectators' | 'history' | 'notes' | 'bluffs')[] = [
         'sheet',
         'whispers',
@@ -518,11 +651,9 @@ export const GamePage: React.FC<Props> = ({
     if (panelId.startsWith('left:')) {
       const tab = panelId.slice(5) as 'role' | 'voice' | 'modifiers';
       setLeftTab(tab);
-      setLeftPanelPinned(true);
     } else if (panelId.startsWith('right:')) {
       const tab = panelId.slice(6) as 'sheet' | 'whispers' | 'spectators' | 'history' | 'notes' | 'bluffs';
       setSideTab(tab);
-      setRightPanelPinned(true);
     }
   };
 
@@ -1175,7 +1306,7 @@ export const GamePage: React.FC<Props> = ({
           focusOrRestorePanel('right:whispers', true);
         } else {
           setSideTab('whispers');
-          setRightPanelPinned(true);
+          setRightPanelTempOpen(true);
         }
         const canQuickChatNow =
           canFollowAnyTarget ||
@@ -1196,11 +1327,12 @@ export const GamePage: React.FC<Props> = ({
         e.preventDefault();
         if (isPanelUndocked('right:sheet')) {
           toggleCollapsePanel('right:sheet');
-        } else if (rightPanelPinned && sideTab === 'sheet') {
+        } else if ((rightPanelPinned || rightPanelTempOpen) && sideTab === 'sheet') {
           setRightPanelPinned(false);
+          setRightPanelTempOpen(false);
         } else {
           setSideTab('sheet');
-          setRightPanelPinned(true);
+          setRightPanelTempOpen(true);
         }
         return;
       }
@@ -1219,11 +1351,12 @@ export const GamePage: React.FC<Props> = ({
         e.preventDefault();
         if (isPanelUndocked('right:history')) {
           toggleCollapsePanel('right:history');
-        } else if (rightPanelPinned && sideTab === 'history') {
+        } else if ((rightPanelPinned || rightPanelTempOpen) && sideTab === 'history') {
           setRightPanelPinned(false);
+          setRightPanelTempOpen(false);
         } else {
           setSideTab('history');
-          setRightPanelPinned(true);
+          setRightPanelTempOpen(true);
         }
         return;
       }
@@ -1292,6 +1425,7 @@ export const GamePage: React.FC<Props> = ({
     showPreferences,
     media,
     rightPanelPinned,
+    rightPanelTempOpen,
     sideTab,
     state,
   ]);
@@ -1496,7 +1630,8 @@ export const GamePage: React.FC<Props> = ({
       state?.phase === 'night' &&
       state?.visibility &&
       !state.visibility.allowNightWhispers;
-    if ((!canFollowAnyTarget && isSpectator) || nightBlocked || sideTab !== 'whispers' || !rightPanelPinned) {
+    const rightDrawerVisible = rightPanelPinned || rightPanelTempOpen || rightPanelHovered || rightPanelFocused;
+    if ((!canFollowAnyTarget && isSpectator) || nightBlocked || sideTab !== 'whispers' || !rightDrawerVisible) {
       setNeighborWhisperBubblesOpen(false);
       return;
     }
@@ -1507,7 +1642,18 @@ export const GamePage: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [neighborWhisperBubblesOpen, isStoryteller, isSpectator, state?.phase, state?.visibility, sideTab, rightPanelPinned]);
+  }, [
+    neighborWhisperBubblesOpen,
+    isStoryteller,
+    isSpectator,
+    state?.phase,
+    state?.visibility,
+    sideTab,
+    rightPanelPinned,
+    rightPanelTempOpen,
+    rightPanelHovered,
+    rightPanelFocused,
+  ]);
 
   // Auto-enable one-click reveal mode for the ST once a winner is declared (unless all roles are already revealed),
   // and automatically exit reveal mode when the winner banner is cleared or a new game begins.
@@ -1534,7 +1680,7 @@ export const GamePage: React.FC<Props> = ({
     const ids = new Set<string>();
     if (!state || !youId) return ids;
     // 1. Peers in the currently open private whisper thread
-    if (rightPanelPinned && sideTab === 'whispers') {
+    if ((rightPanelPinned || rightPanelTempOpen || rightPanelHovered || rightPanelFocused) && sideTab === 'whispers') {
       for (const pid of activeWhisperPeerIds) {
         if (pid && pid !== youId && pid !== 'storytellers') ids.add(pid);
       }
@@ -1548,7 +1694,18 @@ export const GamePage: React.FC<Props> = ({
       }
     }
     return ids;
-  }, [state, youId, rightPanelPinned, sideTab, activeWhisperPeerIds, media.joined, media.activeRoom]);
+  }, [
+    state,
+    youId,
+    rightPanelPinned,
+    rightPanelTempOpen,
+    rightPanelHovered,
+    rightPanelFocused,
+    sideTab,
+    activeWhisperPeerIds,
+    media.joined,
+    media.activeRoom,
+  ]);
 
   const eligibleWhisperIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1635,7 +1792,7 @@ export const GamePage: React.FC<Props> = ({
       focusOrRestorePanel('right:whispers', true);
     } else {
       setSideTab('whispers');
-      setRightPanelPinned(true);
+      setRightPanelTempOpen(true);
     }
   };
 
@@ -1658,7 +1815,9 @@ export const GamePage: React.FC<Props> = ({
         !undockedPanels['right:whispers'].minimized &&
         !undockedPanels['right:whispers'].collapsed
     );
-    const viewingChat = floatingWhispersVisible || ((rightPanelPinned || rightPanelHovered || rightPanelFocused) && sideTab === 'whispers');
+    const viewingChat =
+      floatingWhispersVisible ||
+      ((rightPanelPinned || rightPanelTempOpen || rightPanelHovered || rightPanelFocused) && sideTab === 'whispers');
     if (seenWhisperIdsRef.current === null) {
       if (state) {
         seenWhisperIdsRef.current = new Set(whispers.map((w) => w.id));
@@ -1683,7 +1842,7 @@ export const GamePage: React.FC<Props> = ({
     if (fromOthers > 0) {
       setUnreadChatCount((prev) => prev + fromOthers);
     }
-  }, [state, youId, rightPanelPinned, rightPanelHovered, rightPanelFocused, sideTab, unreadChatCount]);
+  }, [state, youId, rightPanelPinned, rightPanelTempOpen, rightPanelHovered, rightPanelFocused, sideTab, unreadChatCount]);
 
   useEffect(() => {
     const specMsgs = state?.spectatorChat ?? [];
@@ -1692,7 +1851,9 @@ export const GamePage: React.FC<Props> = ({
         !undockedPanels['right:spectators'].minimized &&
         !undockedPanels['right:spectators'].collapsed
     );
-    const viewingSpec = floatingSpecVisible || ((rightPanelPinned || rightPanelHovered || rightPanelFocused) && sideTab === 'spectators');
+    const viewingSpec =
+      floatingSpecVisible ||
+      ((rightPanelPinned || rightPanelTempOpen || rightPanelHovered || rightPanelFocused) && sideTab === 'spectators');
     if (seenSpecIdsRef.current === null) {
       if (state) {
         seenSpecIdsRef.current = new Set(specMsgs.map((m) => m.id));
@@ -1717,7 +1878,7 @@ export const GamePage: React.FC<Props> = ({
     if (fromOthers > 0) {
       setUnreadSpecCount((prev) => prev + fromOthers);
     }
-  }, [state, youId, rightPanelPinned, rightPanelHovered, rightPanelFocused, sideTab, unreadSpecCount]);
+  }, [state, youId, rightPanelPinned, rightPanelTempOpen, rightPanelHovered, rightPanelFocused, sideTab, unreadSpecCount]);
 
   if (kickedReason) {
     return (
@@ -2061,8 +2222,8 @@ export const GamePage: React.FC<Props> = ({
     }
   };
 
-  const leftPanelOpen = leftPanelPinned || leftPanelHovered || leftPanelFocused;
-  const rightPanelOpen = rightPanelPinned || rightPanelHovered || rightPanelFocused;
+  const leftPanelOpen = leftPanelPinned || leftPanelTempOpen || leftPanelHovered || leftPanelFocused;
+  const rightPanelOpen = rightPanelPinned || rightPanelTempOpen || rightPanelHovered || rightPanelFocused;
 
   const handleSelectPlayer = (p: Player) => {
     setNeighborWhisperBubblesOpen(false);
@@ -2101,6 +2262,13 @@ export const GamePage: React.FC<Props> = ({
             setSelectedPlayerId(null);
           },
         });
+        return;
+      }
+      if (isSpectator && state.needsSecretKnockForSeat) {
+        setSeatKnockInput('');
+        setSeatKnockError('');
+        setSeatKnockModal({ mode: 'claim_seat', targetId: p.id, seatNumber: p.seat + 1 });
+        setSelectedPlayerId(null);
         return;
       }
       const needsSTApproval = Boolean(state.seatApprovalRequired);
@@ -3866,20 +4034,10 @@ export const GamePage: React.FC<Props> = ({
       >
         {/* Book-Rail Left Drawer: Role/Bluffs, Voice, Table Modifiers */}
         <aside
-          onMouseEnter={() => setLeftPanelHovered(true)}
-          onMouseLeave={(e) => {
-            setLeftPanelHovered(false);
-            const active = document.activeElement as HTMLElement | null;
-            const isTextField =
-              active &&
-              (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
-            if (!isTextField) {
-              setLeftPanelFocused(false);
-              if (active && e.currentTarget.contains(active)) {
-                active.blur();
-              }
-            }
-          }}
+          ref={leftAsideRef}
+          data-testid="left-drawer"
+          data-open={leftPanelOpen ? 'true' : 'false'}
+          data-pinned={leftPanelPinned ? 'true' : 'false'}
           onFocusCapture={(e) => {
             if (e.currentTarget.contains(e.target as Node | null)) {
               setLeftPanelFocused(true);
@@ -4245,7 +4403,15 @@ export const GamePage: React.FC<Props> = ({
                     type="button"
                     className="btn btn-primary btn-sm"
                     style={{ width: '100%', justifyContent: 'center' }}
-                    onClick={() => send({ type: 'take_seat' })}
+                    onClick={() => {
+                      if (state.needsSecretKnockForSeat) {
+                        setSeatKnockInput('');
+                        setSeatKnockError('');
+                        setSeatKnockModal({ mode: 'take_seat' });
+                      } else {
+                        send({ type: 'take_seat' });
+                      }
+                    }}
                   >
                     <UserPlus size={13} /> {state.seatApprovalRequired ? 'Request a Seat' : 'Take a Seat'}
                   </button>
@@ -4479,10 +4645,12 @@ export const GamePage: React.FC<Props> = ({
               onClick={(e) => {
                 if (leftPanelPinned) {
                   setLeftPanelPinned(false);
+                  setLeftPanelTempOpen(false);
                   setLeftPanelFocused(false);
                   e.currentTarget.blur();
                 } else {
                   setLeftPanelPinned(true);
+                  setLeftPanelTempOpen(false);
                 }
               }}
               title={leftPanelPinned ? 'Unpin left drawer' : 'Pin left drawer open'}
@@ -5390,7 +5558,15 @@ export const GamePage: React.FC<Props> = ({
                         data-testid="take-seat-btn"
                         className="btn btn-primary btn-sm"
                         disabled={!youId}
-                        onClick={() => send({ type: 'take_seat' })}
+                        onClick={() => {
+                          if (state.needsSecretKnockForSeat) {
+                            setSeatKnockInput('');
+                            setSeatKnockError('');
+                            setSeatKnockModal({ mode: 'take_seat' });
+                          } else {
+                            send({ type: 'take_seat' });
+                          }
+                        }}
                         title={
                           state.seatApprovalRequired
                             ? 'Request an open seat from the Storyteller'
@@ -5456,7 +5632,7 @@ export const GamePage: React.FC<Props> = ({
                       focusOrRestorePanel('left:voice');
                     } else {
                       setLeftTab('voice');
-                      setLeftPanelPinned(true);
+                      setLeftPanelTempOpen(true);
                     }
                   }}
                   title="Open Chat Rooms panel"
@@ -5480,7 +5656,7 @@ export const GamePage: React.FC<Props> = ({
                     focusOrRestorePanel('left:voice');
                   } else {
                     setLeftTab('voice');
-                    setLeftPanelPinned(true);
+                    setLeftPanelTempOpen(true);
                   }
                 }}
                 title={
@@ -5661,20 +5837,10 @@ export const GamePage: React.FC<Props> = ({
 
         {/* Hover-to-Expand Right Drawer: Script Reference / Chat / Spectator Box / Vote History */}
         <aside
-          onMouseEnter={() => setRightPanelHovered(true)}
-          onMouseLeave={(e) => {
-            setRightPanelHovered(false);
-            const active = document.activeElement as HTMLElement | null;
-            const isTextField =
-              active &&
-              (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
-            if (!isTextField) {
-              setRightPanelFocused(false);
-              if (active && e.currentTarget.contains(active)) {
-                active.blur();
-              }
-            }
-          }}
+          ref={rightAsideRef}
+          data-testid="right-drawer"
+          data-open={rightPanelOpen ? 'true' : 'false'}
+          data-pinned={rightPanelPinned ? 'true' : 'false'}
           onFocusCapture={(e) => {
             if (e.currentTarget.contains(e.target as Node | null)) {
               setRightPanelFocused(true);
@@ -5824,10 +5990,12 @@ export const GamePage: React.FC<Props> = ({
               onClick={(e) => {
                 if (rightPanelPinned) {
                   setRightPanelPinned(false);
+                  setRightPanelTempOpen(false);
                   setRightPanelFocused(false);
                   e.currentTarget.blur();
                 } else {
                   setRightPanelPinned(true);
+                  setRightPanelTempOpen(false);
                 }
               }}
               title={rightPanelPinned ? 'Unpin drawer (auto-collapse on mouse leave)' : 'Pin drawer open'}
@@ -7194,6 +7362,7 @@ export const GamePage: React.FC<Props> = ({
           onStartNominationPick={(anchorId, anchorRole) => {
             setNominationPick({ anchorId, anchorRole });
             setRightPanelPinned(false);
+            setRightPanelTempOpen(false);
           }}
           onAddReminder={(targetId, token) =>
             send({
@@ -7626,6 +7795,139 @@ export const GamePage: React.FC<Props> = ({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {seatKnockModal && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 92 }}
+          onClick={() => {
+            setSeatKnockModal(null);
+            setSeatKnockError('');
+          }}
+        >
+          <div
+            className="card"
+            data-testid="seat-secret-knock-modal"
+            style={{
+              width: 'min(430px, 94vw)',
+              padding: '1.1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.7rem',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                <Lock size={16} color="#c49852" />
+                <h3 className="display-title" style={{ margin: 0, fontSize: '1.08rem' }}>
+                  {seatKnockModal.mode === 'claim_seat'
+                    ? `Secret Knock for Seat ${seatKnockModal.seatNumber}`
+                    : 'Secret Knock Required to Sit'}
+                </h3>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-icon"
+                onClick={() => {
+                  setSeatKnockModal(null);
+                  setSeatKnockError('');
+                }}
+                aria-label="Close Secret Knock prompt"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              This table requires a Secret Knock to take a seat. Enter the Secret Knock passcode below to claim your seat, or ask the Storyteller to approve your seat request instead.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = seatKnockInput.trim();
+                if (!cleaned) {
+                  setSeatKnockError('Enter the Secret Knock passcode, or request Storyteller approval below.');
+                  return;
+                }
+                setSeatKnockError('');
+                if (seatKnockModal.mode === 'claim_seat') {
+                  send({ type: 'claim_seat', targetId: seatKnockModal.targetId, secretKnock: cleaned });
+                } else {
+                  send({ type: 'take_seat', secretKnock: cleaned });
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+            >
+              <input
+                className="input"
+                data-testid="seat-secret-knock-input"
+                aria-label="Secret Knock passcode"
+                autoFocus
+                maxLength={40}
+                placeholder="Enter Secret Knock..."
+                value={seatKnockInput}
+                onChange={(e) => {
+                  setSeatKnockInput(e.target.value);
+                  if (seatKnockError) setSeatKnockError('');
+                }}
+              />
+              {seatKnockError && (
+                <div
+                  data-testid="seat-secret-knock-error"
+                  style={{
+                    fontSize: '0.8rem',
+                    color: '#f5b8b8',
+                    background: 'rgba(139, 30, 38, 0.22)',
+                    border: '1px solid var(--border-crimson)',
+                    borderRadius: '6px',
+                    padding: '0.45rem 0.65rem',
+                  }}
+                >
+                  {seatKnockError}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  data-testid="seat-secret-knock-request-st"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    if (seatKnockModal.mode === 'claim_seat') {
+                      send({ type: 'claim_seat', targetId: seatKnockModal.targetId });
+                    } else {
+                      send({ type: 'take_seat' });
+                    }
+                    setSeatKnockModal(null);
+                    setSeatKnockInput('');
+                    setSeatKnockError('');
+                  }}
+                >
+                  Request ST Approval
+                </button>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setSeatKnockModal(null);
+                      setSeatKnockError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="seat-secret-knock-submit"
+                    className="btn btn-sm btn-primary"
+                  >
+                    {state.seatApprovalRequired ? 'Submit & Request Seat' : 'Submit & Claim Seat'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -21,6 +21,7 @@ interface UseGameSocketOptions {
   onVoiceInviteAccepted?: (roomId: string, roomLabel?: string) => void;
   onCFVoiceUpdate?: (roomId: string) => void;
   onVoiceProviderChanged?: (provider: 'livekit' | 'cloudflare', by?: string) => void;
+  onSecretKnockError?: (message: string) => void;
 }
 
 export interface UseGameSocketResult {
@@ -55,6 +56,7 @@ export function useGameSocket({
   onVoiceInviteAccepted,
   onCFVoiceUpdate,
   onVoiceProviderChanged,
+  onSecretKnockError,
 }: UseGameSocketOptions): UseGameSocketResult {
   const [state, setState] = useState<GameState | null>(null);
   const [youId, setYouId] = useState<string>(playerId || '');
@@ -96,6 +98,8 @@ export function useGameSocket({
   onCFVoiceUpdateRef.current = onCFVoiceUpdate;
   const onVoiceProviderChangedRef = useRef(onVoiceProviderChanged);
   onVoiceProviderChangedRef.current = onVoiceProviderChanged;
+  const onSecretKnockErrorRef = useRef(onSecretKnockError);
+  onSecretKnockErrorRef.current = onSecretKnockError;
 
   const send = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -256,6 +260,14 @@ export function useGameSocket({
           if (msg.type === 'voice_provider_changed' && typeof msg.provider === 'string') {
             const prov = msg.provider === 'cloudflare' ? 'cloudflare' : 'livekit';
             onVoiceProviderChangedRef.current?.(prov, typeof msg.by === 'string' ? msg.by : undefined);
+            return;
+          }
+          if (msg.type === 'secret_knock_error') {
+            onSecretKnockErrorRef.current?.(
+              typeof msg.message === 'string' && msg.message.trim()
+                ? msg.message
+                : 'Incorrect Secret Knock. Check the passcode with the Storyteller.'
+            );
             return;
           }
           if (msg.type === 'state' && msg.state) {

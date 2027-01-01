@@ -143,7 +143,11 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			if vacant == nil {
 				return false, true
 			}
-			if r.State.IsSeatApprovalRequired() || (r.State.SecretKnock != "" && !r.isKnockVerifiedLocked(c.ID)) {
+			knockOK, wrongKnock := r.tryVerifySecretKnockForSeatLocked(c, msg.SecretKnock)
+			if wrongKnock {
+				return false, true
+			}
+			if r.State.IsSeatApprovalRequired() || !knockOK {
 				r.queueSeatRequestLocked(c.ID, c.Name, -1, true, vacant)
 				dirty = true
 				break
@@ -365,8 +369,12 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					break
 				}
 
-				// Spectator claiming an open seat requires ST approval while a game is in progress.
-				if r.State.IsSeatApprovalRequired() {
+				// Spectator claiming an open seat requires the Secret Knock (if set) and ST approval while a game is in progress.
+				knockOK, wrongKnock := r.tryVerifySecretKnockForSeatLocked(c, msg.SecretKnock)
+				if wrongKnock {
+					return false, true
+				}
+				if r.State.IsSeatApprovalRequired() || !knockOK {
 					r.queueSeatRequestLocked(c.ID, c.Name, -1, true, target)
 					dirty = true
 					break

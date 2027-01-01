@@ -826,9 +826,49 @@ func (r *Room) broadcastEventLocked(event map[string]any) {
 	}
 }
 
+func (r *Room) sendClientEventLocked(client *Client, event map[string]any) {
+	if client == nil {
+		return
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+	select {
+	case client.Send <- payload:
+	default:
+		// Drop slow message instead of blocking hub.
+	}
+}
+
+func (r *Room) tryVerifySecretKnockForSeatLocked(c *Client, providedKnock string) (verified bool, wrongKnock bool) {
+	if r.State.SecretKnock == "" || c.IsStoryteller || r.isKnockVerifiedLocked(c.ID) {
+		return true, false
+	}
+	cleaned := strings.TrimSpace(providedKnock)
+	if cleaned == "" {
+		return false, false
+	}
+	if secretKnockMatches(cleaned, r.State.SecretKnock) {
+		if c.ID != "" {
+			if r.knockVerified == nil {
+				r.knockVerified = make(map[string]bool)
+			}
+			r.knockVerified[c.ID] = true
+		}
+		return true, false
+	}
+	r.sendClientEventLocked(c, map[string]any{
+		"type":    "secret_knock_error",
+		"message": "Incorrect Secret Knock. Check the passcode with the Storyteller.",
+	})
+	return false, true
+}
+
 func (r *Room) broadcastLocked() {
 	for client := range r.clients {
 		view := r.State.ViewFor(client.ID, client.IsStoryteller, client.IsSpectator)
+		view.NeedsSecretKnockForSeat = !client.IsStoryteller && r.State.SecretKnock != "" && !r.isKnockVerifiedLocked(client.ID)
 		payload, err := json.Marshal(map[string]any{
 			"type":          "state",
 			"state":         view,

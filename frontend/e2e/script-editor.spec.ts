@@ -163,7 +163,7 @@ test.describe('Script Editor, Engraved Icons & AI Script Forge', () => {
         contentType: 'application/json',
         body: JSON.stringify({
           configured: true,
-          model: 'anthropic/claude-haiku-5.5',
+          model: 'mistralai/mistral-5-flash',
           allowed: true,
         }),
       });
@@ -176,7 +176,7 @@ test.describe('Script Editor, Engraved Icons & AI Script Forge', () => {
         body: JSON.stringify({
           reply: 'I forged Howl of the Lantern with an Orb Seer, Silver Hunter, and Moon Alpha.',
           script: AI_FORGED_SCRIPT,
-          model: 'anthropic/claude-haiku-5.5',
+          model: 'mistralai/mistral-5-flash',
         }),
       });
     });

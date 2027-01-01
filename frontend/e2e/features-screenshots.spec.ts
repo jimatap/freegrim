@@ -833,7 +833,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
           contentType: 'application/json',
           body: JSON.stringify({
             configured: true,
-            model: 'anthropic/claude-haiku-5.5',
+            model: 'mistralai/mistral-5-flash',
             allowed: true,
           }),
         });
@@ -846,7 +846,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
             reply:
               'I balanced the First Night order and paired the Hollow Wolf with the Soup Saboteur so good Citizens have rich competing clues.',
             script: showcaseScript,
-            model: 'anthropic/claude-haiku-5.5',
+            model: 'mistralai/mistral-5-flash',
           }),
         });
       });
