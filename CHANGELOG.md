@@ -5,11 +5,14 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.1] - 2027-01-01
 
 ### Added
 - **Optional Umami Analytics via environment variables**: Added opt-in support for Umami Cloud (or self-hosted Umami) via `UMAMI_WEBSITE_ID` (and optional `UMAMI_SCRIPT_URL`, defaulting to `https://cloud.umami.is/script.js`), with automatic CSP allowlisting and `<script>` injection only when configured.
 - **Privacy Policy update**: Documented cookieless Umami Cloud aggregate usage analytics in `/privacy`.
+
+### Changed
+- **Backend Go & Gin upgrade**: Upgraded `github.com/gin-gonic/gin` from `v1.10.0` to `v1.12.0`, bumped the Go module toolchain to `go 1.25.0`, and updated `Dockerfile` from `golang:1.23-alpine` to `golang:1.25-alpine` to match.
 
 ## [0.2.0] - 2026-12-28
 
