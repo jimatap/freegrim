@@ -17,8 +17,8 @@ test.describe('Admin User Management & Tier Gating', () => {
 
     await expect(page.locator('header').getByRole('button', { name: /FreePlayer/i })).toBeVisible();
 
-    // Host card displays Supporter upgrade prompt instead of Open Grimoire
-    await expect(page.getByText(/Supporter \(\$4\/mo\)/i).first()).toBeVisible();
+    // Host card displays Patreon upgrade prompt instead of Open Grimoire
+    await expect(page.getByText(/\(\$4\/mo\) Patreon membership/i).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Open Grimoire/i })).toHaveCount(0);
 
     // Admin Users menu item is hidden for non-admins

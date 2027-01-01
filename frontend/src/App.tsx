@@ -3,8 +3,8 @@ import { api, getStoredToken, setStoredToken } from './api/client';
 import { ConfirmModal, type ConfirmConfig } from './components/ConfirmModal';
 import { GlobalAuthModal } from './components/GlobalAuthModal';
 import { ViewAsBanner } from './components/ViewAsBanner';
-import { AppConfigProvider, useAppConfig } from './config/appConfig';
-import { applyTableTheme, resolveEffectiveTheme } from './themes';
+import { AppConfigProvider, useAppConfig, useAppConfigLoaded } from './config/appConfig';
+import { applyTableTheme, applyWaxSealColor, resolveEffectiveTheme, resolveEffectiveWaxSealColor } from './themes';
 import { applyTokenArtStyle, getTokenArtStyle } from './tokenArt';
 import { applyMotionPreferences } from './avatarMotion';
 import { extractAndStripSecretKnockFromUrl } from './utils/secretKnock';
@@ -19,6 +19,7 @@ const FeaturesPage = lazy(() => import('./pages/FeaturesPage').then((m) => ({ de
 const GamePage = lazy(() => import('./pages/GamePage').then((m) => ({ default: m.GamePage })));
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
 const LegalPage = lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 const ScriptEditorPage = lazy(() =>
   import('./pages/ScriptEditorPage').then((m) => ({ default: m.ScriptEditorPage }))
 );
@@ -96,6 +97,32 @@ function parseAdminFromUrl(): boolean {
   return p === '/admin' || p.startsWith('/admin/');
 }
 
+function parseNotFoundFromUrl(): string | null {
+  const raw = window.location.pathname;
+  const p = raw.replace(/\/+$/, '').toLowerCase();
+  if (
+    p === '' ||
+    p === '/' ||
+    p === '/join' ||
+    p === '/lobby' ||
+    p === '/editor' ||
+    p === '/script-editor' ||
+    p === '/building-scripts' ||
+    p === '/scripts-guide' ||
+    p === '/contact' ||
+    p === '/privacy' ||
+    p === '/privacy-policy' ||
+    p === '/terms' ||
+    p === '/terms-of-service' ||
+    p === '/admin' ||
+    p.startsWith('/admin/') ||
+    /^\/game\/[a-z0-9]{4,12}$/.test(p)
+  ) {
+    return null;
+  }
+  return raw;
+}
+
 function parseGameCodeFromUrl(): string | null {
   const match = window.location.pathname.match(/^\/game\/([A-Za-z0-9]{4,12})\/?$/);
   if (match) return match[1].toUpperCase();
@@ -131,6 +158,7 @@ function clearRoomSession(code: string) {
 
 const AppContent: React.FC = () => {
   const appConfig = useAppConfig();
+  const configLoaded = useAppConfigLoaded();
   const [user, setUser] = useState<UserSession | null>(null);
   const [viewAsBusy, setViewAsBusy] = useState(false);
   const [legalDoc, setLegalDoc] = useState<'privacy' | 'terms' | null>(() => parseLegalDocFromUrl());
@@ -139,6 +167,7 @@ const AppContent: React.FC = () => {
   const [contactOpen, setContactOpen] = useState<boolean>(() => parseContactFromUrl());
   const [buildingScriptsOpen, setBuildingScriptsOpen] = useState<boolean>(() => parseBuildingScriptsFromUrl());
   const [adminOpen, setAdminOpen] = useState<boolean>(() => parseAdminFromUrl());
+  const [notFoundPath, setNotFoundPath] = useState<string | null>(() => parseNotFoundFromUrl());
   const [editorScriptId, setEditorScriptId] = useState<string | undefined>(undefined);
   const [leaveConfirm, setLeaveConfirm] = useState<ConfirmConfig | null>(null);
   const [initialJoinCode, setInitialJoinCode] = useState<string>(() => parseGameCodeFromUrl() || '');
@@ -186,6 +215,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     applyMotionPreferences();
     applyTableTheme(resolveEffectiveTheme(user));
+    applyWaxSealColor(resolveEffectiveWaxSealColor(user));
     if (user && !user.isGuest && user.tokenArtStyle) {
       applyTokenArtStyle(user.tokenArtStyle);
     } else {
@@ -247,6 +277,7 @@ const AppContent: React.FC = () => {
       };
       saveRoomSession(session);
       setActiveGame(session);
+      setNotFoundPath(null);
       setInitialJoinCode(normalized);
       setInitialCoHostToken('');
       const targetPath = `/game/${encodeURIComponent(normalized)}`;
@@ -287,6 +318,7 @@ const AppContent: React.FC = () => {
     setBuildingScriptsOpen(false);
     setJoinLobbyOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     setLegalDoc(doc);
     const targetPath = doc === 'privacy' ? '/privacy' : '/terms';
     if (window.location.pathname !== targetPath) {
@@ -297,6 +329,7 @@ const AppContent: React.FC = () => {
 
   const closeLegalDoc = useCallback(() => {
     setLegalDoc(null);
+    setNotFoundPath(null);
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
@@ -308,6 +341,7 @@ const AppContent: React.FC = () => {
     setJoinLobbyOpen(false);
     setBuildingScriptsOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     setContactOpen(true);
     if (window.location.pathname !== '/contact') {
       window.history.pushState({ contact: true }, '', '/contact');
@@ -317,6 +351,7 @@ const AppContent: React.FC = () => {
 
   const closeContact = useCallback(() => {
     setContactOpen(false);
+    setNotFoundPath(null);
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
@@ -328,6 +363,7 @@ const AppContent: React.FC = () => {
     setBuildingScriptsOpen(false);
     setContactOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     setEditorScriptId(scriptId);
     setEditorOpen(true);
     if (window.location.pathname !== '/editor') {
@@ -339,6 +375,7 @@ const AppContent: React.FC = () => {
   const closeScriptEditor = useCallback(() => {
     setEditorOpen(false);
     setEditorScriptId(undefined);
+    setNotFoundPath(null);
     setJoinLobbyOpen(true);
     if (window.location.pathname !== '/join') {
       window.history.pushState({ join: true }, '', '/join');
@@ -352,6 +389,7 @@ const AppContent: React.FC = () => {
     setContactOpen(false);
     setJoinLobbyOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
@@ -364,6 +402,7 @@ const AppContent: React.FC = () => {
     setBuildingScriptsOpen(false);
     setContactOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     setInitialAuthModal(authMode ?? null);
     setJoinLobbyOpen(true);
     if (window.location.pathname !== '/join') {
@@ -378,6 +417,7 @@ const AppContent: React.FC = () => {
     setJoinLobbyOpen(false);
     setContactOpen(false);
     setAdminOpen(false);
+    setNotFoundPath(null);
     setBuildingScriptsOpen(true);
     if (window.location.pathname !== '/building-scripts') {
       window.history.pushState({ buildingScripts: true }, '', '/building-scripts');
@@ -391,6 +431,7 @@ const AppContent: React.FC = () => {
     setJoinLobbyOpen(false);
     setContactOpen(false);
     setBuildingScriptsOpen(false);
+    setNotFoundPath(null);
     setAdminOpen(true);
     if (window.location.pathname !== '/admin') {
       window.history.pushState({ admin: true }, '', '/admin');
@@ -400,17 +441,33 @@ const AppContent: React.FC = () => {
 
   const closeAdmin = useCallback(() => {
     setAdminOpen(false);
+    setNotFoundPath(null);
+    if (!appConfig.showHostedPages) {
+      setJoinLobbyOpen(true);
+      if (window.location.pathname !== '/join') {
+        window.history.pushState({ join: true }, '', '/join');
+      }
+      return;
+    }
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
-  }, []);
+  }, [appConfig.showHostedPages]);
 
   const closeBuildingScripts = useCallback(() => {
     setBuildingScriptsOpen(false);
+    setNotFoundPath(null);
+    if (!appConfig.showHostedPages) {
+      setJoinLobbyOpen(true);
+      if (window.location.pathname !== '/join') {
+        window.history.pushState({ join: true }, '', '/join');
+      }
+      return;
+    }
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
-  }, []);
+  }, [appConfig.showHostedPages]);
 
   // Handle browser Back/Forward buttons cleanly.
   useEffect(() => {
@@ -421,6 +478,7 @@ const AppContent: React.FC = () => {
       setContactOpen(parseContactFromUrl());
       setBuildingScriptsOpen(parseBuildingScriptsFromUrl());
       setAdminOpen(parseAdminFromUrl());
+      setNotFoundPath(parseNotFoundFromUrl());
       const urlCode = parseGameCodeFromUrl();
       if (!urlCode && activeGame) {
         // Keep the user on the game route while showing an in-game confirmation modal.
@@ -452,6 +510,80 @@ const AppContent: React.FC = () => {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [activeGame]);
+
+  const hostedRouteUnavailable = (contactOpen || legalDoc !== null) && configLoaded && !appConfig.showHostedPages;
+  const hostedRoutePending = (contactOpen || legalDoc !== null) && !configLoaded;
+  const effectiveNotFoundPath = notFoundPath || (hostedRouteUnavailable ? window.location.pathname : null);
+
+  // On open-source / self-hosted deployments (SHOW_HOSTED_PAGES=false), redirect `/` straight to `/join`.
+  useEffect(() => {
+    if (!configLoaded || appConfig.showHostedPages) return;
+    if (
+      activeGame ||
+      adminOpen ||
+      editorOpen ||
+      buildingScriptsOpen ||
+      contactOpen ||
+      legalDoc !== null ||
+      joinLobbyOpen ||
+      effectiveNotFoundPath
+    ) {
+      return;
+    }
+    setJoinLobbyOpen(true);
+    const target = `/join${window.location.search}${window.location.hash}`;
+    if (window.location.pathname !== '/join') {
+      window.history.replaceState({ join: true }, '', target);
+    }
+  }, [
+    configLoaded,
+    appConfig.showHostedPages,
+    activeGame,
+    adminOpen,
+    editorOpen,
+    buildingScriptsOpen,
+    contactOpen,
+    legalDoc,
+    joinLobbyOpen,
+    effectiveNotFoundPath,
+  ]);
+
+  useEffect(() => {
+    const appName = appConfig.appName;
+    if (activeGame) {
+      document.title = `Table ${activeGame.code} | ${appName}`;
+    } else if (effectiveNotFoundPath) {
+      document.title = `Page Not Found | ${appName}`;
+    } else if (adminOpen) {
+      document.title = `Admin | ${appName}`;
+    } else if (editorOpen) {
+      document.title = `Script Editor & Script Forge | ${appName}`;
+    } else if (buildingScriptsOpen) {
+      document.title = `Building Custom Scripts Guide | ${appName}`;
+    } else if (contactOpen && appConfig.showHostedPages) {
+      document.title = `Contact | ${appName}`;
+    } else if (legalDoc === 'privacy' && appConfig.showHostedPages) {
+      document.title = `Privacy Policy | ${appName}`;
+    } else if (legalDoc === 'terms' && appConfig.showHostedPages) {
+      document.title = `Terms of Service | ${appName}`;
+    } else if (joinLobbyOpen) {
+      document.title = `Join or Host a Table | ${appName}`;
+    } else if (!hostedRoutePending) {
+      document.title = `${appName} - Online Social Deduction Tabletop & Virtual Grimoire`;
+    }
+  }, [
+    appConfig.appName,
+    appConfig.showHostedPages,
+    activeGame,
+    effectiveNotFoundPath,
+    adminOpen,
+    editorOpen,
+    buildingScriptsOpen,
+    contactOpen,
+    legalDoc,
+    joinLobbyOpen,
+    hostedRoutePending,
+  ]);
 
   if (activeGame) {
     return (
@@ -487,7 +619,7 @@ const AppContent: React.FC = () => {
           onBack={closeAdmin}
           onOpenJoin={() => openJoinLobby()}
           onOpenSignIn={() => openGlobalSignIn('login')}
-          onOpenFeatures={openFeatures}
+          onOpenFeatures={appConfig.showHostedPages ? openFeatures : undefined}
           onOpenScriptEditor={() => openScriptEditor()}
           onOpenBuildingScripts={openBuildingScripts}
           onOpenContact={openContact}
@@ -523,6 +655,24 @@ const AppContent: React.FC = () => {
         {previewBanner}
         <BuildingScriptsPage
           onBack={closeBuildingScripts}
+          onOpenScriptEditor={() => openScriptEditor()}
+        />
+      </>
+    );
+  }
+
+  if (hostedRoutePending) {
+    return <PageLoadingFallback />;
+  }
+
+  if (effectiveNotFoundPath) {
+    return (
+      <>
+        {previewBanner}
+        <NotFoundPage
+          pathname={effectiveNotFoundPath}
+          onGoHome={appConfig.showHostedPages ? openFeatures : () => openJoinLobby()}
+          onOpenJoin={() => openJoinLobby()}
           onOpenScriptEditor={() => openScriptEditor()}
         />
       </>
@@ -572,7 +722,7 @@ const AppContent: React.FC = () => {
           onEnterGame={enterGame}
           onOpenLegal={appConfig.showHostedPages ? openLegalDoc : undefined}
           onOpenScriptEditor={openScriptEditor}
-          onOpenFeatures={openFeatures}
+          onOpenFeatures={appConfig.showHostedPages ? openFeatures : undefined}
           onOpenBuildingScripts={openBuildingScripts}
           onOpenContact={appConfig.showHostedPages ? openContact : undefined}
           onOpenAdmin={openAdmin}

@@ -187,6 +187,25 @@ export function getWaxSealPalette(id?: string): WaxSealColorDefinition | null {
   return WAX_SEAL_MAP.get(id as WaxSealColorId) ?? null;
 }
 
+export function resolveEffectiveWaxSealColor(user: UserSession | null): WaxSealColorId {
+  if (!user || user.isGuest || !user.hasPro) {
+    return DEFAULT_WAX_SEAL_COLOR;
+  }
+  if (user.waxSealColor && WAX_SEAL_MAP.has(user.waxSealColor)) {
+    return user.waxSealColor;
+  }
+  return DEFAULT_WAX_SEAL_COLOR;
+}
+
+export function applyWaxSealColor(colorId: WaxSealColorId): void {
+  const def = WAX_SEAL_MAP.get(colorId) ?? WAX_SEAL_COLORS[0];
+  const root = document.documentElement;
+  root.style.setProperty('--user-wax-bg', def.background);
+  root.style.setProperty('--user-wax-border', def.border);
+  root.style.setProperty('--user-wax-ring', def.ring);
+  root.style.setProperty('--user-wax-glow', def.glow);
+}
+
 export interface SpeakingColorDefinition {
   id: SpeakingColorId;
   name: string;

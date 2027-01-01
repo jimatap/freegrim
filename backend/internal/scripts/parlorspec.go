@@ -106,8 +106,9 @@ type ParlorSpecRole struct {
 }
 
 type ParlorSpecRoleExtras struct {
-	IconKey       string   `json:"iconKey,omitempty"`
-	DisguiseTeams []string `json:"disguiseTeams,omitempty"`
+	IconKey        string                   `json:"iconKey,omitempty"`
+	DisguiseTeams  []string                 `json:"disguiseTeams,omitempty"`
+	ReminderStyles map[string]ReminderStyle `json:"reminderStyles,omitempty"`
 }
 
 type ParlorSpecRoleNight struct {
@@ -232,6 +233,22 @@ func parseParlorSpec(trimmed []byte) (Script, error) {
 			}
 		}
 
+		var reminderStyles map[string]ReminderStyle
+		if r.XGrimCircle != nil && len(r.XGrimCircle.ReminderStyles) > 0 {
+			reminderStyles = make(map[string]ReminderStyle, len(r.XGrimCircle.ReminderStyles))
+			for label, st := range r.XGrimCircle.ReminderStyles {
+				trimmedLabel := strings.TrimSpace(label)
+				icon := strings.TrimSpace(st.IconKey)
+				color := strings.TrimSpace(st.Color)
+				if trimmedLabel != "" && (icon != "" || color != "") {
+					reminderStyles[trimmedLabel] = ReminderStyle{IconKey: icon, Color: color}
+				}
+			}
+			if len(reminderStyles) == 0 {
+				reminderStyles = nil
+			}
+		}
+
 		role := Role{
 			ID:                   r.ID,
 			Name:                 r.Name,
@@ -240,6 +257,7 @@ func parseParlorSpec(trimmed []byte) (Script, error) {
 			Ability:              r.Ability,
 			Reminders:            reminders,
 			ReminderDescriptions: reminderDescs,
+			ReminderStyles:       reminderStyles,
 			Setup:                r.Setup,
 			SetupModifiers:       r.SetupModifiers,
 			DisguiseTeams:        disguiseTeams,
@@ -437,6 +455,23 @@ func ToParlorSpec(sc Script) ParlorSpecScript {
 				roleExtras = &ParlorSpecRoleExtras{}
 			}
 			roleExtras.DisguiseTeams = r.DisguiseTeams
+		}
+		if len(r.ReminderStyles) > 0 {
+			cleanedStyles := make(map[string]ReminderStyle, len(r.ReminderStyles))
+			for label, st := range r.ReminderStyles {
+				trimmedLabel := strings.TrimSpace(label)
+				icon := strings.TrimSpace(st.IconKey)
+				color := strings.TrimSpace(st.Color)
+				if trimmedLabel != "" && (icon != "" || color != "") {
+					cleanedStyles[trimmedLabel] = ReminderStyle{IconKey: icon, Color: color}
+				}
+			}
+			if len(cleanedStyles) > 0 {
+				if roleExtras == nil {
+					roleExtras = &ParlorSpecRoleExtras{}
+				}
+				roleExtras.ReminderStyles = cleanedStyles
+			}
 		}
 
 		subtype := strings.TrimSpace(r.Subtype)

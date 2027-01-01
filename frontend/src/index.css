@@ -14,6 +14,12 @@
   --wax-red-dark: #6b1516;
   --wax-red-light: #c44a45;
 
+  /* Active User Wax Seal Palette (synced dynamically from user.waxSealColor) */
+  --user-wax-bg: radial-gradient(circle at 34% 28%, #b83735 0%, #8a1f20 68%, #5e1213 100%);
+  --user-wax-border: #f3d89c;
+  --user-wax-ring: #d94c46;
+  --user-wax-glow: rgba(217, 76, 70, 0.72);
+
   /* Borders */
   --border-subtle: rgba(212, 195, 160, 0.14);
   --border-strong: rgba(212, 195, 160, 0.28);
@@ -942,6 +948,225 @@ button {
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(196, 152, 82, 0.22);
 }
 
+/* ==========================================================================
+   Themed Checkboxes (User Wax Seal) & Settings Toggles (Candlelit Brass)
+   ========================================================================== */
+
+input[type='checkbox']:not(.wt-toggle) {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: radial-gradient(circle at 35% 35%, #231a14 0%, #120d0a 100%);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75);
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.16s var(--ease-bounce);
+}
+
+input[type='checkbox']:not(.wt-toggle):hover:not(:disabled) {
+  border-color: var(--user-wax-ring);
+}
+
+input[type='checkbox']:not(.wt-toggle):focus-visible {
+  outline: 2px solid var(--accent-brass);
+  outline-offset: 2px;
+}
+
+input[type='checkbox']:not(.wt-toggle)::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  transform: scale(0);
+  transition: transform 0.16s var(--ease-bounce);
+  background: #fdf3df;
+  clip-path: polygon(14% 48%, 0 62%, 42% 100%, 100% 22%, 85% 10%, 40% 72%);
+}
+
+input[type='checkbox']:not(.wt-toggle):checked {
+  background: var(--user-wax-bg);
+  border-color: var(--user-wax-border);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 236, 214, 0.38),
+    0 0 10px var(--user-wax-glow);
+  transform: scale(1.04);
+}
+
+input[type='checkbox']:not(.wt-toggle):checked::after {
+  transform: scale(1);
+}
+
+input[type='checkbox']:not(.wt-toggle):disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+input[type='checkbox'].wt-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 34px;
+  height: 19px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(12, 9, 7, 0.88);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75);
+  position: relative;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+input[type='checkbox'].wt-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #9d8b74 0%, #6d5f4e 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  transition: transform 0.18s var(--ease-bounce), background 0.18s ease, box-shadow 0.18s ease;
+}
+
+input[type='checkbox'].wt-toggle:hover:not(:disabled) {
+  border-color: var(--border-brass);
+}
+
+input[type='checkbox'].wt-toggle:focus-visible {
+  outline: 2px solid var(--accent-brass);
+  outline-offset: 2px;
+}
+
+input[type='checkbox'].wt-toggle:checked {
+  background: linear-gradient(180deg, rgba(196, 152, 82, 0.36) 0%, rgba(140, 98, 40, 0.34) 100%);
+  border-color: var(--accent-brass);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.5),
+    0 0 10px rgba(196, 152, 82, 0.28);
+}
+
+input[type='checkbox'].wt-toggle:checked::after {
+  transform: translateX(15px);
+  background: radial-gradient(circle at 35% 35%, #fff2cc 0%, #d4a44d 75%, #9c6f28 100%);
+  box-shadow: 0 0 8px rgba(242, 200, 110, 0.75);
+}
+
+input[type='checkbox'].wt-toggle:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Themed Brass Number Stepper (replaces native browser number spinners)
+   ========================================================================== */
+
+.wt-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--input-bg);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.wt-stepper:focus-within {
+  border-color: var(--accent-brass);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(196, 152, 82, 0.22);
+}
+
+.wt-stepper.is-disabled {
+  opacity: 0.42;
+}
+
+.wt-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+  border: none;
+  background: linear-gradient(180deg, rgba(196, 152, 82, 0.12) 0%, rgba(120, 86, 38, 0.12) 100%);
+  color: var(--accent-brass);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.wt-stepper-btn:first-child {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.wt-stepper-btn:last-child {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.wt-stepper-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(196, 152, 82, 0.26) 0%, rgba(146, 106, 48, 0.24) 100%);
+  color: var(--text-primary);
+}
+
+.wt-stepper-btn:active:not(:disabled) {
+  background: rgba(196, 152, 82, 0.34);
+}
+
+.wt-stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.wt-stepper-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: center;
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0.42rem 0.25rem;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.wt-stepper-input::-webkit-inner-spin-button,
+.wt-stepper-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.wt-stepper.is-compact {
+  width: auto;
+}
+
+.wt-stepper.is-compact .wt-stepper-btn {
+  width: 24px;
+}
+
+.wt-stepper.is-compact .wt-stepper-input {
+  width: 36px;
+  font-size: 0.74rem;
+  padding: 0.24rem 0.15rem;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -1044,10 +1269,14 @@ button {
 }
 
 .wt-celestial-sun {
+  transform: translate(-50%, -50%);
+  transform-origin: center center;
   animation: celestialSunSpin 54s linear infinite;
 }
 
 .wt-celestial-moon {
+  transform: translate(-50%, -50%);
+  transform-origin: center center;
   animation: celestialMoonPulse 4.8s ease-in-out infinite;
 }
 
@@ -1081,8 +1310,9 @@ button {
   transition: left 0.5s var(--ease-spring), top 0.5s var(--ease-spring);
 }
 
-.wt-seat-pod:hover {
-  z-index: 30 !important;
+.wt-seat-pod:hover,
+.wt-seat-pod:has(:focus-visible) {
+  z-index: 39 !important;
 }
 
 .wt-seat-token:hover {
@@ -1098,7 +1328,6 @@ button {
 }
 
 .wt-seat-btn {
-  will-change: transform;
   transition: transform 0.18s var(--ease-bounce), opacity 0.3s ease, filter 0.3s ease, box-shadow 0.22s ease;
 }
 
@@ -1113,7 +1342,6 @@ button {
 }
 
 .wt-rem-hover {
-  will-change: transform;
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 
@@ -2379,8 +2607,7 @@ button {
 
 .mce-setup-card input[type='checkbox'],
 .mce-night-check input[type='checkbox'] {
-  accent-color: var(--accent-brass);
-  margin-top: 0.12rem;
+  margin-top: 0.1rem;
   cursor: pointer;
 }
 

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Role, TeamType, UserSession } from '../types/game';
 import { RoleIcon, TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
+import { NumberStepper } from './NumberStepper';
 import { ICON_CATEGORIES, TOKEN_ICON_LIBRARY, type IconCategory, TokenGlyph } from './iconLibrary';
 import {
   findLibraryMatch,
@@ -872,19 +873,19 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                         </label>
                         <div className="mce-night-num-wrap">
                           <span>#</span>
-                          <input
-                            type="number"
+                          <NumberStepper
+                            compact
                             min={1}
                             max={999}
                             disabled={draft.firstNight <= 0}
                             value={draft.firstNight > 0 ? draft.firstNight : ''}
-                            onChange={(e) =>
+                            ariaLabel="First Night Order"
+                            onChange={(next) =>
                               setDraft((prev) => ({
                                 ...prev,
-                                firstNight: Math.max(1, Number(e.target.value) || 1),
+                                firstNight: Math.max(1, next),
                               }))
                             }
-                            className="mce-input mce-night-num"
                           />
                         </div>
                       </div>
@@ -916,19 +917,19 @@ export const MiniCharacterEditorModal: React.FC<Props> = ({
                         </label>
                         <div className="mce-night-num-wrap">
                           <span>#</span>
-                          <input
-                            type="number"
+                          <NumberStepper
+                            compact
                             min={1}
                             max={999}
                             disabled={draft.otherNight <= 0}
                             value={draft.otherNight > 0 ? draft.otherNight : ''}
-                            onChange={(e) =>
+                            ariaLabel="Other Nights Order"
+                            onChange={(next) =>
                               setDraft((prev) => ({
                                 ...prev,
-                                otherNight: Math.max(1, Number(e.target.value) || 1),
+                                otherNight: Math.max(1, next),
                               }))
                             }
-                            className="mce-input mce-night-num"
                           />
                         </div>
                       </div>

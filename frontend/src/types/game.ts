@@ -40,6 +40,11 @@ export interface StatusEffect {
   color?: string;
 }
 
+export interface ReminderStyle {
+  iconKey?: string;
+  color?: string;
+}
+
 export interface Role {
   id: string;
   name: string;
@@ -54,6 +59,7 @@ export interface Role {
   otherNightAction?: NightAction;
   reminders: string[];
   reminderDescriptions?: Record<string, string>;
+  reminderStyles?: Record<string, ReminderStyle>;
   setup: boolean;
   setupModifiers?: SetupModifier[];
   disguiseTeams?: TeamType[];
@@ -195,6 +201,7 @@ export interface ShadowGameState {
   customWanderers?: Role[];
   editedBaseRoles?: Record<string, Role>;
   customRoleIds?: string[];
+  roleAliases?: Record<string, string>;
   openGraveReveal?: OpenGraveReveal;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
   nightCompletedSteps?: Record<string, string>;
@@ -513,6 +520,7 @@ export interface GameState {
   customWanderers?: Role[];
   editedBaseRoles?: Record<string, Role>;
   customRoleIds?: string[];
+  roleAliases?: Record<string, string>;
   lastLot?: TableLot;
   tableTimer?: TableTimer;
   whisperCurfewActive?: boolean;
@@ -546,6 +554,7 @@ export interface UserSession {
   nameplateStyle?: NameplateStyleId;
   tableVisibility?: TableVisibility;
   keybinds?: Partial<Record<string, string>>;
+  roleAliases?: Record<string, string>;
   compactScriptDrawer?: boolean;
   role: 'guest' | 'player' | 'storyteller' | 'admin';
   planTier: 'free' | 'storyteller_pro';

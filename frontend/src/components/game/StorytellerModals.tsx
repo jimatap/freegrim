@@ -431,18 +431,12 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               style={{
                 display: 'flex',
                 alignItems: 'flex-start',
-                gap: '0.6rem',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
                 cursor: shadowNominationActive && hearthShadowMode ? 'not-allowed' : 'pointer',
                 opacity: shadowNominationActive && hearthShadowMode ? 0.65 : 1,
               }}
             >
-              <input
-                type="checkbox"
-                checked={hearthShadowMode}
-                disabled={shadowNominationActive && hearthShadowMode}
-                onChange={(e) => onToggleHearthShadow(e.target.checked)}
-                style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-              />
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                   Hearth &amp; Shadow Mode (Two Simultaneous Scripts)
@@ -456,6 +450,15 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                   </div>
                 )}
               </div>
+              <input
+                type="checkbox"
+                role="switch"
+                className="wt-toggle"
+                checked={hearthShadowMode}
+                disabled={shadowNominationActive && hearthShadowMode}
+                onChange={(e) => onToggleHearthShadow(e.target.checked)}
+                style={{ marginTop: '0.15rem' }}
+              />
             </label>
 
             {hearthShadowMode && (
@@ -532,7 +535,8 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               borderRadius: '8px',
               background: 'rgba(212, 195, 160, 0.045)',
@@ -540,27 +544,30 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.showVoteHistory}
-              onChange={(e) => onUpdate({ showVoteHistory: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Show Vote History to Players
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
-                Players can view past nominations and vote counts in the Votes tab. Uncheck to keep vote history Storyteller-only.
+                Players can view past nominations and vote counts in the Votes tab. Turn off to keep vote history Storyteller-only.
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.showVoteHistory}
+              onChange={(e) => onUpdate({ showVoteHistory: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
 
           <label
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               marginLeft: '1.15rem',
               borderRadius: '8px',
@@ -570,21 +577,23 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               opacity: visibility.showVoteHistory ? 1 : 0.48,
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.showVoterNames}
-              disabled={!visibility.showVoteHistory}
-              onChange={(e) => onUpdate({ showVoterNames: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Show Individual Voter Names
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
-                Lists who voted on each nomination. Uncheck to show vote totals only.
+                Lists who voted on each nomination. Turn off to show vote totals only.
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.showVoterNames}
+              disabled={!visibility.showVoteHistory}
+              onChange={(e) => onUpdate({ showVoterNames: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
 
           <div style={{ height: '1px', background: 'rgba(212, 195, 160, 0.12)', margin: '0.2rem 0' }} />
@@ -597,7 +606,8 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               borderRadius: '8px',
               background: 'rgba(212, 195, 160, 0.045)',
@@ -605,12 +615,6 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.hideNightDeathsUntilDawn}
-              onChange={(e) => onUpdate({ hideNightDeathsUntilDawn: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Hide Night Deaths &amp; Changes Until Dawn
@@ -619,13 +623,22 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 Masks Storyteller kills, revivals, and ghost-vote updates from players during Night until you click Dawn.
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.hideNightDeathsUntilDawn}
+              onChange={(e) => onUpdate({ hideNightDeathsUntilDawn: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
 
           <label
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               borderRadius: '8px',
               background: 'rgba(212, 195, 160, 0.045)',
@@ -633,12 +646,6 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.showNightOrder}
-              onChange={(e) => onUpdate({ showNightOrder: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Show Night Order Sheet to Players
@@ -647,13 +654,22 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 Lets players open the First Night / Other Nights reference sheet from the top bar.
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.showNightOrder}
+              onChange={(e) => onUpdate({ showNightOrder: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
 
           <label
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               borderRadius: '8px',
               background: 'rgba(212, 195, 160, 0.045)',
@@ -661,27 +677,30 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.allowNightWhispers}
-              onChange={(e) => onUpdate({ allowNightWhispers: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Allow Private Whispers at Night
               </div>
               <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
-                Allows neighbor whispers during Night. Uncheck to pause player whispers at Night (Storyteller DMs remain open).
+                Allows neighbor whispers during Night. Turn off to pause player whispers at Night (Storyteller DMs remain open).
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.allowNightWhispers}
+              onChange={(e) => onUpdate({ allowNightWhispers: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
 
           <label
             style={{
               display: 'flex',
               alignItems: 'flex-start',
-              gap: '0.6rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
               padding: '0.55rem 0.65rem',
               borderRadius: '8px',
               background: 'rgba(212, 195, 160, 0.045)',
@@ -689,12 +708,6 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               cursor: 'pointer',
             }}
           >
-            <input
-              type="checkbox"
-              checked={visibility.blockSpoiledSeatClaim ?? true}
-              onChange={(e) => onUpdate({ blockSpoiledSeatClaim: e.target.checked })}
-              style={{ marginTop: '0.18rem', accentColor: 'var(--accent-brass)' }}
-            />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 Block Grimoire-Spoiled Spectators From Claiming Seats
@@ -703,18 +716,16 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 Prevents spectators who have viewed the Grimoire this game from taking an open seat until you clear the Grimoire for the next game.
               </div>
             </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.blockSpoiledSeatClaim ?? true}
+              onChange={(e) => onUpdate({ blockSpoiledSeatClaim: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
           </label>
-          <div
-            role="switch"
-            tabIndex={0}
-            aria-checked={visibility.allowPlayerBluffs ?? true}
-            onClick={() => onUpdate({ allowPlayerBluffs: !(visibility.allowPlayerBluffs ?? true) })}
-            onKeyDown={(e) => {
-              if (e.key === ' ' || e.key === 'Enter') {
-                e.preventDefault();
-                onUpdate({ allowPlayerBluffs: !(visibility.allowPlayerBluffs ?? true) });
-              }
-            }}
+          <label
             style={{
               display: 'flex',
               alignItems: 'flex-start',
@@ -735,37 +746,15 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 Lets players track personal bluff notes in a Bluffs tab and click roles on the script to mark what they think is in play.
               </div>
             </div>
-            <span
-              aria-hidden="true"
-              style={{
-                marginTop: '0.15rem',
-                width: 34,
-                height: 20,
-                borderRadius: '999px',
-                background: (visibility.allowPlayerBluffs ?? true)
-                  ? 'linear-gradient(180deg, #b88836, #7d571c)'
-                  : 'rgba(255, 255, 255, 0.12)',
-                border: `1px solid ${(visibility.allowPlayerBluffs ?? true) ? '#f5dfa4' : 'var(--border-subtle)'}`,
-                position: 'relative',
-                flexShrink: 0,
-                transition: 'background 0.16s ease',
-              }}
-            >
-              <span
-                style={{
-                  position: 'absolute',
-                  top: 2,
-                  left: (visibility.allowPlayerBluffs ?? true) ? 16 : 2,
-                  width: 14,
-                  height: 14,
-                  borderRadius: '999px',
-                  background: '#fff8ea',
-                  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.55)',
-                  transition: 'left 0.16s ease',
-                }}
-              />
-            </span>
-          </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              checked={visibility.allowPlayerBluffs ?? true}
+              onChange={(e) => onUpdate({ allowPlayerBluffs: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
+          </label>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.2rem' }}>

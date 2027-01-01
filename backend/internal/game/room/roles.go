@@ -16,6 +16,35 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	dirty := false
 	isShadow := r.isShadowSlotLocked(msg.GameSlot)
 	switch msg.Type {
+	case "set_role_aliases":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		cleaned := make(map[string]string)
+		for rawID, rawAlias := range msg.RoleAliases {
+			id := strings.TrimSpace(rawID)
+			alias := strings.TrimSpace(rawAlias)
+			if id == "" || alias == "" || len(id) > 80 {
+				continue
+			}
+			if len(alias) > 48 {
+				alias = strings.TrimSpace(alias[:48])
+			}
+			if alias == "" {
+				continue
+			}
+			cleaned[id] = alias
+			if len(cleaned) >= 300 {
+				break
+			}
+		}
+		if len(cleaned) == 0 {
+			r.State.RoleAliases = nil
+		} else {
+			r.State.RoleAliases = cleaned
+		}
+		dirty = true
+
 	case "set_hearth_shadow_mode":
 		if !c.IsStoryteller || msg.Enabled == nil {
 			return false, true
@@ -1294,6 +1323,169 @@ func defaultPlatformWanderers() []scripts.Role {
 			Reminders: []string{"Extra Nom"},
 			IconKey:   "scroll",
 		},
+		{
+			ID:        "grim_wanderer_pauper",
+			Name:      "Pauper",
+			Team:      "wanderer",
+			Ability:   "You must use a vote token to vote. If a dead player gives you theirs, you learn their alignment. You are sober and healthy.",
+			Reminders: []string{"Gave Token"},
+			IconKey:   "coin_tails",
+		},
+		{
+			ID:                 "grim_wanderer_town_clerk",
+			Name:               "Town Clerk",
+			Team:               "wanderer",
+			Ability:            "Each night, choose a player (not yourself): their vote counts as 3 votes tomorrow.",
+			FirstNight:         1,
+			FirstNightReminder: "Wake the Town Clerk. They point to a player; place the 3 Votes reminder on that player.",
+			OtherNight:         1,
+			OtherNightReminder: "Wake the Town Clerk. They point to a player; move the 3 Votes reminder to that player.",
+			Reminders:          []string{"3 Votes"},
+			IconKey:            "quill",
+		},
+		{
+			ID:        "grim_wanderer_duelist",
+			Name:      "Duelist",
+			Team:      "wanderer",
+			Ability:   "Each day, after the 1st vote has been tallied, you may choose a player that voted: they die.",
+			Reminders: []string{"Shot"},
+			IconKey:   "crossbow",
+		},
+		{
+			ID:        "grim_wanderer_martyr",
+			Name:      "Martyr",
+			Team:      "wanderer",
+			Ability:   "If a player of your alignment is executed, you might be executed instead.",
+			Reminders: []string{"Spared"},
+			IconKey:   "halo",
+		},
+		{
+			ID:                 "grim_wanderer_pickpocket",
+			Name:               "Pickpocket",
+			Team:               "wanderer",
+			Ability:            "Each night, choose a player (not yourself): their vote counts negatively tomorrow.",
+			FirstNight:         2,
+			FirstNightReminder: "Wake the Pickpocket. They point to a player; place the Negative Vote reminder on that player.",
+			OtherNight:         2,
+			OtherNightReminder: "Wake the Pickpocket. They point to a player; move the Negative Vote reminder to that player.",
+			Reminders:          []string{"Negative Vote"},
+			IconKey:            "dagger",
+		},
+		{
+			ID:                 "grim_wanderer_novice",
+			Name:               "Novice",
+			Team:               "wanderer",
+			Ability:            "On your 1st night, you gain a Citizen ability (if good), or an Accomplice ability (if evil).",
+			FirstNight:         3,
+			FirstNightReminder: "Show the Novice the role token of the out-of-play Citizen (if good) or Accomplice (if evil) ability they gain.",
+			Reminders:          []string{"Is the Novice"},
+			IconKey:            "candle",
+		},
+		{
+			ID:        "grim_wanderer_vicar",
+			Name:      "Vicar",
+			Team:      "wanderer",
+			Ability:   "Only the Storyteller can nominate. At least 1 player of the opposing alignment must be nominated each day.",
+			Reminders: []string{"Nominated Good", "Nominated Evil"},
+			IconKey:   "wax_seal",
+		},
+		{
+			ID:        "grim_wanderer_magistrate",
+			Name:      "Magistrate",
+			Team:      "wanderer",
+			Ability:   "Once per game, if another player nominated, you may choose to force the current execution to pass or fail.",
+			Reminders: []string{"No Ability"},
+			IconKey:   "gavel",
+		},
+		{
+			ID:        "grim_wanderer_governess",
+			Name:      "Governess",
+			Team:      "wanderer",
+			Ability:   "Each day, you may choose up to 3 sets of 2 players to swap seats. Players may not leave their seats to talk in private.",
+			Reminders: []string{"Swapped"},
+			IconKey:   "key",
+		},
+		{
+			ID:      "grim_wanderer_medium",
+			Name:    "Medium",
+			Team:    "wanderer",
+			Ability: "Only you and the dead can vote. Dead players do not need a vote token to vote. A 50% majority is not required.",
+			IconKey: "crystal_orb",
+		},
+		{
+			ID:                 "grim_wanderer_roaster",
+			Name:               "Roaster",
+			Team:               "wanderer",
+			Ability:            "Each night, until dusk, 1 player becomes sober, healthy, and gets true info, or their ability works twice. They learn which.",
+			FirstNight:         4,
+			FirstNightReminder: "Choose a player; wake them and tell them whether they are sober and healthy or their ability works twice until dusk.",
+			OtherNight:         4,
+			OtherNightReminder: "Choose a player; wake them and tell them whether they are sober and healthy or their ability works twice until dusk.",
+			Reminders:          []string{"Sober & Healthy", "Acts Twice"},
+			IconKey:            "cup",
+		},
+		{
+			ID:                 "grim_wanderer_grave_robber",
+			Name:               "Grave Robber",
+			Team:               "wanderer",
+			Ability:            "Once per game, at night*, choose a dead player: they regain their ability until dusk.",
+			OtherNight:         3,
+			OtherNightReminder: "If unused, wake the Grave Robber. They may point to a dead player to restore their ability until dusk.",
+			Reminders:          []string{"Has Ability", "No Ability"},
+			IconKey:            "shovel",
+		},
+		{
+			ID:        "grim_wanderer_carver",
+			Name:      "Carver",
+			Team:      "wanderer",
+			Ability:   "Each day, after the 1st execution, you may nominate again.",
+			Reminders: []string{"Extra Execution"},
+			IconKey:   "axe",
+		},
+		{
+			ID:        "grim_wanderer_misfit",
+			Name:      "Misfit",
+			Team:      "wanderer",
+			Ability:   "If you were funny today, you cannot die by exile.",
+			Reminders: []string{"Funny Today"},
+			IconKey:   "jester",
+		},
+		{
+			ID:                 "grim_wanderer_temptress",
+			Name:               "Temptress",
+			Team:               "wanderer",
+			Ability:            "Each night*, choose a living player: if they agree, you learn their character, but you both might die.",
+			OtherNight:         5,
+			OtherNightReminder: "Wake the Temptress to point to a living player. Wake that player to ask if they agree; if so, show the Temptress their role token, and decide if both die.",
+			Reminders:          []string{"Dead"},
+			IconKey:            "rose",
+		},
+		{
+			ID:                 "grim_wanderer_trickster",
+			Name:               "Trickster",
+			Team:               "wanderer",
+			Ability:            "Each day, choose a player: a different player changes character tonight.",
+			OtherNight:         6,
+			OtherNightReminder: "Choose a player other than the one marked Not Me and change their character.",
+			Reminders:          []string{"Not Me"},
+			IconKey:            "mask",
+		},
+		{
+			ID:        "grim_wanderer_enforcer",
+			Name:      "Enforcer",
+			Team:      "wanderer",
+			Ability:   "Once per day, you may choose to kill a living neighbor, if your other living neighbor agrees.",
+			Reminders: []string{"Marked"},
+			IconKey:   "fist",
+		},
+		{
+			ID:        "grim_wanderer_familiar",
+			Name:      "Familiar",
+			Team:      "wanderer",
+			Ability:   "All players start knowing a player of your alignment. You may choose to kill anyone who nominates them.",
+			Reminders: []string{"Bonded"},
+			IconKey:   "owl",
+		},
 	}
 }
 
@@ -1307,15 +1499,73 @@ func randomWandererAlignment() string {
 
 func (r *Room) dealRandomRolesLocked() {
 	players := r.State.Players
-	n := len(players)
-	wandererCount := 0
-	coreCount := n
-	if n > MaxPlayers {
-		wandererCount = n - MaxPlayers
-		coreCount = MaxPlayers
+	if len(players) == 0 {
+		return
 	}
+
+	// Preserve already-assigned seats (e.g. Wanderers/Travellers or manually set roles)
+	// and only deal to unassigned seats.
+	unassigned := make([]*Player, 0, len(players))
+	usedRoleIDs := make(map[string]bool)
+	assignedCore := 0
+	assignedWanderers := 0
+	assignedTeamCounts := map[string]int{}
+	var assignedEvilRoles []scripts.Role
+
+	for _, p := range players {
+		if strings.TrimSpace(p.RoleID) == "" {
+			unassigned = append(unassigned, p)
+			continue
+		}
+		usedRoleIDs[p.RoleID] = true
+		if strings.TrimSpace(p.PerceivedRoleID) != "" {
+			usedRoleIDs[p.PerceivedRoleID] = true
+		}
+		if role, ok := r.findAnyRoleLocked(p.RoleID); ok {
+			if role.Team == "wanderer" {
+				assignedWanderers++
+			} else {
+				assignedCore++
+				assignedTeamCounts[role.Team]++
+				if role.Team == "fiend" || role.Team == "accomplice" {
+					assignedEvilRoles = append(assignedEvilRoles, role)
+				}
+			}
+		} else {
+			assignedCore++
+		}
+	}
+	if len(unassigned) == 0 {
+		return
+	}
+
+	totalCoreSeats := len(players) - assignedWanderers
+	if totalCoreSeats > MaxPlayers {
+		totalCoreSeats = MaxPlayers
+	}
+	if totalCoreSeats < assignedCore {
+		totalCoreSeats = assignedCore
+	}
+	neededCore := totalCoreSeats - assignedCore
+	if neededCore > len(unassigned) {
+		neededCore = len(unassigned)
+	}
+	wandererCount := len(unassigned) - neededCore
+
 	var citizens, strangers, accomplices, fiends, scriptWanderers []scripts.Role
+	var allCitizens []scripts.Role
+	seenScriptRole := make(map[string]bool)
 	for _, role := range r.State.Script.Roles {
+		if role.ID == "" || seenScriptRole[role.ID] {
+			continue
+		}
+		seenScriptRole[role.ID] = true
+		if role.Team == "citizen" {
+			allCitizens = append(allCitizens, role)
+		}
+		if usedRoleIDs[role.ID] {
+			continue
+		}
 		switch role.Team {
 		case "citizen":
 			citizens = append(citizens, role)
@@ -1342,40 +1592,40 @@ func (r *Room) dealRandomRolesLocked() {
 	fiendCount := 1
 	accompliceCount := 1
 	strangerCount := 0
-	if distRow, ok := r.State.Script.Distributions[fmt.Sprintf("%d", coreCount)]; ok && len(distRow) > 0 {
+	if distRow, ok := r.State.Script.Distributions[fmt.Sprintf("%d", totalCoreSeats)]; ok && len(distRow) > 0 {
 		fiendCount = distRow["fiend"]
 		accompliceCount = distRow["accomplice"]
 		strangerCount = distRow["stranger"]
 	} else {
 		switch {
-		case coreCount >= 15:
+		case totalCoreSeats >= 15:
 			accompliceCount = 3
 			strangerCount = 2
-		case coreCount == 14:
+		case totalCoreSeats == 14:
 			accompliceCount = 3
 			strangerCount = 1
-		case coreCount == 13:
+		case totalCoreSeats == 13:
 			accompliceCount = 3
 			strangerCount = 0
-		case coreCount == 12:
+		case totalCoreSeats == 12:
 			accompliceCount = 2
 			strangerCount = 2
-		case coreCount == 11:
+		case totalCoreSeats == 11:
 			accompliceCount = 2
 			strangerCount = 1
-		case coreCount == 10:
+		case totalCoreSeats == 10:
 			accompliceCount = 2
 			strangerCount = 0
-		case coreCount == 9:
+		case totalCoreSeats == 9:
 			accompliceCount = 1
 			strangerCount = 2
-		case coreCount == 8:
+		case totalCoreSeats == 8:
 			accompliceCount = 1
 			strangerCount = 1
-		case coreCount == 7:
+		case totalCoreSeats == 7:
 			accompliceCount = 1
 			strangerCount = 0
-		case coreCount == 6:
+		case totalCoreSeats == 6:
 			accompliceCount = 1
 			strangerCount = 1
 		default:
@@ -1394,57 +1644,99 @@ func (r *Room) dealRandomRolesLocked() {
 		return src[:count]
 	}
 
-	pickedFiends := pick(fiends, fiendCount)
-	pickedAccomplices := pick(accomplices, accompliceCount)
+	neededFiends := fiendCount - assignedTeamCounts["fiend"]
+	if neededFiends > neededCore {
+		neededFiends = neededCore
+	}
+	pickedFiends := pick(fiends, neededFiends)
 
-	// Apply setup-modifying evil roles (e.g., +2 Strangers, +1 Stranger, -1 Stranger).
+	neededAccomplices := accompliceCount - assignedTeamCounts["accomplice"]
+	if remaining := neededCore - len(pickedFiends); neededAccomplices > remaining {
+		neededAccomplices = remaining
+	}
+	pickedAccomplices := pick(accomplices, neededAccomplices)
+
+	// Apply setup-modifying evil roles (both pre-assigned and newly picked).
+	for _, role := range assignedEvilRoles {
+		strangerCount += strangerSetupDelta(role, strangerCount)
+	}
 	for _, role := range pickedFiends {
 		strangerCount += strangerSetupDelta(role, strangerCount)
 	}
 	for _, role := range pickedAccomplices {
 		strangerCount += strangerSetupDelta(role, strangerCount)
 	}
-	maxGoodSlots := coreCount - len(pickedFiends) - len(pickedAccomplices)
+	maxGoodSlots := neededCore - len(pickedFiends) - len(pickedAccomplices)
 	if maxGoodSlots < 0 {
 		maxGoodSlots = 0
 	}
-	if strangerCount < 0 {
-		strangerCount = 0
+	neededStrangers := strangerCount - assignedTeamCounts["stranger"]
+	if neededStrangers < 0 {
+		neededStrangers = 0
 	}
-	if strangerCount > len(strangers) {
-		strangerCount = len(strangers)
+	if neededStrangers > len(strangers) {
+		neededStrangers = len(strangers)
 	}
-	if strangerCount > maxGoodSlots {
-		strangerCount = maxGoodSlots
+	if neededStrangers > maxGoodSlots {
+		neededStrangers = maxGoodSlots
 	}
-	citizenCount := maxGoodSlots - strangerCount
+	pickedStrangers := pick(strangers, neededStrangers)
+
+	citizenCount := maxGoodSlots - len(pickedStrangers)
 	if citizenCount < 0 {
 		citizenCount = 0
 	}
+	pickedCitizens := pick(citizens, citizenCount)
 
-	bag := make([]scripts.Role, 0, n)
-	bag = append(bag, pickedFiends...)
-	bag = append(bag, pickedAccomplices...)
-	bag = append(bag, pick(strangers, strangerCount)...)
-	bag = append(bag, pick(citizens, citizenCount)...)
-	// Top up core slots if script had fewer roles in a team.
-	all := append(append([]scripts.Role{}, citizens...), strangers...)
-	for len(bag) < coreCount && len(all) > 0 {
-		bag = append(bag, all[len(bag)%len(all)])
+	bag := make([]scripts.Role, 0, len(unassigned))
+	inBag := make(map[string]bool)
+	addUnique := func(list []scripts.Role) {
+		for _, role := range list {
+			if !usedRoleIDs[role.ID] && !inBag[role.ID] {
+				bag = append(bag, role)
+				inBag[role.ID] = true
+			}
+		}
+	}
+	addUnique(pickedFiends)
+	addUnique(pickedAccomplices)
+	addUnique(pickedStrangers)
+	addUnique(pickedCitizens)
+
+	// Top up remaining core slots using ONLY unused unique roles from the script.
+	// Never deal duplicate roles when the script has fewer unique roles than seats.
+	if len(bag) < neededCore {
+		leftovers := make([]scripts.Role, 0, len(citizens)+len(strangers)+len(accomplices)+len(fiends))
+		for _, group := range [][]scripts.Role{citizens, strangers, accomplices, fiends} {
+			for _, role := range group {
+				if !usedRoleIDs[role.ID] && !inBag[role.ID] {
+					leftovers = append(leftovers, role)
+				}
+			}
+		}
+		for _, role := range leftovers {
+			if len(bag) >= neededCore {
+				break
+			}
+			bag = append(bag, role)
+			inBag[role.ID] = true
+		}
 	}
 
 	// Seats above 15 are dealt Wanderer roles (script Wanderers first, then built-in platform Wanderers).
 	if wandererCount > 0 {
-		wandererPool := make([]scripts.Role, 0, len(scriptWanderers)+6)
+		fallback := defaultPlatformWanderers()
+		wandererPool := make([]scripts.Role, 0, len(scriptWanderers)+len(fallback))
 		seenWanderer := make(map[string]bool)
 		for _, w := range scriptWanderers {
-			wandererPool = append(wandererPool, w)
-			seenWanderer[w.ID] = true
+			if !usedRoleIDs[w.ID] && !inBag[w.ID] && !seenWanderer[w.ID] {
+				wandererPool = append(wandererPool, w)
+				seenWanderer[w.ID] = true
+			}
 		}
-		fallback := defaultPlatformWanderers()
 		shuffle(fallback)
 		for _, w := range fallback {
-			if !seenWanderer[w.ID] {
+			if !usedRoleIDs[w.ID] && !inBag[w.ID] && !seenWanderer[w.ID] {
 				wandererPool = append(wandererPool, w)
 				seenWanderer[w.ID] = true
 			}
@@ -1454,12 +1746,17 @@ func (r *Room) dealRandomRolesLocked() {
 			wCopy := w
 			r.ensureCustomWandererLocked(&wCopy)
 			bag = append(bag, w)
+			inBag[w.ID] = true
 		}
 	}
 
 	rand.Shuffle(len(bag), func(i, j int) { bag[i], bag[j] = bag[j], bag[i] })
+	if len(bag) < len(unassigned) {
+		rand.Shuffle(len(unassigned), func(i, j int) { unassigned[i], unassigned[j] = unassigned[j], unassigned[i] })
+	}
 
-	for i, p := range players {
+	newlyDealt := make([]*Player, 0, len(bag))
+	for i, p := range unassigned {
 		if i < len(bag) {
 			p.RoleID = bag[i].ID
 			p.PerceivedRoleID = ""
@@ -1475,15 +1772,19 @@ func (r *Room) dealRandomRolesLocked() {
 			p.DiedDay = 0
 			p.HasGhostVote = true
 			p.Reminders = []ReminderToken{}
+			newlyDealt = append(newlyDealt, p)
 		}
 	}
-	// Assign perceived roles for disguised characters (e.g. Drunk, Lunatic, Marionette)
-	// before suggesting Fiend bluffs so fake roles don't collide with bluffs.
-	used := make(map[string]bool)
+	// Assign perceived roles for newly dealt disguised characters (e.g. Drunk, Lunatic, Marionette)
+	// before suggesting Fiend bluffs so fake roles don't collide with bluffs or pre-assigned roles.
+	used := make(map[string]bool, len(usedRoleIDs)+len(bag))
+	for id := range usedRoleIDs {
+		used[id] = true
+	}
 	for _, role := range bag {
 		used[role.ID] = true
 	}
-	for _, p := range players {
+	for _, p := range newlyDealt {
 		if role, ok := r.findScriptRoleLocked(p.RoleID); ok && len(scripts.EffectiveDisguiseTeams(role)) > 0 {
 			if perceived := r.pickPerceivedRoleLocked(role, used); perceived != "" {
 				p.PerceivedRoleID = perceived
@@ -1492,8 +1793,9 @@ func (r *Room) dealRandomRolesLocked() {
 		}
 	}
 	// Suggest 3 unused good roles as bluffs.
+	shuffle(allCitizens)
 	bluffs := make([]string, 0, 3)
-	for _, role := range citizens {
+	for _, role := range allCitizens {
 		if !used[role.ID] && len(bluffs) < 3 {
 			bluffs = append(bluffs, role.ID)
 		}

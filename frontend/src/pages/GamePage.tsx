@@ -42,6 +42,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Tag,
   Timer,
   Trophy,
   Unlock,
@@ -112,6 +113,7 @@ import { InviteToRoomModal } from '../components/InviteToRoomModal';
 import { RoomVideoGrid } from '../components/RoomVideoGrid';
 import { ScriptLoaderModal } from '../components/ScriptLoaderModal';
 import { MiniCharacterEditorModal } from '../components/MiniCharacterEditorModal';
+import { QuickRenameModal } from '../components/QuickRenameModal';
 import { SpectatorChatPanel } from '../components/SpectatorChatPanel';
 import { StorytellerCard } from '../components/StorytellerCard';
 import { StorytellerSeatModal } from '../components/StorytellerSeatModal';
@@ -149,7 +151,9 @@ import {
 } from '../utils/tableSounds';
 import {
   HEARTH_SHADOW_THEMES,
+  applyRoleAlias,
   getAllRolesForSlot,
+  getRawRolesForSlot,
   projectStateForSlot,
 } from '../utils/hearthShadow';
 import type {
@@ -289,6 +293,7 @@ export const GamePage: React.FC<Props> = ({
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [showScriptLoader, setShowScriptLoader] = useState(false);
   const [showMiniCharEditor, setShowMiniCharEditor] = useState(false);
+  const [showQuickRename, setShowQuickRename] = useState(false);
   const [miniCharEditorRoleId, setMiniCharEditorRoleId] = useState<string | null>(null);
   const [showNightOrder, setShowNightOrder] = useState(false);
   const [showCustomBag, setShowCustomBag] = useState(false);
@@ -1923,10 +1928,65 @@ export const GamePage: React.FC<Props> = ({
     if (!availableWanderersById.has(r.id)) availableWanderersById.set(r.id, r);
   }
   for (const r of PLATFORM_WANDERERS) {
-    if (!availableWanderersById.has(r.id)) availableWanderersById.set(r.id, r);
+    if (!availableWanderersById.has(r.id)) availableWanderersById.set(r.id, applyRoleAlias(r, state.roleAliases));
   }
   const availableWanderers = Array.from(availableWanderersById.values());
+  const rawTableRoles = getRawRolesForSlot(state, effectiveSlot, PLATFORM_WANDERERS);
+  const defaultRoleNames = new Map<string, string>(rawTableRoles.map((r) => [r.id, r.name]));
   const allTableRoles = getAllRolesForSlot(state, effectiveSlot, PLATFORM_WANDERERS);
+
+  const handleSaveRoleAliases = async (nextAliases: Record<string, string>, saveToAccount: boolean) => {
+    send({
+      type: 'set_role_aliases',
+      roleAliases: nextAliases,
+    });
+    if (saveToAccount && user && !user.isGuest) {
+      const merged: Record<string, string> = { ...(user.roleAliases || {}) };
+      for (const r of rawTableRoles) {
+        const custom = nextAliases[r.id]?.trim();
+        if (custom && custom !== r.name) {
+          merged[r.id] = custom;
+        } else {
+          delete merged[r.id];
+        }
+      }
+      try {
+        const res = await api.updateProfile({ roleAliases: merged });
+        onUserChange(res.user);
+      } catch {
+        // Table update already applied; ignore transient profile sync error.
+      }
+    }
+  };
+
+  const handleQuickRenameRole = async (roleId: string, customName: string, saveToAccount: boolean) => {
+    const trimmed = customName.trim().slice(0, 48);
+    const defaultName = defaultRoleNames.get(roleId);
+    const nextTable: Record<string, string> = { ...(state.roleAliases || {}) };
+    if (trimmed && trimmed !== defaultName) {
+      nextTable[roleId] = trimmed;
+    } else {
+      delete nextTable[roleId];
+    }
+    send({
+      type: 'set_role_aliases',
+      roleAliases: nextTable,
+    });
+    if (saveToAccount && user && !user.isGuest) {
+      const nextAccount: Record<string, string> = { ...(user.roleAliases || {}) };
+      if (trimmed && trimmed !== defaultName) {
+        nextAccount[roleId] = trimmed;
+      } else {
+        delete nextAccount[roleId];
+      }
+      try {
+        const res = await api.updateProfile({ roleAliases: nextAccount });
+        onUserChange(res.user);
+      } catch {
+        // Table update already applied; ignore transient profile sync error.
+      }
+    }
+  };
   const roleMap = new Map<string, Role>(allTableRoles.map((r) => [r.id, r]));
   const hearthRoleMap = new Map<string, Role>(
     getAllRolesForSlot(state, 'hearth', PLATFORM_WANDERERS).map((r) => [r.id, r])
@@ -3003,6 +3063,24 @@ export const GamePage: React.FC<Props> = ({
                       className="nav-menu-item"
                       onClick={() => {
                         setOpenNavMenu(null);
+                        setShowQuickRename(true);
+                      }}
+                      title="Quickly rename characters on this table and optionally save aliases to your account"
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <Tag size={13} /> Quick Rename...
+                      </span>
+                      {Object.keys(state.roleAliases || {}).length > 0 && (
+                        <span className="badge" style={{ fontSize: '0.65rem', color: '#e6c580' }}>
+                          {Object.keys(state.roleAliases || {}).length} renamed
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="nav-menu-item"
+                      onClick={() => {
+                        setOpenNavMenu(null);
                         setMiniCharEditorRoleId(null);
                         setShowMiniCharEditor(true);
                       }}
@@ -3645,16 +3723,19 @@ export const GamePage: React.FC<Props> = ({
                     >
                       Make sure you have paused your stream or screen share before revealing the Secret Knock.
                     </div>
-                    <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                    <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-sm"
-                        onClick={() => {
-                          setShowSecretKnockPopover(false);
-                          setSecretKnockRevealed(false);
+                        className="btn btn-sm btn-brass"
+                        data-testid="copy-secret-knock-hidden-btn"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(state.secretKnock || '');
+                          setCopiedKnockOnly(true);
+                          window.setTimeout(() => setCopiedKnockOnly(false), 1500);
                         }}
+                        title="Copy the Secret Knock code to your clipboard without showing it on screen"
                       >
-                        Cancel
+                        <Copy size={12} /> {copiedKnockOnly ? 'Copied!' : 'Copy Knock'}
                       </button>
                       <button
                         type="button"
@@ -6760,6 +6841,14 @@ export const GamePage: React.FC<Props> = ({
         onClose={() => setShowScriptLoader(false)}
         onSelectScript={handleScriptChange}
       />
+      <QuickRenameModal
+        open={showQuickRename}
+        onClose={() => setShowQuickRename(false)}
+        rawRoles={rawTableRoles}
+        tableAliases={state.roleAliases}
+        user={user}
+        onSave={handleSaveRoleAliases}
+      />
       <MiniCharacterEditorModal
         open={showMiniCharEditor}
         onClose={() => setShowMiniCharEditor(false)}
@@ -7045,6 +7134,10 @@ export const GamePage: React.FC<Props> = ({
           hearthShadowMode={hearthShadowMode}
           activeGameSlot={effectiveSlot}
           onChangeGameSlot={setActiveGameSlot}
+          roleAliases={state.roleAliases}
+          defaultRoleNames={defaultRoleNames}
+          canSaveAliasesToAccount={Boolean(user && !user.isGuest)}
+          onQuickRenameRole={handleQuickRenameRole}
           onClose={() => setSelectedPlayerId(null)}
           onSelectPlayerId={(id) => setSelectedPlayerId(id)}
           onAssignRole={(targetId, roleId, externalRole) =>
@@ -7443,7 +7536,7 @@ export const GamePage: React.FC<Props> = ({
               </button>
             </div>
             <p className="serif-body" style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-              Protect your table on stream. Copy Invite embeds the Secret Knock in a one-click link and strips it from the address bar on load.
+              Protect your table on stream. Copy Invite embeds the Secret Knock in a one-click link and helps keep your stream from experiencing unwanted tavern drop-ins.
             </p>
             <div style={{ display: 'flex', gap: '0.4rem' }}>
               <input

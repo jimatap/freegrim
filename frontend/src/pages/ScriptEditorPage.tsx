@@ -42,11 +42,13 @@ import {
   RoleIcon,
   TEAM_COLORS,
   TEAM_LABELS,
+  TEAM_RING_COLORS,
 } from '../components/RoleIcon';
 import type {
   NightAction,
   NightActionKind,
   NightActionReply,
+  ReminderToken,
   Role,
   Script,
   ScriptSummary,
@@ -54,8 +56,14 @@ import type {
   TeamType,
   UserSession,
 } from '../types/game';
-import { REMINDER_COLOR_OPTIONS } from '../components/ReminderTokenBadge';
+import {
+  COMMON_REMINDER_PRESETS,
+  REMINDER_COLOR_OPTIONS,
+  REMINDER_ICON_OPTIONS,
+  ReminderTokenBadge,
+} from '../components/ReminderTokenBadge';
 import { SupporterBadge } from '../components/SupporterBadge';
+import { NumberStepper } from '../components/NumberStepper';
 import { TOKEN_ART_STYLES, applyTokenArtStyle, useTokenArtStyle } from '../tokenArt';
 import type { TokenArtStyle } from '../types/game';
 
@@ -274,10 +282,43 @@ function makeNewRole(team: TeamType, count: number): Role {
   };
 }
 
+const SCRIPT_EDITOR_DRAFT_STORAGE_KEY = 'freegrim_script_editor_draft_v1';
+
+interface SavedEditorDraft {
+  script: Script;
+  selectedIdx: number;
+  chatTurns: ChatTurn[];
+}
+
+function loadSavedEditorDraft(): SavedEditorDraft | null {
+  try {
+    const raw = window.localStorage.getItem(SCRIPT_EDITOR_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedEditorDraft>;
+    if (!parsed || !parsed.script || !Array.isArray(parsed.script.roles)) {
+      return null;
+    }
+    const maxIdx = Math.max(0, parsed.script.roles.length - 1);
+    const idx =
+      typeof parsed.selectedIdx === 'number' && Number.isFinite(parsed.selectedIdx)
+        ? Math.max(0, Math.min(maxIdx, Math.floor(parsed.selectedIdx)))
+        : 0;
+    const turns = Array.isArray(parsed.chatTurns) ? parsed.chatTurns.slice(-25) : [];
+    return {
+      script: parsed.script,
+      selectedIdx: idx,
+      chatTurns: turns,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBack, onOpenSignIn }) => {
   const tokenArtStyle = useTokenArtStyle();
-  const [script, setScript] = useState<Script>(() => createStarterScript());
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [initialDraft] = useState<SavedEditorDraft | null>(() => loadSavedEditorDraft());
+  const [script, setScript] = useState<Script>(() => initialDraft?.script ?? createStarterScript());
+  const [selectedIdx, setSelectedIdx] = useState<number>(() => initialDraft?.selectedIdx ?? 0);
   const [savedScripts, setSavedScripts] = useState<ScriptSummary[]>([]);
   const [libraryScripts, setLibraryScripts] = useState<Script[]>([]);
   const [iconSuggestionOpen, setIconSuggestionOpen] = useState(false);
@@ -287,12 +328,17 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
   const [importUrl, setImportUrl] = useState('');
   const [iconQuery, setIconQuery] = useState('');
   const [iconCategory, setIconCategory] = useState<IconCategory | 'all'>('all');
+  const [reminderPickerTab, setReminderPickerTab] = useState<'prebuilt' | 'custom'>('prebuilt');
   const [reminderDraft, setReminderDraft] = useState('');
+  const [reminderIconDraft, setReminderIconDraft] = useState('flask');
+  const [reminderColorDraft, setReminderColorDraft] = useState(REMINDER_COLOR_OPTIONS[0].hex);
+  const [reminderUseRoleIcon, setReminderUseRoleIcon] = useState(false);
   const [jinxRole1, setJinxRole1] = useState('');
   const [jinxRole2, setJinxRole2] = useState('');
   const [jinxReason, setJinxReason] = useState('');
   const [showStatusesEditor, setShowStatusesEditor] = useState(false);
   const [statusLabelDraft, setStatusLabelDraft] = useState('');
+  const [statusIconDraft, setStatusIconDraft] = useState('flask');
   const [statusColorDraft, setStatusColorDraft] = useState(REMINDER_COLOR_OPTIONS[2].hex);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -402,13 +448,39 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
     });
   };
 
+function formatForgeModelLabel(slug: string): string {
+  const trimmed = slug.trim();
+  if (!trimmed) return '';
+  const withoutProvider = trimmed.includes('/') ? trimmed.slice(trimmed.indexOf('/') + 1) : trimmed;
+  const base = withoutProvider.split(':')[0];
+  const parts = base.split(/[-_]+/).filter(Boolean);
+  const formatted: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (
+      formatted.length > 0 &&
+      /^\d+$/.test(part) &&
+      /^\d+$/.test(formatted[formatted.length - 1])
+    ) {
+      formatted[formatted.length - 1] = `${formatted[formatted.length - 1]}.${part}`;
+      continue;
+    }
+    if (/^[a-zA-Z]/.test(part)) {
+      formatted.push(part.charAt(0).toUpperCase() + part.slice(1));
+    } else {
+      formatted.push(part);
+    }
+  }
+  return formatted.join(' ');
+}
+
   // Script Forge state
   const [aiStatus, setAiStatus] = useState<{ configured: boolean; model: string; allowed: boolean }>({
     configured: false,
     model: '',
     allowed: !!user?.hasPro,
   });
-  const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
+  const [chatTurns, setChatTurns] = useState<ChatTurn[]>(() => initialDraft?.chatTurns ?? []);
   const [chatInput, setChatInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<Script | null>(null);
@@ -420,6 +492,7 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
   const [forgeImportFilename, setForgeImportFilename] = useState('');
   const [forgeImportNotes, setForgeImportNotes] = useState('');
   const [forgeImportBusy, setForgeImportBusy] = useState(false);
+  const [forgeImportElapsedSec, setForgeImportElapsedSec] = useState(0);
   const [forgeImportError, setForgeImportError] = useState('');
   const [pendingUnparsedImport, setPendingUnparsedImport] = useState<{
     source: string;
@@ -429,11 +502,37 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
   const isSubscriber = Boolean(user?.hasPro || aiStatus.allowed);
 
   useEffect(() => {
+    try {
+      const payload: SavedEditorDraft = {
+        script,
+        selectedIdx,
+        chatTurns: chatTurns.slice(-25),
+      };
+      window.localStorage.setItem(SCRIPT_EDITOR_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }, [script, selectedIdx, chatTurns]);
+
+  useEffect(() => {
     api
       .scriptForgeStatus()
       .then((res) => setAiStatus(res))
       .catch(() => {});
   }, [user]);
+
+  useEffect(() => {
+    if (!forgeImportBusy) {
+      setForgeImportElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setForgeImportElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setForgeImportElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [forgeImportBusy]);
 
   useEffect(() => {
     if (!user || user.isGuest) {
@@ -664,22 +763,56 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
     setSelectedIdx(target);
   };
 
+  const addReminderWithStyle = (labelRaw: string, style?: { iconKey?: string; color?: string }) => {
+    if (!selectedRole) return;
+    const label = labelRaw.trim();
+    if (!label) return;
+    const current = selectedRole.reminders || [];
+    const nextReminders = current.includes(label) ? current : [...current, label];
+    const nextStyles = { ...(selectedRole.reminderStyles || {}) };
+    if (style && (style.iconKey || style.color)) {
+      nextStyles[label] = {
+        iconKey: style.iconKey || undefined,
+        color: style.color || undefined,
+      };
+    } else {
+      delete nextStyles[label];
+    }
+    updateRole(selectedIdx, {
+      reminders: nextReminders,
+      reminderStyles: Object.keys(nextStyles).length > 0 ? nextStyles : undefined,
+    });
+  };
+
   const addReminder = () => {
     if (!selectedRole) return;
     const label = reminderDraft.trim();
     if (!label) return;
-    const current = selectedRole.reminders || [];
-    if (!current.includes(label)) {
-      updateRole(selectedIdx, { reminders: [...current, label] });
-    }
+    addReminderWithStyle(
+      label,
+      reminderUseRoleIcon ? undefined : { iconKey: reminderIconDraft, color: reminderColorDraft }
+    );
     setReminderDraft('');
   };
 
   const removeReminder = (label: string) => {
     if (!selectedRole) return;
+    const nextStyles = { ...(selectedRole.reminderStyles || {}) };
+    delete nextStyles[label];
     updateRole(selectedIdx, {
       reminders: (selectedRole.reminders || []).filter((r) => r !== label),
+      reminderStyles: Object.keys(nextStyles).length > 0 ? nextStyles : undefined,
     });
+  };
+
+  const togglePrebuiltReminder = (preset: { label: string; iconKey: string; color: string }) => {
+    if (!selectedRole) return;
+    const current = selectedRole.reminders || [];
+    if (current.includes(preset.label)) {
+      removeReminder(preset.label);
+    } else {
+      addReminderWithStyle(preset.label, { iconKey: preset.iconKey, color: preset.color });
+    }
   };
 
   const prepareExportScript = (): Script => {
@@ -733,24 +866,25 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
     };
   };
 
-  const addScriptStatus = () => {
-    const label = statusLabelDraft.trim();
+  const addScriptStatus = (override?: { label: string; iconKey?: string; color?: string; description?: string }) => {
+    const label = (override?.label ?? statusLabelDraft).trim();
     if (!label) return;
     const current = script.statuses || [];
     if (current.some((s) => s.label.toLowerCase() === label.toLowerCase())) {
-      setStatusLabelDraft('');
+      if (!override) setStatusLabelDraft('');
       return;
     }
     const next: StatusEffect = {
       label,
-      iconKey: 'flask',
-      color: statusColorDraft,
+      iconKey: override?.iconKey || statusIconDraft || 'flask',
+      color: override?.color || statusColorDraft,
+      description: override?.description,
     };
     setScript((prev) => ({
       ...prev,
       statuses: [...(prev.statuses || []), next],
     }));
-    setStatusLabelDraft('');
+    if (!override) setStatusLabelDraft('');
   };
 
   const removeScriptStatus = (label: string) => {
@@ -1617,35 +1751,18 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
             <div style={{ marginTop: '0.55rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
               <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                 {(script.statuses || []).map((st) => (
-                  <span
+                  <ReminderTokenBadge
                     key={st.label}
-                    className="badge"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.3rem',
-                      color: '#f2e6cf',
-                      borderColor: st.color || 'var(--border-brass)',
-                      background: `${st.color || '#73449e'}28`,
+                    token={{
+                      id: `status-${st.label}`,
+                      label: st.label,
+                      iconKey: st.iconKey || 'flask',
+                      color: st.color || '#73449e',
+                      isCustom: true,
                     }}
-                  >
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '999px',
-                        background: st.color || '#73449e',
-                      }}
-                    />
-                    {st.label}
-                    <button
-                      type="button"
-                      onClick={() => removeScriptStatus(st.label)}
-                      style={{ background: 'transparent', border: 'none', color: 'inherit', padding: 0, display: 'inline-flex' }}
-                    >
-                      <X size={11} />
-                    </button>
-                  </span>
+                    variant="chip"
+                    onRemove={() => removeScriptStatus(st.label)}
+                  />
                 ))}
                 {(script.statuses || []).length === 0 && (
                   <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
@@ -1653,40 +1770,123 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: '180px', fontSize: '0.78rem', padding: '0.34rem 0.55rem' }}
-                  placeholder="Add script status (e.g. Cursed, Hexed, Drunk)…"
-                  value={statusLabelDraft}
-                  onChange={(e) => setStatusLabelDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addScriptStatus();
-                    }
-                  }}
-                />
-                <div style={{ display: 'flex', gap: '0.25rem' }}>
-                  {REMINDER_COLOR_OPTIONS.slice(0, 6).map((swatch) => (
+              <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                {COMMON_REMINDER_PRESETS.map((preset) => {
+                  const exists = (script.statuses || []).some(
+                    (s) => s.label.toLowerCase() === preset.label.toLowerCase()
+                  );
+                  const tokenObj: ReminderToken = {
+                    id: `st-preset-${preset.label}`,
+                    label: preset.label,
+                    iconKey: preset.iconKey,
+                    color: preset.color,
+                  };
+                  return (
                     <button
-                      key={swatch.hex}
+                      key={preset.label}
                       type="button"
-                      title={swatch.name}
-                      onClick={() => setStatusColorDraft(swatch.hex)}
+                      onClick={() =>
+                        exists
+                          ? removeScriptStatus(preset.label)
+                          : addScriptStatus(preset)
+                      }
                       style={{
-                        width: 20,
-                        height: 20,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        padding: '0.2rem 0.45rem',
                         borderRadius: '999px',
-                        background: swatch.hex,
-                        border: statusColorDraft === swatch.hex ? '2px solid #f5ebd8' : '1px solid rgba(255,255,255,0.25)',
+                        fontSize: '0.72rem',
+                        background: exists ? `${preset.color}30` : 'rgba(212, 195, 160, 0.05)',
+                        border: `1px solid ${exists ? preset.color : 'var(--border-subtle)'}`,
+                        color: exists ? '#f5ebd8' : 'var(--text-secondary)',
                       }}
-                    />
-                  ))}
+                    >
+                      <ReminderTokenBadge token={tokenObj} variant="circle" size={18} showLabel={false} showTooltip={false} />
+                      <span>{preset.label}</span>
+                      {exists && <Check size={11} />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <ReminderTokenBadge
+                    token={{
+                      id: 'status-preview',
+                      label: statusLabelDraft.trim() || 'Status',
+                      iconKey: statusIconDraft,
+                      color: statusColorDraft,
+                      isCustom: true,
+                    }}
+                    variant="circle"
+                    size={28}
+                    showLabel={false}
+                    showTooltip={false}
+                  />
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: '180px', fontSize: '0.78rem', padding: '0.34rem 0.55rem' }}
+                    placeholder="Custom script status (e.g. Cursed, Hexed)…"
+                    value={statusLabelDraft}
+                    onChange={(e) => setStatusLabelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addScriptStatus();
+                      }
+                    }}
+                  />
+                  <button type="button" className="btn btn-sm" onClick={() => addScriptStatus()} disabled={!statusLabelDraft.trim()}>
+                    <Plus size={13} /> Add Status
+                  </button>
                 </div>
-                <button type="button" className="btn btn-sm" onClick={addScriptStatus} disabled={!statusLabelDraft.trim()}>
-                  <Plus size={13} /> Add Status
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.24rem' }}>
+                    {REMINDER_ICON_OPTIONS.map((opt) => {
+                      const Icon = opt.icon;
+                      const active = statusIconDraft === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          title={opt.label}
+                          onClick={() => setStatusIconDraft(opt.key)}
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: '6px',
+                            display: 'grid',
+                            placeItems: 'center',
+                            background: active ? `${statusColorDraft}33` : 'rgba(212, 195, 160, 0.05)',
+                            border: `1.5px solid ${active ? statusColorDraft : 'var(--border-subtle)'}`,
+                            color: active ? '#f5ebd8' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <Icon size={13} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.28rem', alignItems: 'center' }}>
+                    {REMINDER_COLOR_OPTIONS.map((swatch) => (
+                      <button
+                        key={swatch.hex}
+                        type="button"
+                        title={swatch.name}
+                        onClick={() => setStatusColorDraft(swatch.hex)}
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: '999px',
+                          background: swatch.hex,
+                          border: statusColorDraft === swatch.hex ? '2.5px solid #f5ebd8' : '1px solid rgba(255,255,255,0.25)',
+                          boxShadow: statusColorDraft === swatch.hex ? `0 0 0 2px ${swatch.hex}88` : 'none',
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -2579,7 +2779,7 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                           borderTop: selectedIconMatches.length > 0 ? '1px solid var(--border-subtle)' : 'none',
                         }}
                       >
-                        <span>Script Forge role drafting unlocks with Supporter ($4/mo).</span>
+                        <span>Script Forge role drafting requires a ($4/mo) Patreon membership.</span>
                         <SupporterBadge tier="inner_circle" locked />
                       </div>
                     ) : null}
@@ -2634,13 +2834,12 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                         text="Lower positive numbers wake earlier on Night 1 (for example, 8 wakes before 25). Leave at 0 if this role sleeps on the first night."
                       />
                     </label>
-                    <input
-                      type="number"
+                    <NumberStepper
                       min={0}
                       max={999}
-                      className="input"
                       value={selectedRole.firstNight}
-                      onChange={(e) => updateRole(selectedIdx, { firstNight: Math.max(0, Number(e.target.value) || 0) })}
+                      ariaLabel="First Night Order"
+                      onChange={(next) => updateRole(selectedIdx, { firstNight: next })}
                     />
                     <input
                       className="input"
@@ -2682,19 +2881,18 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                             selectedRole.firstNightAction.kind === 'pick_roles' ||
                             selectedRole.firstNightAction.kind === 'show_info') && (
                             <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
-                              <input
-                                type="number"
+                              <NumberStepper
+                                compact
                                 min={1}
                                 max={10}
-                                className="input"
-                                style={{ width: '62px', fontSize: '0.74rem', padding: '0.26rem 0.4rem' }}
                                 title="Target count"
+                                ariaLabel="First Night target count"
                                 value={selectedRole.firstNightAction.count || 1}
-                                onChange={(e) =>
+                                onChange={(next) =>
                                   updateRole(selectedIdx, {
                                     firstNightAction: {
                                       ...selectedRole.firstNightAction!,
-                                      count: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                                      count: next,
                                     },
                                   })
                                 }
@@ -2731,13 +2929,12 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                         text="Lower positive numbers wake earlier on Night 2 and onward. Leave at 0 if this role never wakes after Night 1."
                       />
                     </label>
-                    <input
-                      type="number"
+                    <NumberStepper
                       min={0}
                       max={999}
-                      className="input"
                       value={selectedRole.otherNight}
-                      onChange={(e) => updateRole(selectedIdx, { otherNight: Math.max(0, Number(e.target.value) || 0) })}
+                      ariaLabel="Other Nights Order"
+                      onChange={(next) => updateRole(selectedIdx, { otherNight: next })}
                     />
                     <input
                       className="input"
@@ -2779,19 +2976,18 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                             selectedRole.otherNightAction.kind === 'pick_roles' ||
                             selectedRole.otherNightAction.kind === 'show_info') && (
                             <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
-                              <input
-                                type="number"
+                              <NumberStepper
+                                compact
                                 min={1}
                                 max={10}
-                                className="input"
-                                style={{ width: '62px', fontSize: '0.74rem', padding: '0.26rem 0.4rem' }}
                                 title="Target count"
+                                ariaLabel="Other Nights target count"
                                 value={selectedRole.otherNightAction.count || 1}
-                                onChange={(e) =>
+                                onChange={(next) =>
                                   updateRole(selectedIdx, {
                                     otherNightAction: {
                                       ...selectedRole.otherNightAction!,
-                                      count: Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                                      count: next,
                                     },
                                   })
                                 }
@@ -2821,61 +3017,277 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                 </div>
               </div>
 
-              <div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>
-                  Reminder Tokens
-                  <HelpTip
-                    label="Reminder Tokens"
-                    title="Reminder Tokens"
-                    text="Small marker tokens the Storyteller places on seats in the Grimoire to track ongoing effects from this role (such as Poisoned, Protected, or Decoy)."
-                  />
-                </label>
-                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
-                  {(selectedRole.reminders || []).map((rem) => (
-                    <span
-                      key={rem}
-                      className="badge"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.3rem',
-                        color: '#efe5d1',
-                        background: 'var(--accent-brass-dim)',
-                        borderColor: 'var(--border-brass)',
-                      }}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                    Reminder Tokens
+                    <HelpTip
+                      label="Reminder Tokens"
+                      title="Reminder Tokens"
+                      text="Small marker tokens the Storyteller places on seats in the Grimoire to track ongoing effects from this role (such as Poisoned, Protected, or Decoy). Pick prebuilt tokens or design custom ones with an icon and color."
+                    />
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.25rem' }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${reminderPickerTab === 'prebuilt' ? 'btn-primary' : ''}`}
+                      style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}
+                      onClick={() => setReminderPickerTab('prebuilt')}
                     >
-                      {rem}
-                      <button
-                        type="button"
-                        onClick={() => removeReminder(rem)}
-                        style={{ background: 'transparent', border: 'none', color: 'inherit', padding: 0, display: 'inline-flex' }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
+                      Prebuilt
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${reminderPickerTab === 'custom' ? 'btn-primary' : ''}`}
+                      style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}
+                      onClick={() => setReminderPickerTab('custom')}
+                    >
+                      Custom
+                    </button>
+                  </div>
+                </div>
+
+                {/* Active reminder tokens on this role */}
+                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  {(selectedRole.reminders || []).map((rem) => {
+                    const customStyle = selectedRole.reminderStyles?.[rem];
+                    const defaultColor = TEAM_RING_COLORS[selectedRole.team]?.rim || '#b88428';
+                    const tokenObj: ReminderToken = {
+                      id: `role-rem-${selectedRole.id}-${rem}`,
+                      label: rem,
+                      color: customStyle?.color || defaultColor,
+                      iconKey: customStyle?.iconKey || selectedRole.iconKey,
+                      roleId: customStyle?.iconKey ? undefined : selectedRole.id,
+                      isCustom: Boolean(customStyle?.iconKey),
+                    };
+                    return (
+                      <ReminderTokenBadge
+                        key={rem}
+                        token={tokenObj}
+                        role={customStyle?.iconKey ? undefined : selectedRole}
+                        variant="chip"
+                        onRemove={() => removeReminder(rem)}
+                      />
+                    );
+                  })}
                   {(selectedRole.reminders || []).length === 0 && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No reminder tokens yet.</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No reminder tokens yet. Pick a prebuilt token or build a custom one below.</span>
                   )}
                 </div>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                  <input
-                    className="input"
-                    style={{ fontSize: '0.8rem', padding: '0.38rem 0.6rem' }}
-                    placeholder="Add reminder label (e.g. Poisoned, Protected)…"
-                    value={reminderDraft}
-                    onChange={(e) => setReminderDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addReminder();
-                      }
+
+                {/* Tab 1: Prebuilt reminder tokens */}
+                {reminderPickerTab === 'prebuilt' && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(126px, 1fr))',
+                      gap: '0.35rem',
+                      padding: '0.5rem',
+                      borderRadius: '8px',
+                      background: 'rgba(18, 13, 10, 0.5)',
+                      border: '1px solid var(--border-subtle)',
                     }}
-                  />
-                  <button type="button" className="btn btn-sm" onClick={addReminder} disabled={!reminderDraft.trim()}>
-                    <Plus size={13} /> Add
-                  </button>
-                </div>
+                  >
+                    {[
+                      ...(script.statuses || []).map((st) => ({
+                        label: st.label,
+                        iconKey: st.iconKey || 'flask',
+                        color: st.color || '#73449e',
+                        description: st.description,
+                      })),
+                      ...COMMON_REMINDER_PRESETS.filter(
+                        (p) => !(script.statuses || []).some((st) => st.label.toLowerCase() === p.label.toLowerCase())
+                      ),
+                    ].map((preset) => {
+                      const active = (selectedRole.reminders || []).includes(preset.label);
+                      const tokenObj: ReminderToken = {
+                        id: `preset-${preset.label}`,
+                        label: preset.label,
+                        iconKey: preset.iconKey,
+                        color: preset.color,
+                      };
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          title={preset.description || `Toggle "${preset.label}" reminder`}
+                          onClick={() => togglePrebuiltReminder(preset)}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.35rem',
+                            padding: '0.3rem 0.45rem',
+                            borderRadius: '7px',
+                            background: active ? `${preset.color}2e` : 'rgba(212, 195, 160, 0.045)',
+                            border: `1px solid ${active ? preset.color : `${preset.color}66`}`,
+                            textAlign: 'left',
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', minWidth: 0 }}>
+                            <ReminderTokenBadge
+                              token={tokenObj}
+                              variant="circle"
+                              size={22}
+                              showLabel={false}
+                              showTooltip={false}
+                            />
+                            <span
+                              style={{
+                                fontSize: '0.74rem',
+                                fontWeight: 600,
+                                color: '#f2e6cf',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {preset.label}
+                            </span>
+                          </span>
+                          {active && <Check size={12} color="#f5ebd8" style={{ flexShrink: 0 }} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Tab 2: Custom visual reminder token builder (label + icon + color) */}
+                {reminderPickerTab === 'custom' && (() => {
+                  const defaultRoleColor = TEAM_RING_COLORS[selectedRole.team]?.rim || '#b88428';
+                  const previewToken: ReminderToken = {
+                    id: 'editor-rem-preview',
+                    label: reminderDraft.trim() || 'Preview',
+                    color: reminderUseRoleIcon ? defaultRoleColor : reminderColorDraft,
+                    iconKey: reminderUseRoleIcon ? selectedRole.iconKey : reminderIconDraft,
+                    roleId: reminderUseRoleIcon ? selectedRole.id : undefined,
+                    isCustom: !reminderUseRoleIcon,
+                  };
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.5rem',
+                        padding: '0.55rem',
+                        borderRadius: '8px',
+                        background: 'rgba(18, 13, 10, 0.55)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <div style={{ flexShrink: 0 }}>
+                          <ReminderTokenBadge
+                            token={previewToken}
+                            role={reminderUseRoleIcon ? selectedRole : undefined}
+                            variant="circle"
+                            size={32}
+                            showLabel={false}
+                            showTooltip={false}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.35rem', flex: 1 }}>
+                          <input
+                            className="input"
+                            maxLength={32}
+                            style={{ fontSize: '0.8rem', padding: '0.36rem 0.6rem' }}
+                            placeholder="Custom reminder label (e.g. Cursed, Decoy)…"
+                            value={reminderDraft}
+                            onChange={(e) => setReminderDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                addReminder();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={addReminder}
+                            disabled={!reminderDraft.trim()}
+                          >
+                            <Plus size={13} /> Add
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                          <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>Icon</span>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${reminderUseRoleIcon ? 'btn-primary' : ''}`}
+                            style={{ fontSize: '0.66rem', padding: '0.14rem 0.42rem' }}
+                            onClick={() => setReminderUseRoleIcon((v) => !v)}
+                            title="Match this role's own icon and team color"
+                          >
+                            {reminderUseRoleIcon ? 'Using Role Icon' : 'Use Role Icon'}
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.26rem' }}>
+                          {REMINDER_ICON_OPTIONS.map((opt) => {
+                            const Icon = opt.icon;
+                            const active = !reminderUseRoleIcon && reminderIconDraft === opt.key;
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                title={opt.label}
+                                onClick={() => {
+                                  setReminderUseRoleIcon(false);
+                                  setReminderIconDraft(opt.key);
+                                }}
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: '6px',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  background: active ? `${reminderColorDraft}33` : 'rgba(212, 195, 160, 0.05)',
+                                  border: `1.5px solid ${active ? reminderColorDraft : 'var(--border-subtle)'}`,
+                                  color: active ? '#f5ebd8' : 'var(--text-secondary)',
+                                }}
+                              >
+                                <Icon size={14} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {!reminderUseRoleIcon && (
+                        <div>
+                          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                            Color
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+                            {REMINDER_COLOR_OPTIONS.map((swatch) => {
+                              const active = reminderColorDraft === swatch.hex;
+                              return (
+                                <button
+                                  key={swatch.hex}
+                                  type="button"
+                                  title={swatch.name}
+                                  onClick={() => setReminderColorDraft(swatch.hex)}
+                                  style={{
+                                    width: 22,
+                                    height: 22,
+                                    borderRadius: '999px',
+                                    background: swatch.hex,
+                                    border: active ? '2.5px solid #f5ebd8' : '1.5px solid rgba(255,248,232,0.28)',
+                                    boxShadow: active ? `0 0 0 2px ${swatch.hex}88` : 'none',
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </>
           ) : (
@@ -3097,7 +3509,7 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   border: '1px solid var(--border-brass)',
                 }}
               >
-                Included with the <strong>Supporter ($4/mo)</strong> Patreon membership.
+                Requires a <strong>($4/mo) Patreon membership</strong>.
               </div>
               <button
                 type="button"
@@ -3255,38 +3667,94 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               </div>
 
               {/* Chat Composer */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendChatMessage();
-                }}
-                style={{ display: 'flex', gap: '0.4rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.65rem' }}
-              >
-                <textarea
-                  className="input"
-                  rows={2}
-                  placeholder="Ask Script Forge to build or tweak roles…"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendChatMessage();
-                    }
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.55rem' }}>
+                {aiStatus.model && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-end',
+                      fontSize: '0.7rem',
+                      padding: '0 0.1rem',
+                    }}
+                  >
+                    <span
+                      title={aiStatus.model}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        padding: '0.14rem 0.5rem',
+                        borderRadius: '999px',
+                        background: 'rgba(196, 152, 82, 0.09)',
+                        border: '1px solid rgba(196, 152, 82, 0.24)',
+                        color: '#cbb58d',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: '6px',
+                          height: '6px',
+                          borderRadius: '999px',
+                          background: '#c49852',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>
+                        Powered by{' '}
+                        <strong style={{ color: '#e6cfa3', fontWeight: 600 }}>
+                          {formatForgeModelLabel(aiStatus.model)}
+                        </strong>
+                      </span>
+                    </span>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendChatMessage();
                   }}
-                  disabled={aiBusy}
-                  style={{ flex: 1, fontSize: '0.8rem', resize: 'none' }}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={aiBusy || !chatInput.trim()}
-                  style={{ alignSelf: 'flex-end', padding: '0.5rem 0.7rem' }}
-                  aria-label="Send message to Script Forge"
+                  style={{ display: 'flex', gap: '0.4rem' }}
                 >
-                  <Send size={14} />
-                </button>
-              </form>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    placeholder="Ask Script Forge to build or tweak roles…"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendChatMessage();
+                      }
+                    }}
+                    disabled={aiBusy}
+                    style={{ flex: 1, fontSize: '0.8rem', resize: 'none' }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={aiBusy || !chatInput.trim()}
+                    style={{ alignSelf: 'flex-end', padding: '0.5rem 0.7rem' }}
+                    aria-label="Send message to Script Forge"
+                  >
+                    <Send size={14} />
+                  </button>
+                </form>
+
+                <div
+                  style={{
+                    fontSize: '0.7rem',
+                    color: 'var(--text-secondary)',
+                    padding: '0 0.1rem',
+                  }}
+                >
+                  Proposals preview before applying
+                </div>
+              </div>
             </>
           )}
         </aside>
@@ -3349,7 +3817,7 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               >
                 <Lock size={20} color="#c49852" />
                 <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                  Script Forge conversion is included with the <strong>Supporter ($4/mo)</strong> Patreon membership.
+                  Script Forge conversion requires a <strong>($4/mo) Patreon membership</strong>.
                 </div>
                 <button
                   type="button"
@@ -3462,6 +3930,89 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   />
                 </div>
 
+                {forgeImportBusy && (() => {
+                  const progressPct = Math.max(
+                    4,
+                    Math.min(95, Math.round(95 * (1 - Math.exp(-forgeImportElapsedSec / 55))))
+                  );
+                  const stageLabel =
+                    forgeImportElapsedSec < 10
+                      ? 'Reading source script...'
+                      : forgeImportElapsedSec < 35
+                        ? 'Mapping roles and abilities...'
+                        : forgeImportElapsedSec < 70
+                          ? 'Assigning night orders and icons...'
+                          : forgeImportElapsedSec < 110
+                            ? 'Validating ParlorSpec v0.3 structure...'
+                            : 'Almost there, finalizing your script...';
+                  const mins = Math.floor(forgeImportElapsedSec / 60);
+                  const secs = String(forgeImportElapsedSec % 60).padStart(2, '0');
+                  return (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      style={{
+                        padding: '0.7rem 0.85rem',
+                        borderRadius: '7px',
+                        background: 'var(--accent-brass-dim)',
+                        border: '1px solid var(--border-brass)',
+                        color: '#f2e6cf',
+                        fontSize: '0.8rem',
+                        lineHeight: 1.45,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
+                        <Sparkles size={15} color="#c49852" style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+                        <span>
+                          <strong>Hold tight!</strong> Converting a full script can take a couple minutes while Script Forge maps every role, night order, and icon.
+                        </span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label="Script conversion progress"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progressPct}
+                        style={{
+                          width: '100%',
+                          height: '8px',
+                          borderRadius: '999px',
+                          background: 'rgba(16, 12, 10, 0.72)',
+                          border: '1px solid var(--border-brass)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${progressPct}%`,
+                            height: '100%',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(90deg, #9a6e2f 0%, #d4aa63 60%, #f0cf8b 100%)',
+                            transition: 'width 0.6s ease-out',
+                          }}
+                        />
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontSize: '0.73rem',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <span>{stageLabel}</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {mins}:{secs}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.15rem' }}>
                   <button
                     type="button"
@@ -3476,7 +4027,7 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                     className="btn btn-primary btn-sm"
                     disabled={forgeImportBusy || !forgeImportSource.trim()}
                   >
-                    <Sparkles size={13} /> {forgeImportBusy ? 'Building ParlorSpec Script...' : 'Build ParlorSpec Script'}
+                    <Sparkles size={13} /> {forgeImportBusy ? 'Building Script...' : 'Build ParlorSpec Script'}
                   </button>
                 </div>
               </form>

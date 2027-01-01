@@ -258,20 +258,24 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 	hostSpeakingColor := "amber"
 	hostSupporterTier := ""
 	tableVisibility := room.DefaultTableVisibility()
+	var hostRoleAliases map[string]string
 	if h.pool != nil {
 		var ps, av, spk, role, patreonTier, gratisTier string
-		var visRaw []byte
+		var visRaw, aliasesRaw []byte
 		if err := h.pool.QueryRow(ctx, `
 			SELECT COALESCE(nomination_pointer, 'clock_hand'), COALESCE(avatar_url, ''),
-			       COALESCE(speaking_color, 'amber'), table_visibility,
+			       COALESCE(speaking_color, 'amber'), table_visibility, role_aliases,
 			       role, COALESCE(patreon_tier, 'none'), COALESCE(gratis_tier, 'none')
 			FROM users WHERE id = $1
-		`, hostID).Scan(&ps, &av, &spk, &visRaw, &role, &patreonTier, &gratisTier); err == nil {
+		`, hostID).Scan(&ps, &av, &spk, &visRaw, &aliasesRaw, &role, &patreonTier, &gratisTier); err == nil {
 			if ps != "" {
 				pointerStyle = room.NormalizePointerStyle(ps)
 			}
 			if len(visRaw) > 0 {
 				_ = json.Unmarshal(visRaw, &tableVisibility)
+			}
+			if parsed := auth.ParseRoleAliases(aliasesRaw); len(parsed) > 0 {
+				hostRoleAliases = parsed
 			}
 			eff, _, hasPro := auth.EffectiveTier(role, patreonTier, gratisTier)
 			hostAvatar = auth.NormalizeAvatarURL(av, hasPro)
@@ -308,6 +312,7 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 		Bluffs:            []string{},
 		PointerStyle:      pointerStyle,
 		Visibility:        &tableVisibility,
+		RoleAliases:       hostRoleAliases,
 	}
 
 	rm := room.NewRoom(state, func(s *State) {

@@ -372,6 +372,7 @@ type State struct {
 	CustomWanderers     []scripts.Role          `json:"customWanderers,omitempty"`
 	EditedBaseRoles     map[string]scripts.Role `json:"editedBaseRoles,omitempty"`
 	CustomRoleIDs       []string                `json:"customRoleIds,omitempty"`
+	RoleAliases         map[string]string       `json:"roleAliases,omitempty"`
 	LastLot             *TableLot               `json:"lastLot,omitempty"`
 	TableTimer          *TableTimer          `json:"tableTimer,omitempty"`
 	WhisperCurfewActive bool                 `json:"whisperCurfewActive,omitempty"`
@@ -699,6 +700,13 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		customIDs := make([]string, len(s.CustomRoleIDs))
 		copy(customIDs, s.CustomRoleIDs)
 		cp.CustomRoleIDs = customIDs
+	}
+	if len(s.RoleAliases) > 0 {
+		aliases := make(map[string]string, len(s.RoleAliases))
+		for k, v := range s.RoleAliases {
+			aliases[k] = v
+		}
+		cp.RoleAliases = aliases
 	}
 	if s.LastLot != nil {
 		lot := *s.LastLot

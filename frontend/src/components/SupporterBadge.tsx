@@ -25,14 +25,14 @@ const TIER_META: Record<
 > = {
   inner_circle: {
     defaultLabel: 'Supporter',
-    lockedTitle: 'Paid feature: unlocks with Supporter ($4/mo)',
-    unlockedTitle: 'Supporter perk ($4/mo)',
+    lockedTitle: 'Requires a ($4/mo) Patreon membership',
+    unlockedTitle: 'Included with your ($4/mo) Patreon membership',
     iconColor: '#d99a52',
   },
   storyteller: {
     defaultLabel: 'Supporter',
-    lockedTitle: 'Paid feature: unlocks with Supporter ($4/mo)',
-    unlockedTitle: 'Supporter perk ($4/mo)',
+    lockedTitle: 'Requires a ($4/mo) Patreon membership',
+    unlockedTitle: 'Included with your ($4/mo) Patreon membership',
     iconColor: '#e6cfa3',
   },
 };

@@ -16,6 +16,8 @@ import {
   Ghost,
   MessageSquare,
   Moon,
+  Pencil,
+  RotateCcw,
   Scale,
   Search,
   Settings,
@@ -75,6 +77,10 @@ interface Props {
   hearthShadowMode?: boolean;
   activeGameSlot?: GameSlot;
   onChangeGameSlot?: (slot: GameSlot) => void;
+  roleAliases?: Record<string, string>;
+  defaultRoleNames?: Map<string, string>;
+  canSaveAliasesToAccount?: boolean;
+  onQuickRenameRole?: (roleId: string, customName: string, saveToAccount: boolean) => Promise<void> | void;
 }
 
 const SCRIPT_TEAM_ORDER: TeamType[] = ['citizen', 'stranger', 'accomplice', 'fiend'];
@@ -117,6 +123,10 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   hearthShadowMode = false,
   activeGameSlot = 'hearth',
   onChangeGameSlot,
+  roleAliases,
+  defaultRoleNames,
+  canSaveAliasesToAccount = false,
+  onQuickRenameRole,
 }) => {
   const [tab, setTab] = useState<SeatModalTab>('nominate');
   const [roleSearch, setRoleSearch] = useState('');
@@ -125,6 +135,10 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   const [seatNomineeDraft, setSeatNomineeDraft] = useState('');
   const [seatNominatorDraft, setSeatNominatorDraft] = useState('');
   const [invitedToRoom, setInvitedToRoom] = useState(false);
+  const [renamingRoleId, setRenamingRoleId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameSaveAccount, setRenameSaveAccount] = useState(canSaveAliasesToAccount);
+  const [renameSaving, setRenameSaving] = useState(false);
   const wasOpenRef = useRef(false);
   const grimPeek = useGrimPeek(Boolean(player), true);
 
@@ -142,6 +156,7 @@ export const StorytellerSeatModal: React.FC<Props> = ({
       setDisguiseSearch('');
       setShowDisguisePicker(false);
       setInvitedToRoom(false);
+      setRenamingRoleId(null);
       wasOpenRef.current = true;
     } else if (player.isEmpty && tab === 'nominate') {
       setTab('role');
@@ -429,8 +444,47 @@ export const StorytellerSeatModal: React.FC<Props> = ({
                 }}
               >
                 {assignedRole ? (
-                  <span style={{ fontWeight: 600, color: TEAM_COLORS[assignedRole.team] }}>
-                    {assignedRole.name}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                    <span style={{ fontWeight: 600, color: TEAM_COLORS[assignedRole.team] }}>
+                      {assignedRole.name}
+                    </span>
+                    {onQuickRenameRole && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (renamingRoleId === assignedRole.id) {
+                            setRenamingRoleId(null);
+                          } else {
+                            setRenamingRoleId(assignedRole.id);
+                            setRenameDraft(roleAliases?.[assignedRole.id] ?? '');
+                            setRenameSaveAccount(canSaveAliasesToAccount);
+                          }
+                        }}
+                        title={`Rename ${assignedRole.name}`}
+                        aria-label={`Rename ${assignedRole.name}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: 20,
+                          height: 20,
+                          padding: 0,
+                          borderRadius: '4px',
+                          border: '1px solid var(--border-subtle)',
+                          background:
+                            renamingRoleId === assignedRole.id
+                              ? 'var(--accent-brass-dim)'
+                              : 'rgba(255,255,255,0.04)',
+                          color:
+                            renamingRoleId === assignedRole.id
+                              ? '#f5dfa4'
+                              : 'var(--text-muted)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                    )}
                   </span>
                 ) : (
                   <span style={{ fontStyle: 'italic', color: 'var(--text-muted)' }}>Unassigned role</span>
@@ -525,6 +579,108 @@ export const StorytellerSeatModal: React.FC<Props> = ({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', flex: 1, minHeight: 0, overflow: 'hidden', ...grimPeek.contentStyle }}>
+        {assignedRole && renamingRoleId === assignedRole.id && onQuickRenameRole && (() => {
+          const defaultName = defaultRoleNames?.get(assignedRole.id) || assignedRole.name;
+          return (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (renameSaving) return;
+                setRenameSaving(true);
+                try {
+                  await onQuickRenameRole(assignedRole.id, renameDraft.trim(), renameSaveAccount);
+                  setRenamingRoleId(null);
+                } finally {
+                  setRenameSaving(false);
+                }
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.45rem',
+                padding: '0.55rem 0.7rem',
+                borderRadius: '8px',
+                background: 'rgba(196, 152, 82, 0.08)',
+                border: '1px solid var(--border-brass)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={renameDraft}
+                  maxLength={48}
+                  autoFocus
+                  placeholder={defaultName}
+                  aria-label={`Custom name for ${defaultName}`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setRenamingRoleId(null);
+                    }
+                  }}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  style={{
+                    flex: '1 1 160px',
+                    minWidth: 140,
+                    padding: '0.35rem 0.6rem',
+                    fontSize: '0.8rem',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'rgba(14, 10, 8, 0.85)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={renameSaving}
+                  title="Reset to default name"
+                  onClick={async () => {
+                    if (renameSaving) return;
+                    setRenameSaving(true);
+                    try {
+                      await onQuickRenameRole(assignedRole.id, '', renameSaveAccount);
+                      setRenamingRoleId(null);
+                    } finally {
+                      setRenameSaving(false);
+                    }
+                  }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                >
+                  <RotateCcw size={12} /> Default
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  disabled={renameSaving}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                >
+                  <Check size={12} /> {renameSaving ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+              {canSaveAliasesToAccount && (
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    fontSize: '0.73rem',
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    alignSelf: 'flex-start',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={renameSaveAccount}
+                    onChange={(e) => setRenameSaveAccount(e.target.checked)}
+                  />
+                  <span>Save to my account</span>
+                </label>
+              )}
+            </form>
+          );
+        })()}
         {/* Always-available Storyteller quick actions bar */}
         <div
           style={{

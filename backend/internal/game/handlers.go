@@ -102,7 +102,7 @@ func (h *Handler) Create(c *gin.Context) {
 		canHost, err = h.hub.CanHost(c.Request.Context(), claims.UserID)
 	}
 	if err != nil || !canHost {
-		c.JSON(http.StatusForbidden, gin.H{"error": "hosting requires a Supporter ($4/mo) Patreon membership"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "hosting requires a ($4/mo) Patreon membership"})
 		return
 	}
 

@@ -356,15 +356,72 @@ func (r *Room) dealRandomRolesShadowLocked() {
 	}
 	r.syncShadowPlayersLocked()
 	players := r.State.Players
-	n := len(players)
-	wandererCount := 0
-	coreCount := n
-	if n > MaxPlayers {
-		wandererCount = n - MaxPlayers
-		coreCount = MaxPlayers
+	if len(players) == 0 {
+		return
 	}
+
+	unassigned := make([]*PlayerGameState, 0, len(players))
+	usedRoleIDs := make(map[string]bool)
+	assignedCore := 0
+	assignedWanderers := 0
+	assignedTeamCounts := map[string]int{}
+	var assignedEvilRoles []scripts.Role
+
+	for _, p := range players {
+		ps := r.ensureShadowPlayerLocked(p.ID)
+		if strings.TrimSpace(ps.RoleID) == "" {
+			unassigned = append(unassigned, ps)
+			continue
+		}
+		usedRoleIDs[ps.RoleID] = true
+		if strings.TrimSpace(ps.PerceivedRoleID) != "" {
+			usedRoleIDs[ps.PerceivedRoleID] = true
+		}
+		if role, ok := r.findShadowAnyRoleLocked(ps.RoleID); ok {
+			if role.Team == "wanderer" {
+				assignedWanderers++
+			} else {
+				assignedCore++
+				assignedTeamCounts[role.Team]++
+				if role.Team == "fiend" || role.Team == "accomplice" {
+					assignedEvilRoles = append(assignedEvilRoles, role)
+				}
+			}
+		} else {
+			assignedCore++
+		}
+	}
+	if len(unassigned) == 0 {
+		return
+	}
+
+	totalCoreSeats := len(players) - assignedWanderers
+	if totalCoreSeats > MaxPlayers {
+		totalCoreSeats = MaxPlayers
+	}
+	if totalCoreSeats < assignedCore {
+		totalCoreSeats = assignedCore
+	}
+	neededCore := totalCoreSeats - assignedCore
+	if neededCore > len(unassigned) {
+		neededCore = len(unassigned)
+	}
+	wandererCount := len(unassigned) - neededCore
+
 	var citizens, strangers, accomplices, fiends, scriptWanderers []scripts.Role
+	var allCitizens []scripts.Role
+	seenScriptRole := make(map[string]bool)
 	for _, role := range r.State.Shadow.Script.Roles {
+		if role.ID == "" || seenScriptRole[role.ID] {
+			continue
+		}
+		seenScriptRole[role.ID] = true
+		if role.Team == "citizen" {
+			allCitizens = append(allCitizens, role)
+		}
+		if usedRoleIDs[role.ID] {
+			continue
+		}
 		switch role.Team {
 		case "citizen":
 			citizens = append(citizens, role)
@@ -390,40 +447,40 @@ func (r *Room) dealRandomRolesShadowLocked() {
 	fiendCount := 1
 	accompliceCount := 1
 	strangerCount := 0
-	if distRow, ok := r.State.Shadow.Script.Distributions[fmt.Sprintf("%d", coreCount)]; ok && len(distRow) > 0 {
+	if distRow, ok := r.State.Shadow.Script.Distributions[fmt.Sprintf("%d", totalCoreSeats)]; ok && len(distRow) > 0 {
 		fiendCount = distRow["fiend"]
 		accompliceCount = distRow["accomplice"]
 		strangerCount = distRow["stranger"]
 	} else {
 		switch {
-		case coreCount >= 15:
+		case totalCoreSeats >= 15:
 			accompliceCount = 3
 			strangerCount = 2
-		case coreCount == 14:
+		case totalCoreSeats == 14:
 			accompliceCount = 3
 			strangerCount = 1
-		case coreCount == 13:
+		case totalCoreSeats == 13:
 			accompliceCount = 3
 			strangerCount = 0
-		case coreCount == 12:
+		case totalCoreSeats == 12:
 			accompliceCount = 2
 			strangerCount = 2
-		case coreCount == 11:
+		case totalCoreSeats == 11:
 			accompliceCount = 2
 			strangerCount = 1
-		case coreCount == 10:
+		case totalCoreSeats == 10:
 			accompliceCount = 2
 			strangerCount = 0
-		case coreCount == 9:
+		case totalCoreSeats == 9:
 			accompliceCount = 1
 			strangerCount = 2
-		case coreCount == 8:
+		case totalCoreSeats == 8:
 			accompliceCount = 1
 			strangerCount = 1
-		case coreCount == 7:
+		case totalCoreSeats == 7:
 			accompliceCount = 1
 			strangerCount = 0
-		case coreCount == 6:
+		case totalCoreSeats == 6:
 			accompliceCount = 1
 			strangerCount = 1
 		default:
@@ -442,53 +499,95 @@ func (r *Room) dealRandomRolesShadowLocked() {
 		return src[:count]
 	}
 
-	pickedFiends := pick(fiends, fiendCount)
-	pickedAccomplices := pick(accomplices, accompliceCount)
+	neededFiends := fiendCount - assignedTeamCounts["fiend"]
+	if neededFiends > neededCore {
+		neededFiends = neededCore
+	}
+	pickedFiends := pick(fiends, neededFiends)
+
+	neededAccomplices := accompliceCount - assignedTeamCounts["accomplice"]
+	if remaining := neededCore - len(pickedFiends); neededAccomplices > remaining {
+		neededAccomplices = remaining
+	}
+	pickedAccomplices := pick(accomplices, neededAccomplices)
+
+	for _, role := range assignedEvilRoles {
+		strangerCount += strangerSetupDelta(role, strangerCount)
+	}
 	for _, role := range pickedFiends {
 		strangerCount += strangerSetupDelta(role, strangerCount)
 	}
 	for _, role := range pickedAccomplices {
 		strangerCount += strangerSetupDelta(role, strangerCount)
 	}
-	maxGoodSlots := coreCount - len(pickedFiends) - len(pickedAccomplices)
+	maxGoodSlots := neededCore - len(pickedFiends) - len(pickedAccomplices)
 	if maxGoodSlots < 0 {
 		maxGoodSlots = 0
 	}
-	if strangerCount < 0 {
-		strangerCount = 0
+	neededStrangers := strangerCount - assignedTeamCounts["stranger"]
+	if neededStrangers < 0 {
+		neededStrangers = 0
 	}
-	if strangerCount > len(strangers) {
-		strangerCount = len(strangers)
+	if neededStrangers > len(strangers) {
+		neededStrangers = len(strangers)
 	}
-	if strangerCount > maxGoodSlots {
-		strangerCount = maxGoodSlots
+	if neededStrangers > maxGoodSlots {
+		neededStrangers = maxGoodSlots
 	}
-	citizenCount := maxGoodSlots - strangerCount
+	pickedStrangers := pick(strangers, neededStrangers)
+
+	citizenCount := maxGoodSlots - len(pickedStrangers)
 	if citizenCount < 0 {
 		citizenCount = 0
 	}
+	pickedCitizens := pick(citizens, citizenCount)
 
-	bag := make([]scripts.Role, 0, n)
-	bag = append(bag, pickedFiends...)
-	bag = append(bag, pickedAccomplices...)
-	bag = append(bag, pick(strangers, strangerCount)...)
-	bag = append(bag, pick(citizens, citizenCount)...)
-	all := append(append([]scripts.Role{}, citizens...), strangers...)
-	for len(bag) < coreCount && len(all) > 0 {
-		bag = append(bag, all[len(bag)%len(all)])
+	bag := make([]scripts.Role, 0, len(unassigned))
+	inBag := make(map[string]bool)
+	addUnique := func(list []scripts.Role) {
+		for _, role := range list {
+			if !usedRoleIDs[role.ID] && !inBag[role.ID] {
+				bag = append(bag, role)
+				inBag[role.ID] = true
+			}
+		}
+	}
+	addUnique(pickedFiends)
+	addUnique(pickedAccomplices)
+	addUnique(pickedStrangers)
+	addUnique(pickedCitizens)
+
+	if len(bag) < neededCore {
+		leftovers := make([]scripts.Role, 0, len(citizens)+len(strangers)+len(accomplices)+len(fiends))
+		for _, group := range [][]scripts.Role{citizens, strangers, accomplices, fiends} {
+			for _, role := range group {
+				if !usedRoleIDs[role.ID] && !inBag[role.ID] {
+					leftovers = append(leftovers, role)
+				}
+			}
+		}
+		for _, role := range leftovers {
+			if len(bag) >= neededCore {
+				break
+			}
+			bag = append(bag, role)
+			inBag[role.ID] = true
+		}
 	}
 
 	if wandererCount > 0 {
-		wandererPool := make([]scripts.Role, 0, len(scriptWanderers)+6)
+		fallback := defaultPlatformWanderers()
+		wandererPool := make([]scripts.Role, 0, len(scriptWanderers)+len(fallback))
 		seenWanderer := make(map[string]bool)
 		for _, w := range scriptWanderers {
-			wandererPool = append(wandererPool, w)
-			seenWanderer[w.ID] = true
+			if !usedRoleIDs[w.ID] && !inBag[w.ID] && !seenWanderer[w.ID] {
+				wandererPool = append(wandererPool, w)
+				seenWanderer[w.ID] = true
+			}
 		}
-		fallback := defaultPlatformWanderers()
 		shuffle(fallback)
 		for _, w := range fallback {
-			if !seenWanderer[w.ID] {
+			if !usedRoleIDs[w.ID] && !inBag[w.ID] && !seenWanderer[w.ID] {
 				wandererPool = append(wandererPool, w)
 				seenWanderer[w.ID] = true
 			}
@@ -498,13 +597,17 @@ func (r *Room) dealRandomRolesShadowLocked() {
 			wCopy := w
 			r.ensureShadowCustomWandererLocked(&wCopy)
 			bag = append(bag, w)
+			inBag[w.ID] = true
 		}
 	}
 
 	rand.Shuffle(len(bag), func(i, j int) { bag[i], bag[j] = bag[j], bag[i] })
+	if len(bag) < len(unassigned) {
+		rand.Shuffle(len(unassigned), func(i, j int) { unassigned[i], unassigned[j] = unassigned[j], unassigned[i] })
+	}
 
-	for i, p := range players {
-		ps := r.ensureShadowPlayerLocked(p.ID)
+	newlyDealt := make([]*PlayerGameState, 0, len(bag))
+	for i, ps := range unassigned {
 		if i < len(bag) {
 			ps.RoleID = bag[i].ID
 			ps.PerceivedRoleID = ""
@@ -520,15 +623,18 @@ func (r *Room) dealRandomRolesShadowLocked() {
 			ps.DiedDay = 0
 			ps.HasGhostVote = true
 			ps.Reminders = []ReminderToken{}
+			newlyDealt = append(newlyDealt, ps)
 		}
 	}
 
-	used := make(map[string]bool)
+	used := make(map[string]bool, len(usedRoleIDs)+len(bag))
+	for id := range usedRoleIDs {
+		used[id] = true
+	}
 	for _, role := range bag {
 		used[role.ID] = true
 	}
-	for _, p := range players {
-		ps := r.ensureShadowPlayerLocked(p.ID)
+	for _, ps := range newlyDealt {
 		if role, ok := r.findShadowScriptRoleLocked(ps.RoleID); ok && len(scripts.EffectiveDisguiseTeams(role)) > 0 {
 			if perceived := r.pickShadowPerceivedRoleLocked(role, used); perceived != "" {
 				ps.PerceivedRoleID = perceived
@@ -537,8 +643,9 @@ func (r *Room) dealRandomRolesShadowLocked() {
 		}
 	}
 
+	shuffle(allCitizens)
 	bluffs := make([]string, 0, 3)
-	for _, role := range citizens {
+	for _, role := range allCitizens {
 		if !used[role.ID] && len(bluffs) < 3 {
 			bluffs = append(bluffs, role.ID)
 		}

@@ -60,13 +60,45 @@ export function getShadowPlayerState(state: GameState, playerId: string): Player
   };
 }
 
+export function applyRoleAlias(role: Role, aliases?: Record<string, string>): Role {
+  if (!aliases) return role;
+  const custom = aliases[role.id]?.trim();
+  if (!custom || custom === role.name) return role;
+  return { ...role, name: custom };
+}
+
+export function applyRoleAliases(roles: Role[], aliases?: Record<string, string>): Role[] {
+  if (!aliases || Object.keys(aliases).length === 0) return roles;
+  let changed = false;
+  const next = roles.map((r) => {
+    const updated = applyRoleAlias(r, aliases);
+    if (updated !== r) changed = true;
+    return updated;
+  });
+  return changed ? next : roles;
+}
+
 /**
  * Projects a GameState onto the requested slot ("hearth" or "shadow").
- * When Hearth & Shadow mode is off or slot is "hearth", returns the state untouched.
+ * Applies table-level roleAliases so all UI views render the Storyteller's custom names.
  */
 export function projectStateForSlot(state: GameState, slot: GameSlot): GameState {
+  const aliases = state.roleAliases;
+  const hasAliases = Boolean(aliases && Object.keys(aliases).length > 0);
   if (slot !== 'shadow' || !state.hearthShadowMode || !state.shadow) {
-    return state;
+    if (!hasAliases) return state;
+    const nextRoles = applyRoleAliases(state.script.roles || [], aliases);
+    const nextWanderers = state.customWanderers
+      ? applyRoleAliases(state.customWanderers, aliases)
+      : state.customWanderers;
+    if (nextRoles === state.script.roles && nextWanderers === state.customWanderers) {
+      return state;
+    }
+    return {
+      ...state,
+      script: { ...state.script, roles: nextRoles },
+      customWanderers: nextWanderers,
+    };
   }
   const sh = state.shadow;
   const projectedPlayers: Player[] = state.players.map((p) => {
@@ -85,19 +117,28 @@ export function projectStateForSlot(state: GameState, slot: GameSlot): GameState
     };
   });
 
+  const baseScript = sh.script?.roles?.length
+    ? sh.script
+    : {
+        id: 'shadow_unloaded',
+        name: 'No Shadow Script Loaded',
+        author: '',
+        difficulty: '',
+        description: 'Load a Shadow script from ST Preferences or the Table menu.',
+        accentColor: '#82a9ec',
+        roles: [],
+      };
+  const aliasedScript = hasAliases
+    ? { ...baseScript, roles: applyRoleAliases(baseScript.roles || [], aliases) }
+    : baseScript;
+  const aliasedWanderers =
+    hasAliases && sh.customWanderers
+      ? applyRoleAliases(sh.customWanderers, aliases)
+      : sh.customWanderers;
+
   return {
     ...state,
-    script: sh.script?.roles?.length
-      ? sh.script
-      : {
-          id: 'shadow_unloaded',
-          name: 'No Shadow Script Loaded',
-          author: '',
-          difficulty: '',
-          description: 'Load a Shadow script from ST Preferences or the Table menu.',
-          accentColor: '#82a9ec',
-          roles: [],
-        },
+    script: aliasedScript,
     dayNumber: sh.dayNumber,
     players: projectedPlayers,
     voteHistory: sh.voteHistory ?? [],
@@ -105,7 +146,7 @@ export function projectStateForSlot(state: GameState, slot: GameSlot): GameState
     bluffs: sh.bluffs,
     grimRevealed: sh.grimRevealed,
     winner: sh.winner,
-    customWanderers: sh.customWanderers,
+    customWanderers: aliasedWanderers,
     editedBaseRoles: sh.editedBaseRoles,
     customRoleIds: sh.customRoleIds,
     openGraveReveal: sh.openGraveReveal,
@@ -114,15 +155,21 @@ export function projectStateForSlot(state: GameState, slot: GameSlot): GameState
   };
 }
 
-export function getAllRolesForSlot(state: GameState, slot: GameSlot, platformWanderers: Role[]): Role[] {
-  const projected = projectStateForSlot(state, slot);
+export function getRawRolesForSlot(state: GameState, slot: GameSlot, platformWanderers: Role[]): Role[] {
+  const isShadow = slot === 'shadow' && state.hearthShadowMode && state.shadow;
+  const scriptRoles = isShadow ? state.shadow?.script?.roles || [] : state.script.roles || [];
+  const customWanderers = isShadow ? state.shadow?.customWanderers || [] : state.customWanderers || [];
   const byId = new Map<string, Role>();
-  for (const r of projected.script.roles || []) byId.set(r.id, r);
-  for (const r of projected.customWanderers || []) {
+  for (const r of scriptRoles) byId.set(r.id, r);
+  for (const r of customWanderers) {
     if (!byId.has(r.id)) byId.set(r.id, r);
   }
   for (const r of platformWanderers) {
     if (!byId.has(r.id)) byId.set(r.id, r);
   }
   return Array.from(byId.values());
+}
+
+export function getAllRolesForSlot(state: GameState, slot: GameSlot, platformWanderers: Role[]): Role[] {
+  return applyRoleAliases(getRawRolesForSlot(state, slot, platformWanderers), state.roleAliases);
 }

@@ -423,13 +423,13 @@ export const FeaturesPage: React.FC<Props> = ({
             borderColor: 'var(--border-brass)',
           }}
         >
-          <Sparkles size={12} /> Tour the Table
+          <Sparkles size={12} /> Online Social Deduction Tabletop
         </div>
         <h1 className="display-title" style={{ margin: '0 0 0.75rem', fontSize: 'clamp(1.9rem, 4vw, 2.75rem)', lineHeight: 1.15 }}>
-          Inside the Grimoire.
+          Your Candlelit Social Deduction Table.
         </h1>
         <p className="serif-body" style={{ margin: '0 auto 1.4rem', fontSize: '1.15rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-          Everything a Storyteller and Town Circle need for atmospheric social deduction nights, shown from a live game of <em>Lanterns of Turnip Hollow</em>.
+          Gather the Circle. Keep Your Secrets. Run atmospheric social deduction nights with a live Storyteller Grimoire, built-in voice and video, private whispers, and custom scripts - shown below from a live game of <em>Lanterns of Turnip Hollow</em>.
         </p>
         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <a

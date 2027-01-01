@@ -62,6 +62,7 @@ type Config struct {
 	OpenRouterAPIKey         string
 	OpenRouterModel          string
 	OpenRouterBaseURL        string
+	OpenRouterProviderOnly   string
 }
 
 func (c Config) PatreonConfigured() bool {
@@ -180,6 +181,7 @@ func Load() Config {
 		OpenRouterAPIKey:         envOr("OPENROUTER_API_KEY", ""),
 		OpenRouterModel:          envOr("OPENROUTER_MODEL", "anthropic/claude-haiku-5.5"),
 		OpenRouterBaseURL:        envOr("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+		OpenRouterProviderOnly:   envOr("OPENROUTER_PROVIDER_ONLY", ""),
 	}
 }
 

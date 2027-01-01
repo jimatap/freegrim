@@ -80,3 +80,55 @@ func TestInGameRoleEditCreateRevertAndDelete(t *testing.T) {
 		t.Fatalf("expected EditedBaseRoles to be empty after revert")
 	}
 }
+
+func TestSetRoleAliases(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "RA01",
+		Name:       "Alias Test Room",
+		HostUserID: "st-1",
+		HostName:   "Host",
+		Phase:      "day",
+	}, nil)
+	st := &Client{ID: "st-1", Name: "Host", IsStoryteller: true}
+	player := &Client{ID: "p-1", Name: "Alice", IsStoryteller: false}
+
+	// Non-Storyteller cannot modify role aliases.
+	sendAction(r, player, ActionMessage{
+		Type:        "set_role_aliases",
+		RoleAliases: map[string]string{"grim_wanderer_roaster": "Barista"},
+	})
+	if len(r.State.RoleAliases) != 0 {
+		t.Fatalf("expected player set_role_aliases to be ignored, got %+v", r.State.RoleAliases)
+	}
+
+	// Storyteller sets aliases; whitespace trimmed and empty entries dropped.
+	sendAction(r, st, ActionMessage{
+		Type: "set_role_aliases",
+		RoleAliases: map[string]string{
+			"grim_wanderer_roaster": "  Barista  ",
+			"grim_wanderer_carver":  "Butcher",
+			"empty_val":             "   ",
+		},
+	})
+	if got := r.State.RoleAliases["grim_wanderer_roaster"]; got != "Barista" {
+		t.Fatalf("expected Barista, got %q", got)
+	}
+	if _, exists := r.State.RoleAliases["empty_val"]; exists {
+		t.Fatalf("expected empty alias to be omitted")
+	}
+
+	// Snapshot includes cloned aliases for players.
+	snap := r.SnapshotFor("p-1", false)
+	if snap.RoleAliases["grim_wanderer_carver"] != "Butcher" {
+		t.Fatalf("expected player snapshot to include Butcher alias, got %+v", snap.RoleAliases)
+	}
+
+	// Storyteller clears all aliases.
+	sendAction(r, st, ActionMessage{
+		Type:        "set_role_aliases",
+		RoleAliases: map[string]string{},
+	})
+	if len(r.State.RoleAliases) != 0 {
+		t.Fatalf("expected aliases to be cleared, got %+v", r.State.RoleAliases)
+	}
+}

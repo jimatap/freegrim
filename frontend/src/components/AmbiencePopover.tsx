@@ -134,10 +134,11 @@ export const AmbiencePopover: React.FC<Props> = ({ open, hasPro, ambience, onClo
           {hasPro ? (
             <input
               type="checkbox"
+              role="switch"
+              className="wt-toggle"
               checked={settings.phaseChimeEnabled}
               disabled={!settings.bellEnabled}
               onChange={(e) => ambience.setPhaseChimeEnabled(e.target.checked)}
-              style={{ accentColor: '#c49852' }}
             />
           ) : null}
         </label>
@@ -225,8 +226,8 @@ export const AmbiencePopover: React.FC<Props> = ({ open, hasPro, ambience, onClo
 
         {!hasPro && (
           <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.38 }}>
-            Hearth Fire, Evening Rain, and Dusk/Dawn chimes unlock with the{' '}
-            <strong>Supporter ($4/mo)</strong> Patreon tier.
+            Hearth Fire, Evening Rain, and Dusk/Dawn chimes require a{' '}
+            <strong>($4/mo) Patreon membership</strong>.
           </div>
         )}
 

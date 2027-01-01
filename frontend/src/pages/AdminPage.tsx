@@ -26,7 +26,7 @@ interface Props {
   onBack: () => void;
   onOpenJoin: () => void;
   onOpenSignIn?: () => void;
-  onOpenFeatures: () => void;
+  onOpenFeatures?: () => void;
   onOpenScriptEditor: () => void;
   onOpenBuildingScripts: () => void;
   onOpenContact: () => void;

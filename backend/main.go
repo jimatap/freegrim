@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"html"
 	"log"
 	"mime"
 	"net/http"
@@ -115,10 +114,11 @@ func main() {
 	})
 	authHandler.SetProfileUpdateHook(hub.ApplyUserProfileUpdate)
 	scriptHandler := scripts.NewHandler(scriptSvc, scripts.ScriptForgeConfig{
-		APIKey:      cfg.OpenRouterAPIKey,
-		Model:       cfg.OpenRouterModel,
-		BaseURL:     cfg.OpenRouterBaseURL,
-		FrontendURL: cfg.FrontendURL,
+		APIKey:       cfg.OpenRouterAPIKey,
+		Model:        cfg.OpenRouterModel,
+		BaseURL:      cfg.OpenRouterBaseURL,
+		FrontendURL:  cfg.FrontendURL,
+		ProviderOnly: cfg.OpenRouterProviderOnly,
 	})
 	allowedOrigins := buildAllowedOrigins(cfg)
 	gameHandler := game.NewHandler(hub, allowedOrigins)
@@ -298,10 +298,36 @@ func main() {
 
 	r.GET("/ws/games/:code", gameHandler.ServeWS)
 
+	r.GET("/robots.txt", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(renderRobotsTxt(cfg)))
+	})
+
+	r.GET("/sitemap.xml", func(c *gin.Context) {
+		xmlBytes, err := renderSitemapXML(cfg)
+		if err != nil {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "application/xml; charset=utf-8", xmlBytes)
+	})
+
 	if cfg.StaticDir != "" {
 		if info, err := os.Stat(cfg.StaticDir); err == nil && info.IsDir() {
 			absStatic, _ := filepath.Abs(cfg.StaticDir)
 			indexPath := filepath.Join(absStatic, "index.html")
+			manifestPath := filepath.Join(absStatic, "site.webmanifest")
+
+			r.GET("/site.webmanifest", func(c *gin.Context) {
+				c.Header("Cache-Control", "no-cache")
+				raw, err := os.ReadFile(manifestPath)
+				if err != nil {
+					c.Status(http.StatusNotFound)
+					return
+				}
+				c.Data(http.StatusOK, "application/manifest+json; charset=utf-8", renderWebManifest(raw, cfg))
+			})
 
 			serveIndex := func(c *gin.Context) {
 				c.Header("Cache-Control", "no-cache")
@@ -310,28 +336,25 @@ func main() {
 					c.File(indexPath)
 					return
 				}
-				origin := resolvePublicOrigin(cfg.FrontendURL)
-				htmlBody := string(indexBytes)
-				if cfg.AppName != "" && cfg.AppName != "FreeGrim" {
-					htmlBody = strings.ReplaceAll(htmlBody, "FreeGrim", html.EscapeString(cfg.AppName))
+				rendered, meta := renderIndexHTML(indexBytes, c.Request.URL.Path, cfg, umamiWebsiteID, umamiScriptURL)
+				if meta.NoIndex {
+					c.Header("X-Robots-Tag", "noindex, nofollow")
 				}
-				if origin != "" {
-					safeOrigin := html.EscapeString(origin)
-					safePath := html.EscapeString(c.Request.URL.EscapedPath())
-					htmlBody = strings.ReplaceAll(htmlBody, `content="/og-image.jpg"`, `content="`+safeOrigin+`/og-image.jpg"`)
-					htmlBody = strings.ReplaceAll(htmlBody, `property="og:url" content="/"`, `property="og:url" content="`+safeOrigin+safePath+`"`)
-				}
-				if umamiWebsiteID != "" && umamiScriptURL != "" {
-					tag := `<script defer src="` + html.EscapeString(umamiScriptURL) + `" data-website-id="` + html.EscapeString(umamiWebsiteID) + `"></script>`
-					htmlBody = strings.Replace(htmlBody, "</head>", "    "+tag+"\n  </head>", 1)
-				}
-				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(htmlBody))
+				c.Data(meta.StatusCode, "text/html; charset=utf-8", rendered)
 			}
 
 			r.NoRoute(func(c *gin.Context) {
 				reqPath := c.Request.URL.Path
 				if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/ws/") {
 					c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+					return
+				}
+				if !cfg.ShowHostedPages && reqPath == "/" {
+					target := "/join"
+					if c.Request.URL.RawQuery != "" {
+						target += "?" + c.Request.URL.RawQuery
+					}
+					c.Redirect(http.StatusFound, target)
 					return
 				}
 				if reqPath != "/" {

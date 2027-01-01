@@ -144,6 +144,7 @@ export const api = {
     nameplateStyle?: NameplateStyleId;
     tableVisibility?: TableVisibility;
     keybinds?: Record<string, string>;
+    roleAliases?: Record<string, string>;
     compactScriptDrawer?: boolean;
   }) => {
     const res = await apiFetch<{ token: string; user: UserSession }>('/api/auth/me', {

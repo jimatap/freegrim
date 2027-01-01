@@ -198,7 +198,7 @@ func (h *Handler) ScriptForgeChat(c *gin.Context) {
 	}
 	if err != nil || !hasPro {
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": "Script Forge is available to Supporter ($4/mo) Patreon members. Connect Patreon from the Lobby to unlock it.",
+			"error": "Script Forge requires a ($4/mo) Patreon membership. Connect Patreon from the Lobby to unlock it.",
 		})
 		return
 	}
@@ -249,7 +249,7 @@ func (h *Handler) ScriptForgeImport(c *gin.Context) {
 	}
 	if err != nil || !hasPro {
 		c.JSON(http.StatusForbidden, gin.H{
-			"error": "Script Forge is available to Supporter ($4/mo) Patreon members. Connect Patreon from the Lobby to unlock it.",
+			"error": "Script Forge requires a ($4/mo) Patreon membership. Connect Patreon from the Lobby to unlock it.",
 		})
 		return
 	}

@@ -711,7 +711,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-                  Shown on your seat pod when your camera is off. Pick any of the 16 illustrated portraits free, or upload a custom image or animated GIF (up to 3 MB) with Supporter.
+                  Shown on your seat pod when your camera is off. Pick any of the 16 illustrated portraits free, or upload a custom image or animated GIF (up to 3 MB) with a ($4/mo) Patreon membership.
                 </div>
                 <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.42rem', flexWrap: 'wrap' }}>
                   <input
@@ -824,7 +824,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
                 lineHeight: 1.4,
               }}
             >
-              Custom Player Portraits are a Supporter ($4/mo) perk. Connect your Patreon from the Lobby to upload a custom seat portrait.
+              Custom Player Portraits require a ($4/mo) Patreon membership. Connect your Patreon from the Lobby to upload a custom seat portrait.
             </div>
           )}
         </div>
@@ -1066,7 +1066,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
                   onClick={() => {
                     if (locked) {
                       setLockedSpeakingNotice(
-                        `${opt.name} is a Supporter ($4/mo) perk. Connect your Patreon from the Lobby to customize your speaking glow color.`
+                        `${opt.name} requires a ($4/mo) Patreon membership. Connect your Patreon from the Lobby to customize your speaking glow color.`
                       );
                       return;
                     }
@@ -1281,7 +1281,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
                   onClick={() => {
                     if (locked) {
                       setLockedWaxNotice(
-                        `${opt.name} is a Supporter ($4/mo) perk. Connect your Patreon from the Lobby to customize your vote wax seal & supporter flair.`
+                        `${opt.name} requires a ($4/mo) Patreon membership. Connect your Patreon from the Lobby to customize your vote wax seal & supporter flair.`
                       );
                       return;
                     }
@@ -1385,7 +1385,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
                   onClick={() => {
                     if (locked) {
                       setLockedThemeNotice(
-                        `${theme.name} is a Supporter ($4/mo) perk. Connect your Patreon from the Lobby to unlock all alternate table & token themes.`
+                        `${theme.name} requires a ($4/mo) Patreon membership. Connect your Patreon from the Lobby to unlock all alternate table & token themes.`
                       );
                       return;
                     }

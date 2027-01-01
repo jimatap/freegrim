@@ -491,6 +491,8 @@ export const VoicePanel: React.FC<Props> = ({
           </span>
           <input
             type="checkbox"
+            role="switch"
+            className="wt-toggle"
             checked={media.autoFrame}
             onChange={(e) => media.setAutoFrame(e.target.checked)}
           />
@@ -513,6 +515,8 @@ export const VoicePanel: React.FC<Props> = ({
           </span>
           <input
             type="checkbox"
+            role="switch"
+            className="wt-toggle"
             checked={media.backgroundBlur}
             onChange={(e) => media.setBackgroundBlur(e.target.checked)}
           />
@@ -530,8 +534,11 @@ export const VoicePanel: React.FC<Props> = ({
       </div>
       )}
 
-      {/* Storyteller Voice Relay Selector (Lantern vs Cloudveil) */}
-      {!textOnlyMode && isStoryteller && onSetVoiceProvider && (
+      {/* Storyteller Voice Relay Selector (only shown when both Lantern and Cloudveil are configured) */}
+      {!textOnlyMode &&
+        isStoryteller &&
+        onSetVoiceProvider &&
+        Boolean(voiceProviders?.livekit && voiceProviders?.cloudflare) && (
         <div
           style={{
             display: 'flex',
@@ -612,6 +619,8 @@ export const VoicePanel: React.FC<Props> = ({
           </span>
           <input
             type="checkbox"
+            role="switch"
+            className="wt-toggle"
             checked={media.pushToTalk}
             onChange={(e) => media.setPushToTalk(e.target.checked)}
           />

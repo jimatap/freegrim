@@ -64,6 +64,39 @@ func TestParseForgeContent(t *testing.T) {
 			t.Fatalf("expected Lantern Watch script extracted, got %+v", sc)
 		}
 	})
+
+	t.Run("prose with embedded fenced envelope JSON", func(t *testing.T) {
+		raw := "Here is your converted script:\n\n```json\n{\"reply\":\"Converted 2 roles.\",\"script\":" + validSampleScriptJSON + "}\n```\nLet me know if you want changes."
+		reply, sc := parseForgeContent(raw)
+		if reply != "Converted 2 roles." {
+			t.Fatalf("expected envelope reply, got %q", reply)
+		}
+		if sc == nil || sc.Name != "Lantern Watch" {
+			t.Fatalf("expected Lantern Watch script extracted from fenced envelope, got %+v", sc)
+		}
+	})
+
+	t.Run("unfenced envelope surrounded by prose", func(t *testing.T) {
+		raw := "Sure, here is the JSON:\n{\"reply\":\"Converted cleanly.\",\"script\":" + validSampleScriptJSON + "}\nEnjoy!"
+		reply, sc := parseForgeContent(raw)
+		if reply != "Converted cleanly." {
+			t.Fatalf("expected envelope reply, got %q", reply)
+		}
+		if sc == nil || sc.Name != "Lantern Watch" {
+			t.Fatalf("expected Lantern Watch script extracted from unfenced envelope, got %+v", sc)
+		}
+	})
+
+	t.Run("envelope missing outer braces", func(t *testing.T) {
+		raw := "\"reply\": \"Converted without outer braces.\",\n  \"script\": " + validSampleScriptJSON
+		reply, sc := parseForgeContent(raw)
+		if reply != "Converted without outer braces." {
+			t.Fatalf("expected envelope reply, got %q", reply)
+		}
+		if sc == nil || sc.Name != "Lantern Watch" {
+			t.Fatalf("expected Lantern Watch script extracted, got %+v", sc)
+		}
+	})
 }
 
 func TestScriptForgeChatAndHeaders(t *testing.T) {
@@ -123,6 +156,75 @@ func TestScriptForgeChatAndHeaders(t *testing.T) {
 	if res.Script == nil || res.Script.Name != "Pack of Dusk" || res.Script.Roles[0].IconKey != "wolf" {
 		t.Fatalf("unexpected Script Forge response: %+v", res)
 	}
+}
+
+func TestScriptForgeProviderPinning(t *testing.T) {
+	t.Run("omits provider when ProviderOnly is empty", func(t *testing.T) {
+		var rawBody string
+		forge := NewScriptForge(ScriptForgeConfig{
+			APIKey:  "or-test-key",
+			Model:   "mistralai/mistral-5-flash",
+			BaseURL: "https://openrouter.example.test/api/v1",
+		})
+		forge.client = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				b, _ := io.ReadAll(req.Body)
+				rawBody = string(b)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"reply\":\"ok\",\"script\":null}"}}]}`)),
+					Request:    req,
+				}, nil
+			}),
+		}
+
+		if _, err := forge.Chat(context.Background(), "user-1", ScriptForgeRequest{
+			Messages: []ScriptForgeMessage{{Role: "user", Content: "Hi"}},
+		}); err != nil {
+			t.Fatalf("Chat failed: %v", err)
+		}
+		if strings.Contains(rawBody, `"provider"`) {
+			t.Fatalf("expected provider field to be omitted when ProviderOnly is empty, got %s", rawBody)
+		}
+	})
+
+	t.Run("pins provider and disables fallbacks when ProviderOnly is set", func(t *testing.T) {
+		var captured openRouterRequest
+		forge := NewScriptForge(ScriptForgeConfig{
+			APIKey:       "or-test-key",
+			Model:        "mistralai/mistral-5-flash",
+			BaseURL:      "https://openrouter.example.test/api/v1",
+			ProviderOnly: "Mistral, ",
+		})
+		forge.client = &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				b, _ := io.ReadAll(req.Body)
+				_ = json.Unmarshal(b, &captured)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"{\"reply\":\"ok\",\"script\":null}"}}]}`)),
+					Request:    req,
+				}, nil
+			}),
+		}
+
+		if _, err := forge.Chat(context.Background(), "user-1", ScriptForgeRequest{
+			Messages: []ScriptForgeMessage{{Role: "user", Content: "Hi"}},
+		}); err != nil {
+			t.Fatalf("Chat failed: %v", err)
+		}
+		if captured.Provider == nil {
+			t.Fatalf("expected provider routing object to be set")
+		}
+		if len(captured.Provider.Only) != 1 || captured.Provider.Only[0] != "Mistral" {
+			t.Fatalf("expected provider.only=[Mistral], got %+v", captured.Provider.Only)
+		}
+		if captured.Provider.AllowFallbacks {
+			t.Fatalf("expected provider.allow_fallbacks=false")
+		}
+	})
 }
 
 func TestScriptForgeRateLimiting(t *testing.T) {
