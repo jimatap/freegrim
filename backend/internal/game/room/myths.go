@@ -123,7 +123,7 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "cast_lot":
 		if c.IsStoryteller && r.hasActiveMythLocked("grim_fair_coin") {
 			kind := strings.ToLower(strings.TrimSpace(msg.LotKind))
-			if kind != "die" {
+			if kind != "die" && kind != "rps" {
 				kind = "coin"
 			}
 			sides := 2
@@ -133,6 +133,17 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				result = cryptoIntRange(2)
 				if result == 2 {
 					outcome = "Tails"
+				}
+			} else if kind == "rps" {
+				sides = 3
+				result = cryptoIntRange(3)
+				switch result {
+				case 1:
+					outcome = "Rock"
+				case 2:
+					outcome = "Paper"
+				default:
+					outcome = "Scissors"
 				}
 			} else {
 				sides = msg.LotSides
@@ -177,6 +188,7 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			return false, true
 		}
 		kind := strings.ToLower(strings.TrimSpace(msg.TimerKind))
+		isPrivate := false
 		switch kind {
 		case "dusk":
 			if !r.hasActiveMythLocked("grim_swift_dusk") {
@@ -185,6 +197,11 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		case "recess", "debate":
 			if !r.hasActiveMythLocked("grim_hearth_keeper") {
 				return false, true
+			}
+		case "private":
+			isPrivate = true
+			if msg.IsPrivate != nil {
+				isPrivate = *msg.IsPrivate
 			}
 		default:
 			return false, true
@@ -216,6 +233,8 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				label = "Table Recess"
 			case "debate":
 				label = "Debate Timer"
+			case "private":
+				label = "Private Timer"
 			}
 		}
 		if runes := []rune(label); len(runes) > 48 {
@@ -230,9 +249,16 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			RemainingMs: durMs,
 			StartedAt:   time.Now().UnixMilli(),
 			Paused:      false,
+			IsPrivate:   isPrivate,
 			CreatedBy:   r.displayNameForLocked(c.ID, c.Name),
 		}
 		dirty = true
+
+	case "toggle_table_timer_public":
+		if c.IsStoryteller && r.State.TableTimer != nil {
+			r.State.TableTimer.IsPrivate = !r.State.TableTimer.IsPrivate
+			dirty = true
+		}
 
 	case "pause_table_timer":
 		if c.IsStoryteller && r.State.TableTimer != nil && !r.State.TableTimer.Paused {
@@ -337,18 +363,24 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					ps := r.ensureShadowPlayerLocked(p.ID)
 					if ps.IsDeparted {
 						ps.IsDeparted = false
+						r.recomputeActiveNominationThresholdLocked("shadow")
 						dirty = true
 					} else if r.hasActiveMythLocked("grim_departed_guest") {
 						ps.IsDeparted = true
+						r.clearBlockIfPlayerRemovedLocked(p.ID, "shadow")
+						r.recomputeActiveNominationThresholdLocked("shadow")
 						dirty = true
 					}
 					break
 				}
 				if p.IsDeparted {
 					p.IsDeparted = false
+					r.recomputeActiveNominationThresholdLocked("hearth")
 					dirty = true
 				} else if r.hasActiveMythLocked("grim_departed_guest") {
 					p.IsDeparted = true
+					r.clearBlockIfPlayerRemovedLocked(p.ID, "hearth")
+					r.recomputeActiveNominationThresholdLocked("hearth")
 					dirty = true
 				}
 			}

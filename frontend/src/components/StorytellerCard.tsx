@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, ChevronDown, ChevronUp, Crown, Headphones, MessageSquare, UserMinus, X } from 'lucide-react';
-import type { Track } from 'livekit-client';
-import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
-import type { CoStoryteller, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
-import { getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
+import { Bell, BellRing, ChevronDown, ChevronUp, Crown, Eye, Headphones, MessageSquare, UserMinus, Volume2, X } from 'lucide-react';
+import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
+import type { CoStoryteller, NameplateStyleId, NameplateThemeId, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
+import { getNameplateTheme, getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { AvatarImage } from './AvatarImage';
 import { VideoTile } from './VideoTile';
@@ -12,22 +11,25 @@ import { getInitials } from '../utils/initials';
 interface Props {
   hostUserId?: string;
   hostName: string;
+  hostPronouns?: string;
   hostAvatarUrl?: string;
   hostSpeakingColor?: SpeakingColorId;
+  hostNameplateTheme?: NameplateThemeId;
+  hostNameplateStyle?: NameplateStyleId;
   hostConnected?: boolean;
   hostVacant?: boolean;
   canClaimStoryteller?: boolean;
   onClaimStoryteller?: () => void;
   storytellerTitle?: string;
   isStoryteller: boolean;
-  videoTrack?: Track;
+  videoTrack?: MediaVideoTrack;
   isSpeaking?: boolean;
   inVoice?: boolean;
   connectionQuality?: ParticipantConnectionQuality;
   hostVoiceRoom?: string;
   coHost?: CoStoryteller;
   coHosts?: CoStoryteller[];
-  coVideoTracks?: Record<string, Track | undefined>;
+  coVideoTracks?: Record<string, MediaVideoTrack | undefined>;
   coSpeakingIds?: Set<string>;
   coConnectedIds?: Set<string>;
   coConnectionQualities?: Record<string, ParticipantConnectionQuality | undefined>;
@@ -41,6 +43,10 @@ interface Props {
   onRequestJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
   onCancelVoiceJoinRequest?: (requestId: string) => void;
   onDirectJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
+  onInviteToPrivateChat?: (targetId: string) => void;
+  followedTargetId?: string | null;
+  onToggleFollow?: (targetId: string) => void;
+  quickChatBubblesOpen?: boolean;
   canManageCoHost?: boolean;
   pings: StorytellerPing[];
   youId: string;
@@ -75,8 +81,11 @@ function formatAwayVoiceLabel(roomId: string): string {
 export const StorytellerCard: React.FC<Props> = ({
   hostUserId,
   hostName,
+  hostPronouns,
   hostAvatarUrl,
   hostSpeakingColor,
+  hostNameplateTheme,
+  hostNameplateStyle,
   hostConnected,
   hostVacant = false,
   canClaimStoryteller = false,
@@ -104,6 +113,10 @@ export const StorytellerCard: React.FC<Props> = ({
   onRequestJoinVoiceRoom,
   onCancelVoiceJoinRequest,
   onDirectJoinVoiceRoom,
+  onInviteToPrivateChat,
+  followedTargetId = null,
+  onToggleFollow,
+  quickChatBubblesOpen = false,
   canManageCoHost = false,
   pings,
   youId,
@@ -191,9 +204,12 @@ export const StorytellerCard: React.FC<Props> = ({
   );
 
   const renderAvatar = (opts: {
+    id?: string;
     name: string;
     avatarUrl?: string;
-    track?: Track;
+    nameplateThemeId?: NameplateThemeId;
+    nameplateStyle?: NameplateStyleId;
+    track?: MediaVideoTrack;
     speaking: boolean;
     speakingPalette: SpeakingColorDefinition;
     voice: boolean;
@@ -204,6 +220,8 @@ export const StorytellerCard: React.FC<Props> = ({
     mirrored: boolean;
     size: number;
   }) => {
+    const npTheme = getNameplateTheme(opts.nameplateThemeId);
+    const useNpOutline = Boolean(npTheme && !opts.speaking && !hasIncomingPings);
     const awayRoom = opts.awayVoiceRoom || '';
     const isAwayInVoice = Boolean(awayRoom && awayRoom !== 'town-square');
     const inSameAwayRoom = Boolean(activeVoiceRoom && awayRoom && activeVoiceRoom === awayRoom);
@@ -230,11 +248,109 @@ export const StorytellerCard: React.FC<Props> = ({
                 ? 'direct'
                 : null
             : null;
+    const canInviteSt = Boolean(
+      opts.id &&
+        !opts.isSelf &&
+        !isSpectator &&
+        !isAwayInVoice &&
+        onInviteToPrivateChat &&
+        (isStoryteller || (phase !== 'night' && !whisperCurfewActive))
+    );
+    const canFollowSt = Boolean(
+      opts.id &&
+        !opts.isSelf &&
+        onToggleFollow &&
+        (isStoryteller || (isSpectator && canSeeGrim))
+    );
+    const isFollowedSt = Boolean(canFollowSt && opts.id && followedTargetId === opts.id);
+    const showStEnterPills = Boolean(quickChatBubblesOpen && (canInviteSt || canFollowSt));
     return (
-    <div style={{ position: 'relative', flexShrink: 0 }}>
+    <div className="wt-st-avatar-wrap" style={{ position: 'relative', flexShrink: 0 }}>
+      {showStEnterPills && opts.id && (
+        <div
+          className="wt-tab-content"
+          style={{
+            position: 'absolute',
+            bottom: 'calc(100% + 6px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 14,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.24rem',
+          }}
+        >
+          {canInviteSt && (
+            <button
+              type="button"
+              data-testid="st-private-chat-bubble"
+              onClick={(e) => {
+                e.stopPropagation();
+                onInviteToPrivateChat?.(opts.id!);
+              }}
+              title={`Request private chat with ${opts.name}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.24rem',
+                padding: '0.18rem 0.48rem',
+                borderRadius: '999px',
+                background: 'linear-gradient(180deg, #2d7a72, #1b4f4a)',
+                border: '1.5px solid #7ee6dc',
+                color: '#f0fffd',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75), 0 0 10px rgba(79, 209, 197, 0.45)',
+              }}
+            >
+              <Volume2 size={11} strokeWidth={2.4} />
+              <span>{canFollowSt ? 'Chat' : 'Private Chat'}</span>
+            </button>
+          )}
+          {canFollowSt && (
+            <button
+              type="button"
+              data-testid="st-follow-bubble"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFollow?.(opts.id!);
+              }}
+              title={isFollowedSt ? `Stop following ${opts.name}` : `Auto-follow ${opts.name} into voice/chat rooms`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.22rem',
+                padding: '0.18rem 0.48rem',
+                borderRadius: '999px',
+                background: isFollowedSt
+                  ? 'linear-gradient(180deg, #c98f24, #84580d)'
+                  : 'linear-gradient(180deg, #4b3860, #2c1f3b)',
+                border: `1.5px solid ${isFollowedSt ? '#ffe7a8' : '#c9b3e8'}`,
+                color: '#fff8ea',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75)',
+              }}
+            >
+              <Eye size={11} strokeWidth={2.4} />
+              <span>{isFollowedSt ? 'Following' : 'Follow'}</span>
+            </button>
+          )}
+        </div>
+      )}
       <div
         data-speaking={opts.speaking ? 'true' : 'false'}
-        className={`display-title${opts.speaking ? ' wt-portrait-speaking' : ''}`}
+        className={[
+          'display-title',
+          opts.speaking ? 'wt-portrait-speaking' : '',
+          useNpOutline ? 'wt-nameplate-shimmer-border' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         style={
           {
             '--speaking-rgb': opts.speakingPalette.rgb,
@@ -242,17 +358,22 @@ export const StorytellerCard: React.FC<Props> = ({
             height: opts.size,
             borderRadius: '999px',
             overflow: 'hidden',
-            background:
-              'radial-gradient(circle at 35% 28%, var(--st-avatar-top) 0%, var(--st-avatar-mid) 62%, var(--st-avatar-bottom) 100%)',
-            border: `2px ${isAwayInVoice && !opts.speaking && !hasIncomingPings ? 'dashed' : 'solid'} ${
-              hasIncomingPings
-                ? '#e05a54'
-                : opts.speaking
-                ? opts.speakingPalette.bright
-                : 'var(--accent-brass)'
-            }`,
+            background: useNpOutline && npTheme
+              ? `radial-gradient(circle at 35% 28%, var(--st-avatar-top) 0%, var(--st-avatar-mid) 62%, var(--st-avatar-bottom) 100%) padding-box, ${npTheme.gradient} border-box`
+              : 'radial-gradient(circle at 35% 28%, var(--st-avatar-top) 0%, var(--st-avatar-mid) 62%, var(--st-avatar-bottom) 100%)',
+            border: useNpOutline
+              ? '3px solid transparent'
+              : `2px ${isAwayInVoice && !opts.speaking && !hasIncomingPings ? 'dashed' : 'solid'} ${
+                  hasIncomingPings
+                    ? '#e05a54'
+                    : opts.speaking
+                    ? opts.speakingPalette.bright
+                    : 'var(--accent-brass)'
+                }`,
             boxShadow: opts.speaking
               ? undefined
+              : useNpOutline && npTheme
+              ? `0 0 12px ${npTheme.glow}, 0 3px 10px rgba(0, 0, 0, 0.65)`
               : 'inset 0 2px 6px rgba(255, 228, 178, 0.16), 0 3px 10px rgba(0, 0, 0, 0.65)',
             color: 'var(--text-primary)',
             fontSize: opts.size >= 74 ? '1.3rem' : opts.size >= 56 ? '1.05rem' : '0.82rem',
@@ -284,6 +405,78 @@ export const StorytellerCard: React.FC<Props> = ({
           </span>
         )}
       </div>
+
+      {canInviteSt && !quickChatBubblesOpen && opts.id && (
+        <button
+          type="button"
+          className="wt-pod-hover-action"
+          data-testid="st-private-chat-btn"
+          aria-label={`Request private chat with ${opts.name}`}
+          title={`Request private chat with ${opts.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.blur();
+            onInviteToPrivateChat?.(opts.id!);
+          }}
+          style={{
+            position: 'absolute',
+            bottom: -2,
+            right: -2,
+            width: 24,
+            height: 24,
+            borderRadius: '999px',
+            padding: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: 'linear-gradient(180deg, #2d7a72, #1b4f4a)',
+            border: '1.5px solid #7ee6dc',
+            color: '#f0fffd',
+            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(79, 209, 197, 0.5)',
+            cursor: 'pointer',
+            zIndex: 10,
+          }}
+        >
+          <Volume2 size={12} strokeWidth={2.4} />
+        </button>
+      )}
+
+      {canFollowSt && !quickChatBubblesOpen && opts.id && (
+        <button
+          type="button"
+          className={isFollowedSt ? undefined : 'wt-pod-hover-action'}
+          data-testid="st-follow-btn"
+          aria-label={isFollowedSt ? `Stop following ${opts.name}` : `Follow ${opts.name}`}
+          title={isFollowedSt ? `Following ${opts.name} (click to stop)` : `Auto-follow ${opts.name} into voice/chat rooms`}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.blur();
+            onToggleFollow?.(opts.id!);
+          }}
+          style={{
+            position: 'absolute',
+            bottom: -2,
+            ...(canInviteSt ? { left: -2 } : { right: -2 }),
+            width: 24,
+            height: 24,
+            borderRadius: '999px',
+            padding: 0,
+            display: 'grid',
+            placeItems: 'center',
+            background: isFollowedSt
+              ? 'linear-gradient(180deg, #c98f24, #84580d)'
+              : 'linear-gradient(180deg, #4b3860, #2c1f3b)',
+            border: `1.5px solid ${isFollowedSt ? '#ffe7a8' : '#c9b3e8'}`,
+            color: '#fff8ea',
+            boxShadow: isFollowedSt
+              ? '0 0 12px rgba(242, 185, 75, 0.75), 0 3px 10px rgba(0, 0, 0, 0.8)'
+              : '0 3px 10px rgba(0, 0, 0, 0.8)',
+            cursor: 'pointer',
+            zIndex: 10,
+          }}
+        >
+          <Eye size={12} strokeWidth={2.4} />
+        </button>
+      )}
 
       {isAwayInVoice && (
         <div
@@ -444,7 +637,10 @@ export const StorytellerCard: React.FC<Props> = ({
     {
       id: hostUserId || 'host',
       name: displayName,
+      pronouns: hostPronouns,
       avatarUrl: hostAvatarUrl,
+      nameplateTheme: hostNameplateTheme,
+      nameplateStyle: hostNameplateStyle,
       speakingPalette: hostSpeakingPalette,
       track: videoTrack,
       speaking: isSpeaking,
@@ -458,7 +654,10 @@ export const StorytellerCard: React.FC<Props> = ({
     ...effectiveCoHosts.map((ch) => ({
       id: ch.id,
       name: ch.name?.trim() || stTitle,
+      pronouns: ch.pronouns,
       avatarUrl: ch.avatarUrl,
+      nameplateTheme: ch.nameplateTheme,
+      nameplateStyle: ch.nameplateStyle,
       speakingPalette: getSpeakingColorPalette(ch.speakingColor),
       track: coVideoTracks?.[ch.id],
       speaking: Boolean(coSpeakingIds?.has(ch.id)),
@@ -608,10 +807,15 @@ export const StorytellerCard: React.FC<Props> = ({
                 <div
                   style={{
                     fontSize: '0.6rem',
+                    height: '0.85rem',
+                    lineHeight: '0.85rem',
                     color: featuredStoryteller.speaking
                       ? featuredStoryteller.speakingPalette.hex
                       : 'var(--text-muted)',
                     marginTop: '0.08rem',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
                   }}
                 >
                   {featuredStoryteller.speaking
@@ -628,22 +832,24 @@ export const StorytellerCard: React.FC<Props> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
+                gridTemplateColumns: isSpectator ? '1fr' : '1fr 1fr',
                 gap: '0.26rem',
                 paddingTop: '0.22rem',
                 borderTop: '1px solid var(--border-subtle)',
               }}
             >
-              <button
-                type="button"
-                className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
-                onClick={handlePingClick}
-                disabled={inCooldown}
-                style={{ padding: '0.22rem 0.28rem', fontSize: '0.66rem', opacity: inCooldown ? 0.85 : 1 }}
-              >
-                {inCooldown || myActivePing ? <BellRing size={11} /> : <Bell size={11} />}
-                <span>{inCooldown ? 'Pinged' : myActivePing ? 'Pinged' : 'Ping'}</span>
-              </button>
+              {!isSpectator && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
+                  onClick={handlePingClick}
+                  disabled={inCooldown}
+                  style={{ padding: '0.22rem 0.28rem', fontSize: '0.66rem', opacity: inCooldown ? 0.85 : 1 }}
+                >
+                  {inCooldown || myActivePing ? <BellRing size={11} /> : <Bell size={11} />}
+                  <span>{inCooldown ? 'Pinged' : myActivePing ? 'Pinged' : 'Ping'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -762,8 +968,11 @@ export const StorytellerCard: React.FC<Props> = ({
                   )}
 
                   {renderAvatar({
+                    id: st.id,
                     name: st.name,
                     avatarUrl: st.avatarUrl,
+                    nameplateThemeId: st.nameplateTheme,
+                    nameplateStyle: st.nameplateStyle,
                     track: st.track,
                     speaking: st.speaking,
                     speakingPalette: st.speakingPalette,
@@ -797,22 +1006,43 @@ export const StorytellerCard: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
-
-                  {(!isCompactMulti || st.speaking || (st.connected === false && !st.isSelf)) && (
+                  {st.pronouns && (
                     <div
                       style={{
-                        fontSize: isCompactMulti ? '0.58rem' : '0.63rem',
-                        color: st.speaking ? st.speakingPalette.hex : 'var(--text-muted)',
-                        lineHeight: 1.1,
+                        fontSize: isCompactMulti ? '0.58rem' : '0.64rem',
+                        fontStyle: 'italic',
+                        color: '#cbb48a',
+                        lineHeight: 1.08,
+                        width: '100%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      {st.speaking
-                        ? 'Speaking'
-                        : st.connected === false && !st.isSelf
-                        ? 'away'
-                        : stTitle}
+                      {st.pronouns}
                     </div>
                   )}
+
+                  {/* Always reserve fixed height for the status line so speaking/away changes never shift the left column */}
+                  <div
+                    style={{
+                      fontSize: isCompactMulti ? '0.58rem' : '0.63rem',
+                      height: isCompactMulti ? '0.8rem' : '0.9rem',
+                      lineHeight: isCompactMulti ? '0.8rem' : '0.9rem',
+                      color: st.speaking ? st.speakingPalette.hex : 'var(--text-muted)',
+                      visibility:
+                        !isCompactMulti || st.speaking || (st.connected === false && !st.isSelf)
+                          ? 'visible'
+                          : 'hidden',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {st.speaking
+                      ? 'Speaking'
+                      : st.connected === false && !st.isSelf
+                      ? 'away'
+                      : stTitle}
+                  </div>
 
                   {!isStoryteller && (
                     <button
@@ -849,31 +1079,33 @@ export const StorytellerCard: React.FC<Props> = ({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
+                gridTemplateColumns: isSpectator ? '1fr' : '1fr 1fr',
                 gap: '0.32rem',
                 paddingTop: isCompactMulti ? '0.22rem' : '0.28rem',
                 borderTop: '1px solid var(--border-subtle)',
               }}
             >
-              <button
-                type="button"
-                className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
-                onClick={handlePingClick}
-                disabled={inCooldown}
-                title={
-                  inCooldown
-                    ? 'Ping sent. Please wait a moment before pinging again.'
-                    : `Send an alert ping to get the ${stTitlePlural}' attention`
-                }
-                style={{
-                  padding: isCompactMulti ? '0.24rem 0.35rem' : '0.3rem 0.42rem',
-                  fontSize: isCompactMulti ? '0.68rem' : '0.73rem',
-                  opacity: inCooldown ? 0.85 : 1,
-                }}
-              >
-                {inCooldown || myActivePing ? <BellRing size={12} /> : <Bell size={12} />}
-                <span>{inCooldown ? 'Pinged!' : myActivePing ? 'Pinged' : 'Ping STs'}</span>
-              </button>
+              {!isSpectator && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
+                  onClick={handlePingClick}
+                  disabled={inCooldown}
+                  title={
+                    inCooldown
+                      ? 'Ping sent. Please wait a moment before pinging again.'
+                      : `Send an alert ping to get the ${stTitlePlural}' attention`
+                  }
+                  style={{
+                    padding: isCompactMulti ? '0.24rem 0.35rem' : '0.3rem 0.42rem',
+                    fontSize: isCompactMulti ? '0.68rem' : '0.73rem',
+                    opacity: inCooldown ? 0.85 : 1,
+                  }}
+                >
+                  {inCooldown || myActivePing ? <BellRing size={12} /> : <Bell size={12} />}
+                  <span>{inCooldown ? 'Pinged!' : myActivePing ? 'Pinged' : 'Ping STs'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -895,8 +1127,11 @@ export const StorytellerCard: React.FC<Props> = ({
           {/* Single Storyteller Card */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.62rem' }}>
             {renderAvatar({
+              id: hostUserId,
               name: displayName,
               avatarUrl: hostAvatarUrl,
+              nameplateThemeId: hostNameplateTheme,
+              nameplateStyle: hostNameplateStyle,
               track: videoTrack,
               speaking: isSpeaking,
               speakingPalette: hostSpeakingPalette,
@@ -963,30 +1198,48 @@ export const StorytellerCard: React.FC<Props> = ({
                   </span>
                 )}
               </div>
+              {hostPronouns && (
+                <div
+                  style={{
+                    fontSize: '0.68rem',
+                    fontStyle: 'italic',
+                    color: '#cbb48a',
+                    lineHeight: 1.15,
+                    marginTop: '0.08rem',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {hostPronouns}
+                </div>
+              )}
             </div>
           </div>
 
           {!isStoryteller && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.38rem' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
-                onClick={handlePingClick}
-                disabled={inCooldown}
-                title={
-                  inCooldown
-                    ? 'Ping sent. Please wait a moment before pinging again.'
-                    : `Send an alert ping to get the ${stTitle}'s attention`
-                }
-                style={{
-                  padding: '0.34rem 0.45rem',
-                  fontSize: '0.75rem',
-                  opacity: inCooldown ? 0.85 : 1,
-                }}
-              >
-                {inCooldown || myActivePing ? <BellRing size={13} /> : <Bell size={13} />}
-                <span>{inCooldown ? 'Pinged!' : myActivePing ? 'Pinged' : 'Ping'}</span>
-              </button>
+            <div style={{ display: 'grid', gridTemplateColumns: isSpectator ? '1fr' : '1fr 1fr', gap: '0.38rem' }}>
+              {!isSpectator && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${inCooldown || myActivePing ? 'btn-primary' : ''}`}
+                  onClick={handlePingClick}
+                  disabled={inCooldown}
+                  title={
+                    inCooldown
+                      ? 'Ping sent. Please wait a moment before pinging again.'
+                      : `Send an alert ping to get the ${stTitle}'s attention`
+                  }
+                  style={{
+                    padding: '0.34rem 0.45rem',
+                    fontSize: '0.75rem',
+                    opacity: inCooldown ? 0.85 : 1,
+                  }}
+                >
+                  {inCooldown || myActivePing ? <BellRing size={13} /> : <Bell size={13} />}
+                  <span>{inCooldown ? 'Pinged!' : myActivePing ? 'Pinged' : 'Ping'}</span>
+                </button>
+              )}
 
               <button
                 type="button"

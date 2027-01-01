@@ -32,6 +32,29 @@ const ARTWORK_BY_NAME: Record<string, string> = {
   Rowan: 'tarot_stranger',
 };
 
+const SHADOW_SHOWCASE_SCRIPT = {
+  id: 'showcase_shadow_court',
+  name: 'Shadow Court',
+  author: 'GrimCircle Showcase',
+  difficulty: 'Intermediate',
+  accentColor: '#82a9ec',
+  roles: [
+    { id: 'sh_dreamer', name: 'Moon Dreamer', team: 'citizen', ability: 'Each night, choose a player: learn 1 good and 1 evil role, 1 of which is true.', firstNight: 12, otherNight: 14, reminders: ['Dreamt'], iconKey: 'moon' },
+    { id: 'sh_oracle', name: 'Night Oracle', team: 'citizen', ability: 'Each night*, learn how many dead players are evil.', firstNight: 0, otherNight: 18, reminders: ['Foreseen'], iconKey: 'crystal_orb' },
+    { id: 'sh_scribe', name: 'Crypt Scribe', team: 'citizen', ability: 'Each night*, learn if a Fiend voted today.', firstNight: 0, otherNight: 20, reminders: ['Voted'], iconKey: 'scroll' },
+    { id: 'sh_seeker', name: 'Glass Seeker', team: 'citizen', ability: 'Each night, choose 2 players: learn if either is a Fiend.', firstNight: 13, otherNight: 16, reminders: ['Herring'], iconKey: 'magnifier' },
+    { id: 'sh_alchemist', name: 'Mist Alchemist', team: 'citizen', ability: 'You start knowing the distance to the nearest Evil pair.', firstNight: 15, otherNight: 0, reminders: ['Measured'], iconKey: 'flask' },
+    { id: 'sh_keeper', name: 'Hourglass Keeper', team: 'citizen', ability: 'Each night*, learn if an Accomplice nominated today.', firstNight: 0, otherNight: 19, reminders: ['Timed'], iconKey: 'hourglass' },
+    { id: 'sh_mirror', name: 'Mirror Walker', team: 'citizen', ability: 'Once per game at night, learn 2 statements, 1 true and 1 false.', firstNight: 0, otherNight: 21, reminders: ['Reflected'], iconKey: 'mirror' },
+    { id: 'sh_owl', name: 'Watchful Owl', team: 'citizen', ability: 'Each night, learn if either neighbor woke tonight.', firstNight: 16, otherNight: 17, reminders: ['Watched'], iconKey: 'owl' },
+    { id: 'sh_outcast', name: 'Veiled Outcast', team: 'stranger', ability: 'If you claim to be a Stranger, you might be executed.', firstNight: 0, otherNight: 0, reminders: ['Mad'], iconKey: 'moth' },
+    { id: 'sh_vial', name: 'Bitter Vial', team: 'stranger', ability: 'When you die, choose a living player: if evil, your team loses.', firstNight: 0, otherNight: 0, reminders: ['Chosen'], iconKey: 'vial' },
+    { id: 'sh_hexer', name: 'Hex Weaver', team: 'accomplice', ability: 'Each night, choose a player and a good role: they are mad they are that role.', firstNight: 8, otherNight: 8, reminders: ['Hexed'], iconKey: 'eye' },
+    { id: 'sh_serpent', name: 'Ash Serpent', team: 'accomplice', ability: 'Each night, choose a player: their vote counts negatively tomorrow.', firstNight: 9, otherNight: 9, reminders: ['Bitten'], iconKey: 'serpent' },
+    { id: 'sh_wraith', name: 'Hollow Wraith', team: 'fiend', ability: 'Each night*, choose a player: they die.', firstNight: 0, otherNight: 24, reminders: ['Slain'], iconKey: 'bat' },
+  ],
+};
+
 async function loadAvatarDataUrls(
   nameMap: Record<string, string>
 ): Promise<Record<string, string>> {
@@ -71,7 +94,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
   test('generates live app screenshots using Turnip Hollow fixture and verifies the Features page', async ({
     browser,
   }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     await fs.mkdir(publicFeaturesDir, { recursive: true });
     const rawScript = await fs.readFile(fixturePath, 'utf-8');
     const showcaseScript = parseScriptJson(JSON.parse(rawScript));
@@ -171,6 +194,14 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await expect(page.getByText('Turnip Hollow Candlelight')).toBeVisible();
         await page.getByTestId('take-seat-btn').click();
       };
+
+      // Open 2 empty seats so Evelyn and Alden can take seats in the circle
+      await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
+      const addOpenSeatBtn = stPage.getByRole('button', { name: 'Add open seat' });
+      await expect(addOpenSeatBtn).toBeVisible();
+      await addOpenSeatBtn.click();
+      await addOpenSeatBtn.click();
+      await stPage.keyboard.press('Escape');
 
       await joinSignedInPlayer(p1Page, 'Evelyn', 'she/her', 'e2e_evelyn', 'trans', 'pod');
       await joinSignedInPlayer(p2Page, 'Alden', 'he/him', 'e2e_alden', 'rainbow', 'pod');
@@ -307,6 +338,16 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         { name: 'Bram', hex: '#82c78e', bright: '#a4dba9', rgb: '130, 199, 142' },
       ];
 
+      const resetWorkspaceScroll = async (targetPage: typeof stPage) => {
+        await targetPage.evaluate(() => {
+          window.scrollTo(0, 0);
+          document.querySelectorAll<HTMLElement>('.wt-workspace, main').forEach((el) => {
+            el.scrollLeft = 0;
+            el.scrollTop = 0;
+          });
+        });
+      };
+
       // Unpin the right drawer and clear focus so the Town Circle sits unobstructed dead-center
       const unpinBtn = stPage.locator('button[title*="Unpin drawer"]');
       if (await unpinBtn.isVisible().catch(() => false)) {
@@ -314,9 +355,10 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       }
       await stPage.locator('body').click({ position: { x: 200, y: 200 } });
       await stPage.mouse.move(200, 200);
+      await resetWorkspaceScroll(stPage);
       await applyShowcaseAvatars(stPage, artworkAvatars);
       await applySpeakingHighlight(stPage, showcaseSpeakers);
-      await stPage.waitForTimeout(400);
+      await stPage.waitForTimeout(450);
 
       // SCREENSHOT 1: Storyteller Grimoire & Town Circle (IP-safe player artwork)
       await publishScreenshot(stPage, 'grimoire-circle.png');
@@ -337,6 +379,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
 
       await stPage.locator('body').click({ position: { x: 200, y: 200 } });
       await stPage.mouse.move(200, 200);
+      await resetWorkspaceScroll(stPage);
       await applyShowcaseAvatars(stPage, artworkAvatars);
       await stPage.waitForTimeout(550);
       await publishScreenshot(stPage, 'vote-clock.png');
@@ -360,7 +403,8 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
 
       await p1Page.locator('header').getByRole('button', { name: /Pin Script/i }).click();
       await p1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
-      await p1Page.locator('button[title^="Whisper"][title*="Alden"]').click();
+      await p1Page.getByTestId('chat-tab-private').click();
+      await p1Page.locator('aside').locator('button[title^="Whisper"][title*="Alden"]').first().click();
       const whisperInput = p1Page.getByPlaceholder(/Whisper privately to Alden/i);
       await whisperInput.fill('My lantern flickered near the hollow. Do you trust the Night Baker?');
       await whisperInput.press('Enter');
@@ -385,11 +429,106 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.waitForTimeout(250);
       await publishScreenshot(stPage, 'night-sheet.png');
 
-      // Close Night Sheet & return to Day before capturing Personalization showcases
+      // Close Night Sheet & return to Day before capturing Hearth & Shadow and Streaming Workspace showcases
       await stPage.locator('.modal-backdrop').click({ position: { x: 20, y: 20 } });
       await expect(nightModal).toBeHidden();
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
       await expect(stPage.locator('.wt-workspace.is-night')).toBeHidden();
+
+      // SCREENSHOT 5B: Hearth & Shadow Mode (two simultaneous scripts with companion mini-tokens & switcher)
+      await clickStorytellerMenu(stPage, 'Table', /ST Preferences/i);
+      const hsCheckbox = stPage.locator('.modal-panel input[type="checkbox"]').first();
+      await hsCheckbox.click();
+      await expect(hsCheckbox).toBeChecked();
+      await stPage.locator('.modal-panel').getByRole('button', { name: /Load Shadow Script/i }).click();
+      const shadowFileInput = stPage.locator('.modal-panel input[type="file"][accept*=".json"]');
+      await shadowFileInput.setInputFiles({
+        name: 'shadow_court.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(SHADOW_SHOWCASE_SCRIPT), 'utf-8'),
+      });
+      await expect(stPage.locator('.modal-panel')).toHaveCount(0);
+
+      const hsSwitcher = stPage.locator('[data-testid="hearth-shadow-switcher"]');
+      await expect(hsSwitcher).toBeVisible();
+      await hsSwitcher.getByRole('button', { name: /Shadow/i }).click();
+      await clickStorytellerMenu(stPage, 'Game', /Deal Random \(Shadow\)/i);
+
+      if (await unpinBtn.isVisible().catch(() => false)) {
+        await unpinBtn.click();
+      }
+      await resetWorkspaceScroll(stPage);
+      await applyShowcaseAvatars(stPage, artworkAvatars);
+      await applySpeakingHighlight(stPage, showcaseSpeakers);
+      const companionBadges = stPage.locator('[data-testid="hearth-shadow-companion-badge"]');
+      await expect(companionBadges).toHaveCount(8);
+      await companionBadges.nth(1).hover();
+      await expect(stPage.getByText(/Hearth \(Alive\)/i)).toBeVisible();
+      await stPage.waitForTimeout(300);
+      await publishScreenshot(stPage, 'hearth-shadow.png');
+
+      // Turn off Hearth & Shadow Mode cleanly
+      await clickStorytellerMenu(stPage, 'Table', /ST Preferences/i);
+      await stPage.locator('.modal-panel input[type="checkbox"]').first().click();
+      await expect(stPage.getByText(/Turn Off Hearth & Shadow Mode\?/i)).toBeVisible();
+      await stPage.getByRole('button', { name: /End & Clear Shadow/i }).click();
+      await expect(hsSwitcher).toHaveCount(0);
+
+      // SCREENSHOT 5C: Streaming Safety (Secret Knock stream-guard popover + BRB badge) & Undocked Floating Panel with GrimPeek
+      await p2Page.locator('header').getByRole('button', { name: /^BRB$/i }).click();
+      await expect(p2Page.locator('header').getByRole('button', { name: /^Back$/i })).toBeVisible();
+
+      await clickStorytellerMenu(stPage, 'Game', /Secret Knock/i);
+      const knockModal = stPage.getByTestId('secret-knock-modal');
+      await expect(knockModal).toBeVisible();
+      await knockModal.locator('input.input').fill('lantern-hollow-7');
+      await knockModal.getByRole('button', { name: /^Save$/i }).click();
+      await expect(knockModal).toBeHidden();
+
+      // Pin Script drawer, close Table menu, undock Script into a floating window with GrimPeek, then unpin the right drawer
+      await clickStorytellerMenu(stPage, 'Table', /Pin Script/i);
+      await stPage.keyboard.press('Escape');
+      await stPage.getByTestId('undock-right-sheet').click();
+      if (await unpinBtn.isVisible().catch(() => false)) {
+        await unpinBtn.click();
+      }
+
+      // Position the floating Script Reference window neatly under the Storyteller card on the left so
+      // its GrimPeek header, the Town Circle, and the top-right Secret Knock popover are all unobstructed
+      const floatingScript = stPage.getByTestId('floating-panel-right:sheet');
+      await expect(floatingScript).toBeVisible();
+      const floatBox = await floatingScript.boundingBox();
+      if (floatBox) {
+        const dragStartX = floatBox.x + 70;
+        const dragStartY = floatBox.y + 18;
+        await stPage.mouse.move(dragStartX, dragStartY);
+        await stPage.mouse.down();
+        await stPage.mouse.move(124, 285, { steps: 10 });
+        await stPage.mouse.up();
+      }
+
+      // Open the Secret Knock stream-guard reveal popover (does not expose the passcode on screen)
+      await stPage.getByTestId('toggle-secret-knock-popover-btn').click();
+      await expect(stPage.getByTestId('secret-knock-reveal-popover')).toBeVisible();
+
+      await resetWorkspaceScroll(stPage);
+      await applyShowcaseAvatars(stPage, artworkAvatars);
+      await applySpeakingHighlight(stPage, [
+        { name: 'Evelyn', hex: '#e8b95c', bright: '#f5d286', rgb: '232, 185, 92' },
+        { name: 'Maren', hex: '#6ea8e8', bright: '#95c4f7', rgb: '110, 168, 232' },
+      ]);
+      await stPage.waitForTimeout(300);
+      await publishScreenshot(stPage, 'streaming-workspace.png');
+
+      // Clean up streaming safety & floating panel before Personalization shots
+      await stPage.getByTestId('toggle-secret-knock-popover-btn').click();
+      await stPage.getByTestId('floating-panel-dock-right:sheet').click();
+      await expect(floatingScript).toBeHidden();
+      await clickStorytellerMenu(stPage, 'Game', /Secret Knock/i);
+      await expect(knockModal).toBeVisible();
+      await knockModal.getByRole('button', { name: /Disable Knock/i }).click();
+      await expect(knockModal).toBeHidden();
+      await p2Page.locator('header').getByRole('button', { name: /^Back$/i }).click();
 
       // SCREENSHOT 7 (Personalization 1): Cropped cascade of 3 Pride & Heritage nameplate selectors + live previews
       await stPage.getByRole('button', { name: /^Preferences$/i }).click();
@@ -626,20 +765,23 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await grimReqBanner.getByRole('button', { name: /^Approve$/i }).click();
         await expect(grimReqBanner).toBeHidden();
 
-        // Storyteller pins drawer and opens Spectators tab
-        await clickStorytellerMenu(stPage, 'Table', /Pin Script/i);
+        // Storyteller ensures right drawer is pinned and opens Spectators tab
+        if (!(await unpinBtn.isVisible().catch(() => false))) {
+          await clickStorytellerMenu(stPage, 'Table', /Pin Script/i);
+          await stPage.keyboard.press('Escape');
+        }
         await stPage.getByTitle('Spectator Box').click();
         await expect(stPage.getByText(/Spectator Box \(1\)/i)).toBeVisible();
 
         // Spectator sends a message from the gallery and Storyteller replies
         await specPage.locator('header').getByRole('button', { name: /Pin Script/i }).click();
         await specPage.getByTitle('Spectator Box').click();
-        const specInput = specPage.getByPlaceholder(/Message the spectator box/i);
+        const specInput = specPage.getByPlaceholder(/Message (unspoiled|spoiled) gallery/i);
         await specInput.fill('What a bluff from the Soup Saboteur! Is Evelyn buying it?');
         await specInput.press('Enter');
         await expect(stPage.getByText(/What a bluff from the Soup Saboteur/i)).toBeVisible();
 
-        const stSpecInput = stPage.getByPlaceholder(/Message the spectator box/i);
+        const stSpecInput = stPage.getByPlaceholder(/Message (unspoiled|spoiled) gallery/i);
         await stSpecInput.fill('Wait until you see what happens at dusk.');
         await stSpecInput.press('Enter');
         await expect(stPage.getByText(/Wait until you see what happens at dusk/i)).toBeVisible();
@@ -730,9 +872,11 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.waitForTimeout(250);
       await publishScreenshot(stPage, 'script-editor.png');
 
-      // VERIFY /features PAGE LOADS ALL 5 SCREENSHOTS, BUILT-IN VIDEO SECTION, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
+      // VERIFY /features PAGE LOADS ALL 7 SCREENSHOTS, BUILT-IN VIDEO SECTION, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
       await stPage.goto('/features');
       await expect(stPage.getByRole('heading', { name: /Inside the Grimoire\./i })).toBeVisible();
+      await expect(stPage.getByRole('heading', { name: /Run Two Simultaneous Scripts Around One Circle/i })).toBeVisible();
+      await expect(stPage.getByRole('heading', { name: /Streaming-Safe Rooms, Secret Knocks & Floating Panels/i })).toBeVisible();
       await expect(stPage.getByRole('heading', { name: /Face-to-Face Video Chat, Right Around the Circle/i })).toBeVisible();
       await expect(stPage.getByRole('heading', { name: /Three Token Art Styles/i })).toBeVisible();
       await expect(stPage.locator('[data-token-art="woodcut"]').first()).toBeVisible();
@@ -740,8 +884,8 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await expect(stPage.locator('[data-token-art="engraved_svg"]').first()).toBeVisible();
 
       const imgs = stPage.locator('article img');
-      await expect(imgs).toHaveCount(5);
-      for (let i = 0; i < 5; i++) {
+      await expect(imgs).toHaveCount(7);
+      for (let i = 0; i < 7; i++) {
         const img = imgs.nth(i);
         await img.scrollIntoViewIfNeeded();
         await expect

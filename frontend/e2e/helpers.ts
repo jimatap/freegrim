@@ -129,3 +129,20 @@ export async function clickStorytellerMenu(
   await page.locator('header .nav-popover').getByRole('button', { name: itemPattern }).click();
 }
 
+/**
+ * Storyteller adds `count` open seats via Table -> Add open seat so joining
+ * players can sit down (only Storytellers may add seats).
+ */
+export async function addEmptySeats(stPage: Page, count: number): Promise<void> {
+  if (count <= 0) return;
+  await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
+  const addSeatBtn = stPage
+    .locator('header .nav-popover')
+    .getByRole('button', { name: /^Add open seat$/i });
+  await expect(addSeatBtn).toBeVisible();
+  for (let i = 0; i < count; i += 1) {
+    await addSeatBtn.click();
+  }
+  await stPage.keyboard.press('Escape');
+}
+

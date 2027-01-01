@@ -35,6 +35,7 @@ type ActionMessage struct {
 	PointerStyle    string            `json:"pointerStyle,omitempty"`
 	VoteStepMs      int64             `json:"voteStepMs,omitempty"`
 	RoomID          string            `json:"roomId,omitempty"`
+	VoiceProvider   string            `json:"voiceProvider,omitempty"`
 	SeedCount       int               `json:"seedCount,omitempty"`
 	TargetIDs       []string          `json:"targetIds,omitempty"`
 	RoleIDs         []string          `json:"roleIds,omitempty"`
@@ -49,21 +50,29 @@ type ActionMessage struct {
 	PromptCount     int               `json:"promptCount,omitempty"`
 	Choice          string            `json:"choice,omitempty"`
 	Title           string            `json:"title,omitempty"`
-	Public          bool              `json:"public,omitempty"`
-	Body            string            `json:"body,omitempty"`
+	Public            bool              `json:"public,omitempty"`
+	Body              string            `json:"body,omitempty"`
+	WhisperTrailStyle string            `json:"whisperTrailStyle,omitempty"`
 	Ban             bool              `json:"ban,omitempty"`
 	Reveal          bool              `json:"reveal,omitempty"`
 	Approved        bool              `json:"approved,omitempty"`
+	OptIn           bool              `json:"optIn,omitempty"`
+	Channel         string            `json:"channel,omitempty"`
 	Winner          string            `json:"winner,omitempty"`
 	Alignment       string            `json:"alignment,omitempty"`
 	LotKind         string            `json:"lotKind,omitempty"`
 	LotSides        int               `json:"lotSides,omitempty"`
 	TimerKind       string            `json:"timerKind,omitempty"`
 	DurationSec     int               `json:"durationSec,omitempty"`
+	IsPrivate       *bool             `json:"isPrivate,omitempty"`
+	DayNumber       *int              `json:"dayNumber,omitempty"`
 	Visibility      *TableVisibility  `json:"visibility,omitempty"`
-	GameSlot        string            `json:"gameSlot,omitempty"`
-	Enabled         *bool             `json:"enabled,omitempty"`
-	ClearScope      string            `json:"clearScope,omitempty"`
+	GameSlot          string            `json:"gameSlot,omitempty"`
+	Enabled           *bool             `json:"enabled,omitempty"`
+	ClearScope        string            `json:"clearScope,omitempty"`
+	SecretKnock       string            `json:"secretKnock,omitempty"`
+	SecretKnockScope  string            `json:"secretKnockScope,omitempty"`
+	IsSecret          bool              `json:"isSecret,omitempty"`
 }
 
 func (r *Room) HandleAction(c *Client, raw []byte) {

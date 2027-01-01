@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, ChevronDown, ChevronRight, Coins, Dices, Feather, Hourglass, Lock, Plus, Sparkles, Timer, Trash2, Unlock, Upload } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, Coins, Dices, Feather, Hourglass, Lock, Plus, Scissors, Sparkles, Timer, Trash2, Unlock, Upload } from 'lucide-react';
 import type { Role, TableLot } from '../types/game';
 import {
   PLATFORM_MODIFIERS,
@@ -16,7 +16,7 @@ interface Props {
   activeMythRoles: Role[];
   onToggleMyth: (role: Role, isScriptMyth: boolean) => void;
   lastLot?: TableLot;
-  onCastLot?: (kind: 'coin' | 'die', sides: number, label: string) => void;
+  onCastLot?: (kind: 'coin' | 'die' | 'rps', sides: number, label: string) => void;
   onOpenFairCoinPicker?: () => void;
   onViewLastLot?: () => void;
   whisperCurfewActive?: boolean;
@@ -259,6 +259,14 @@ export const ModifiersPanel: React.FC<Props> = ({
                         >
                           <Dices size={11} /> d6
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ fontSize: '0.64rem', padding: '0.14rem 0.4rem', gap: '0.22rem' }}
+                          onClick={() => onCastLot('rps', 3, '')}
+                        >
+                          <Scissors size={11} /> R-P-S
+                        </button>
                         {onOpenFairCoinPicker && (
                           <button
                             type="button"
@@ -284,7 +292,7 @@ export const ModifiersPanel: React.FC<Props> = ({
                         onClick={onViewLastLot}
                         title="View latest Fair Coin result"
                       >
-                        Last: {lastLot.kind === 'coin' ? lastLot.outcome : `d${lastLot.sides || 6} = ${lastLot.outcome}`}
+                        Last: {lastLot.kind === 'coin' || lastLot.kind === 'rps' ? lastLot.outcome : `d${lastLot.sides || 6} = ${lastLot.outcome}`}
                       </button>
                     )}
                   </div>

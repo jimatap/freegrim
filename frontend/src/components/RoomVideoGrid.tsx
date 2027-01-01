@@ -165,10 +165,23 @@ export const RoomVideoGrid: React.FC<Props> = ({
   }));
   const [customGeom, setCustomGeom] = useState<VideoWindowGeom | null>(() => loadSavedGeom());
   const [dragging, setDragging] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const geomRef = useRef<VideoWindowGeom | null>(null);
   const textOnlyMode = !media.configured;
+
+  useEffect(() => {
+    setClosing(false);
+  }, [open, minimized, media.activeRoom]);
+
+  const runWithFadeOut = (action?: () => void) => {
+    if (!action || closing) return;
+    setClosing(true);
+    window.setTimeout(() => {
+      action();
+    }, 180);
+  };
 
   const activeRoomMessages = useMemo(
     () => roomChat.filter((m) => m.roomId === media.activeRoom),
@@ -329,6 +342,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
       <div
         role="region"
         aria-label="Minimized Whisper Room"
+        className={closing ? 'wt-banner-exit' : 'wt-banner-enter'}
         style={{
           position: 'absolute',
           top: '12px',
@@ -369,7 +383,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
             type="button"
             className="btn btn-sm"
             style={{ borderRadius: '999px', padding: '0.2rem 0.6rem', fontSize: '0.7rem' }}
-            onClick={onToggleMinimize}
+            onClick={() => runWithFadeOut(onToggleMinimize)}
             title={textOnlyMode ? 'Restore room chat window' : 'Restore whisper video stage'}
           >
             <Maximize2 size={11} /> {textOnlyMode ? 'Show Chat' : 'Show Video'}
@@ -379,7 +393,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
           type="button"
           className="btn btn-danger btn-sm"
           style={{ borderRadius: '999px', padding: '0.2rem 0.6rem', fontSize: '0.7rem' }}
-          onClick={onLeaveRoom}
+          onClick={() => runWithFadeOut(onLeaveRoom)}
           title="Leave whisper room and return to Town Square"
         >
           <X size={12} /> Leave
@@ -497,6 +511,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
   return (
     <section
       aria-label="Room Video Grid"
+      className={closing ? 'wt-banner-exit' : 'wt-banner-enter-bottom'}
       style={{
         position: 'fixed',
         left: `${activeGeom.x}px`,
@@ -637,7 +652,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
               type="button"
               className="btn btn-sm"
               style={{ fontSize: '0.68rem', padding: '0.18rem 0.46rem' }}
-              onClick={onToggleMinimize}
+              onClick={() => runWithFadeOut(onToggleMinimize)}
               title="Minimize video window to a compact top pill"
             >
               <Minimize2 size={11} />
@@ -647,7 +662,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
             type="button"
             className="btn btn-danger btn-sm"
             style={{ fontSize: '0.68rem', padding: '0.18rem 0.48rem', fontWeight: 700 }}
-            onClick={onLeaveRoom}
+            onClick={() => runWithFadeOut(onLeaveRoom)}
             title="Leave whisper room and return to Town Square"
             aria-label="Leave whisper room"
           >

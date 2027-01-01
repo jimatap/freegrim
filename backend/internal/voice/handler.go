@@ -73,6 +73,7 @@ type Handler struct {
 	apiSecret     string
 	httpClient    *http.Client
 	accessChecker AccessChecker
+	cf            *cfState
 }
 
 func NewHandler(url, apiKey, apiSecret string) *Handler {
@@ -80,7 +81,8 @@ func NewHandler(url, apiKey, apiSecret string) *Handler {
 		url:        strings.TrimSpace(url),
 		apiKey:     strings.TrimSpace(apiKey),
 		apiSecret:  strings.TrimSpace(apiSecret),
-		httpClient: &http.Client{Timeout: 5 * time.Second},
+		httpClient: &http.Client{Timeout: 8 * time.Second},
+		cf:         newCFState(),
 	}
 }
 
@@ -240,14 +242,16 @@ func collectSubrooms(activeSubrooms []string) []string {
 	return subrooms
 }
 
-// KickParticipant removes the given identity from all active LiveKit subrooms for a game.
+// KickParticipant removes the given identity from all active voice subrooms for a game
+// across both LiveKit (Lantern) and Cloudflare Realtime SFU (Cloudveil).
 func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []string) {
-	if !h.Configured() {
-		return
-	}
 	code := strings.ToUpper(strings.TrimSpace(gameCode))
 	identity = strings.TrimSpace(identity)
 	if !safeRoomCodeRe.MatchString(code) || identity == "" {
+		return
+	}
+	h.cfKickParticipant(code, identity)
+	if !h.Configured() {
 		return
 	}
 
@@ -299,14 +303,15 @@ func (h *Handler) KickParticipant(gameCode, identity string, activeSubrooms []st
 	wg.Wait()
 }
 
-// DisconnectRoom deletes all active LiveKit subrooms for a game so idle participants
+// DisconnectRoom deletes all active voice subrooms for a game so idle participants
 // are cleanly disconnected from voice/video while the game table itself remains open.
 func (h *Handler) DisconnectRoom(gameCode string, activeSubrooms []string) {
-	if !h.Configured() {
-		return
-	}
 	code := strings.ToUpper(strings.TrimSpace(gameCode))
 	if !safeRoomCodeRe.MatchString(code) {
+		return
+	}
+	h.cfDisconnectRoom(code)
+	if !h.Configured() {
 		return
 	}
 

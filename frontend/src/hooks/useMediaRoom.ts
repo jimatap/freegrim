@@ -14,7 +14,15 @@ import {
   type RemoteTrackPublication,
 } from 'livekit-client';
 import { api } from '../api/client';
+import type { VoiceProvider } from '../types/game';
+import { CloudflareMediaClient } from '../utils/cloudflareMediaClient';
 import { VideoEffectsProcessor, type VideoEffectsStatus } from '../utils/videoEffectsProcessor';
+
+export type MediaVideoTrack = Track | MediaStreamTrack;
+
+export function formatVoiceProviderName(provider: VoiceProvider): string {
+  return provider === 'cloudflare' ? 'Cloudveil' : 'Lantern';
+}
 
 export type VoiceRoomId =
   | 'town-square'
@@ -108,13 +116,15 @@ export interface RoomParticipantInfo {
   identity: string;
   name: string;
   isLocal: boolean;
-  videoTrack?: Track;
+  videoTrack?: MediaVideoTrack;
   micEnabled: boolean;
   connectionQuality: ParticipantConnectionQuality;
 }
 
 export interface MediaRoomState {
   activeRoom: VoiceRoomId;
+  voiceProvider: VoiceProvider;
+  switchingProvider: boolean;
   joined: boolean;
   connecting: boolean;
   reconnecting: boolean;
@@ -124,6 +134,7 @@ export interface MediaRoomState {
   audioBlocked: boolean;
   micEnabled: boolean;
   camEnabled: boolean;
+  camPausedForNight: boolean;
   autoFrame: boolean;
   backgroundBlur: boolean;
   effectsStatus: VideoEffectsStatus;
@@ -132,7 +143,7 @@ export interface MediaRoomState {
   pttKey: string;
   speakingIds: Set<string>;
   connectedIds: Set<string>;
-  videoTracks: Record<string, Track>;
+  videoTracks: Record<string, MediaVideoTrack>;
   connectionQualities: Record<string, ParticipantConnectionQuality>;
   participants: RoomParticipantInfo[];
   participantVolumes: Record<string, number>;
@@ -157,6 +168,9 @@ interface Options {
   name: string;
   isSpectator?: boolean;
   voiceConfigured?: boolean;
+  isNightPhase?: boolean;
+  voiceProvider?: VoiceProvider;
+  cfUpdateSignal?: { roomId: string; nonce: number } | null;
 }
 
 export function useMediaRoom({
@@ -165,13 +179,23 @@ export function useMediaRoom({
   name,
   isSpectator = false,
   voiceConfigured = true,
+  isNightPhase = false,
+  voiceProvider = 'livekit',
+  cfUpdateSignal = null,
 }: Options): MediaRoomState {
   const roomRef = useRef<Room | null>(null);
+  const cfClientRef = useRef<CloudflareMediaClient | null>(null);
+  const activeProviderRef = useRef<VoiceProvider>(voiceProvider);
+  const voiceProviderRef = useRef<VoiceProvider>(voiceProvider);
+  voiceProviderRef.current = voiceProvider;
   const livekitUrlRef = useRef<string | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLMediaElement>>(new Map());
   const pttActiveRef = useRef(false);
 
   const [activeRoom, setActiveRoom] = useState<VoiceRoomId>('town-square');
+  const activeRoomRef = useRef<VoiceRoomId>(activeRoom);
+  activeRoomRef.current = activeRoom;
+  const [switchingProvider, setSwitchingProvider] = useState(false);
   const [joined, setJoined] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -183,6 +207,10 @@ export function useMediaRoom({
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
   const [camEnabled, setCamEnabled] = useState(false);
+  const [camPausedForNight, setCamPausedForNight] = useState(false);
+  const camRestoreAfterNightRef = useRef<boolean>(false);
+  const isNightPhaseRef = useRef<boolean>(isNightPhase);
+  isNightPhaseRef.current = isNightPhase;
   const [autoFrame, setAutoFrameState] = useState<boolean>(() => {
     const stored = localStorage.getItem('wt_cam_auto_frame');
     return stored === null ? true : stored === 'true';
@@ -202,7 +230,7 @@ export function useMediaRoom({
   });
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(() => new Set());
   const [connectedIds, setConnectedIds] = useState<Set<string>>(() => new Set());
-  const [videoTracks, setVideoTracks] = useState<Record<string, Track>>({});
+  const [videoTracks, setVideoTracks] = useState<Record<string, MediaVideoTrack>>({});
   const [connectionQualities, setConnectionQualities] = useState<Record<string, ParticipantConnectionQuality>>({});
   const [participants, setParticipants] = useState<RoomParticipantInfo[]>([]);
   const [participantVolumes, setParticipantVolumes] = useState<Record<string, number>>(() =>
@@ -359,30 +387,13 @@ export function useMediaRoom({
     }
   }, []);
 
-  const syncAudioMeters = useCallback(
-    (room: Room) => {
+  const syncAudioMetersFromMap = useCallback(
+    (activeTracks: Map<string, MediaStreamTrack>) => {
       const AudioCtxCtor =
         typeof window !== 'undefined'
           ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
           : undefined;
       if (!AudioCtxCtor) return;
-
-      const activeTracks = new Map<string, MediaStreamTrack>();
-      const addParticipantTrack = (p: Participant) => {
-        if (!p.identity) return;
-        const micPub = p.getTrackPublication(Track.Source.Microphone);
-        const mst = micPub?.track?.mediaStreamTrack;
-        if (micPub && !micPub.isMuted && mst && mst.readyState === 'live') {
-          activeTracks.set(p.identity, mst);
-        }
-      };
-
-      if (!hiddenSpectatorRef.current) {
-        addParticipantTrack(room.localParticipant);
-      }
-      for (const rp of room.remoteParticipants.values()) {
-        addParticipantTrack(rp);
-      }
 
       // Remove meters for participants whose mic is muted, unpublished, or replaced.
       for (const [identity, entry] of Array.from(audioMetersRef.current.entries())) {
@@ -486,6 +497,30 @@ export function useMediaRoom({
     [recomputeSpeakingIds]
   );
 
+  const syncAudioMeters = useCallback(
+    (room: Room) => {
+      const activeTracks = new Map<string, MediaStreamTrack>();
+      const addParticipantTrack = (p: Participant) => {
+        if (!p.identity) return;
+        const micPub = p.getTrackPublication(Track.Source.Microphone);
+        const mst = micPub?.track?.mediaStreamTrack;
+        if (micPub && !micPub.isMuted && mst && mst.readyState === 'live') {
+          activeTracks.set(p.identity, mst);
+        }
+      };
+
+      if (!hiddenSpectatorRef.current) {
+        addParticipantTrack(room.localParticipant);
+      }
+      for (const rp of room.remoteParticipants.values()) {
+        addParticipantTrack(rp);
+      }
+
+      syncAudioMetersFromMap(activeTracks);
+    },
+    [syncAudioMetersFromMap]
+  );
+
   const detachAllAudio = useCallback(() => {
     stopAudioMeters();
     for (const el of audioElementsRef.current.values()) {
@@ -545,10 +580,16 @@ export function useMediaRoom({
 
   const leave = useCallback(async () => {
     const existing = roomRef.current;
-    if (existing && !hiddenSpectatorRef.current) {
-      desiredMicEnabledRef.current = Boolean(existing.localParticipant?.isMicrophoneEnabled);
+    const existingCF = cfClientRef.current;
+    if (!hiddenSpectatorRef.current) {
+      if (existing) {
+        desiredMicEnabledRef.current = Boolean(existing.localParticipant?.isMicrophoneEnabled);
+      } else if (existingCF) {
+        desiredMicEnabledRef.current = existingCF.isMicrophoneEnabled;
+      }
     }
     roomRef.current = null;
+    cfClientRef.current = null;
     processorRef.current = null;
     detachAllAudio();
     if (existing) {
@@ -558,11 +599,21 @@ export function useMediaRoom({
         // ignore disconnect errors
       }
     }
+    if (existingCF) {
+      try {
+        await existingCF.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
     setJoined(false);
     setConnecting(false);
     setReconnecting(false);
+    setSwitchingProvider(false);
     setMicEnabled(false);
     setCamEnabled(false);
+    camRestoreAfterNightRef.current = false;
+    setCamPausedForNight(false);
     setEffectsStatus('idle');
     setEffectsError(null);
     setAudioBlocked(false);
@@ -575,12 +626,13 @@ export function useMediaRoom({
 
   const join = useCallback(
     async (roomId?: VoiceRoomId) => {
-      const targetRoom = roomId ?? activeRoom;
+      const targetRoom = roomId ?? activeRoomRef.current;
       if (!gameCode || !identity) return;
 
       const spectatorMode = isSpectatorRef.current;
+      const targetProvider: VoiceProvider = voiceProviderRef.current === 'cloudflare' ? 'cloudflare' : 'livekit';
 
-      // When LiveKit is not configured on the server, rooms operate in text-chat & presence mode.
+      // When no voice provider is configured on the server, rooms operate in text-chat & presence mode.
       if (!configuredRef.current) {
         setActiveRoom(targetRoom);
         setHiddenSpectator(spectatorMode);
@@ -588,19 +640,31 @@ export function useMediaRoom({
         setJoined(true);
         setConnecting(false);
         setReconnecting(false);
+        setSwitchingProvider(false);
         setError(null);
         return;
       }
 
-      // Preserve camera and microphone state when switching, leaving, or re-entering rooms.
+      // Preserve camera and microphone state when switching rooms or switching voice relays.
+      // During Night in Town Square, never publish camera so players cannot tell who is pulled.
       const prevRoom = roomRef.current;
-      const switchingRooms = Boolean(prevRoom);
-      const shouldEnableCam = !spectatorMode && Boolean(prevRoom?.localParticipant?.isCameraEnabled);
+      const prevCF = cfClientRef.current;
+      const switchingRooms = Boolean(prevRoom || prevCF);
+      const prevCamEnabled = Boolean(
+        prevRoom?.localParticipant?.isCameraEnabled || prevCF?.isCameraEnabled
+      );
+      const prevMicEnabled = Boolean(
+        prevRoom?.localParticipant?.isMicrophoneEnabled || prevCF?.isMicrophoneEnabled
+      );
+      const nightBlocksTargetCam = isNightPhaseRef.current && targetRoom === 'town-square';
+      if (nightBlocksTargetCam && prevCamEnabled && !spectatorMode) {
+        camRestoreAfterNightRef.current = true;
+        setCamPausedForNight(true);
+      }
+      const shouldEnableCam = !spectatorMode && !nightBlocksTargetCam && prevCamEnabled;
       const shouldEnableMic =
         !spectatorMode &&
-        (switchingRooms
-          ? Boolean(prevRoom?.localParticipant?.isMicrophoneEnabled)
-          : desiredMicEnabledRef.current);
+        (switchingRooms ? prevMicEnabled : desiredMicEnabledRef.current);
       if (switchingRooms && !spectatorMode) {
         desiredMicEnabledRef.current = shouldEnableMic;
       }
@@ -610,7 +674,160 @@ export function useMediaRoom({
       setReconnecting(false);
       setError(null);
 
+      // ---- Cloudveil (Cloudflare Realtime SFU) path ----
+      if (targetProvider === 'cloudflare') {
+        try {
+          if (prevRoom) {
+            roomRef.current = null;
+            processorRef.current = null;
+            detachAllAudio();
+            try {
+              await prevRoom.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          if (prevCF) {
+            cfClientRef.current = null;
+            detachAllAudio();
+            try {
+              await prevCF.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+
+          const cfClient = new CloudflareMediaClient({
+            gameCode,
+            roomId: targetRoom,
+            identity,
+            displayName: name || 'Traveler',
+            hidden: spectatorMode,
+            effectsConfig: {
+              autoFrame: autoFrameRef.current,
+              backgroundBlur: backgroundBlurRef.current,
+            },
+            callbacks: {
+              onSnapshot: (snap) => {
+                if (cfClientRef.current !== cfClient) return;
+                setConnectedIds(snap.connectedIds);
+                setVideoTracks(snap.videoTracks);
+                setConnectionQualities(snap.connectionQualities);
+                setParticipants(snap.participants);
+                setMicEnabled(snap.micEnabled);
+                setCamEnabled(snap.camEnabled);
+                setAudioBlocked(snap.audioBlocked);
+                syncAudioMetersFromMap(snap.audioTracks);
+              },
+              onReconnecting: (isReconn) => {
+                if (cfClientRef.current === cfClient) {
+                  setReconnecting(isReconn);
+                }
+              },
+              onDisconnected: () => {
+                if (cfClientRef.current === cfClient) {
+                  cfClientRef.current = null;
+                  detachAllAudio();
+                  setJoined(false);
+                  setConnecting(false);
+                  setReconnecting(false);
+                  setSwitchingProvider(false);
+                  setMicEnabled(false);
+                  setCamEnabled(false);
+                  setSpeakingIds(new Set());
+                  setConnectedIds(new Set());
+                  setVideoTracks({});
+                  setConnectionQualities({});
+                  setParticipants([]);
+                }
+              },
+              onEffectsState: (st) => {
+                if (cfClientRef.current === cfClient) {
+                  setEffectsStatus(st.status);
+                  setEffectsError(st.error);
+                }
+              },
+              getParticipantVolume: (pid) => {
+                const volPct =
+                  participantVolumesRef.current[pid] !== undefined
+                    ? participantVolumesRef.current[pid]
+                    : DEFAULT_PARTICIPANT_VOLUME;
+                return toMediaVolume(volPct);
+              },
+            },
+          });
+
+          cfClientRef.current = cfClient;
+          activeProviderRef.current = 'cloudflare';
+
+          const res = await cfClient.connect();
+          if (cfClientRef.current !== cfClient) {
+            void cfClient.disconnect();
+            return;
+          }
+          if (!res.configured) {
+            await leave();
+            setError(res.error || 'Cloudveil relay is not configured on this server.');
+            setConnecting(false);
+            setSwitchingProvider(false);
+            return;
+          }
+          if (res.error) {
+            await leave();
+            setError(res.error);
+            setConnecting(false);
+            setSwitchingProvider(false);
+            return;
+          }
+
+          const isHidden = Boolean(res.hidden || spectatorMode);
+          hiddenSpectatorRef.current = isHidden;
+          setHiddenSpectator(isHidden);
+
+          if (!isHidden && shouldEnableMic) {
+            try {
+              await cfClient.setMicrophoneEnabled(true);
+            } catch (micErr) {
+              const msg = micErr instanceof Error ? micErr.message : 'Microphone permission denied';
+              setError(`Connected (listen-only): ${msg}`);
+            }
+          }
+          if (!isHidden && shouldEnableCam) {
+            try {
+              await cfClient.setCameraEnabled(true);
+            } catch (camErr) {
+              const msg = camErr instanceof Error ? camErr.message : 'Could not restore camera';
+              setError(msg);
+            }
+          }
+
+          setJoined(true);
+          setConnecting(false);
+          setReconnecting(false);
+          setSwitchingProvider(false);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Failed to connect to Cloudveil relay';
+          await leave();
+          setConnecting(false);
+          setReconnecting(false);
+          setSwitchingProvider(false);
+          setError(msg);
+        }
+        return;
+      }
+
+      // ---- Lantern (LiveKit) path ----
       try {
+        if (prevCF) {
+          cfClientRef.current = null;
+          detachAllAudio();
+          try {
+            await prevCF.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+        activeProviderRef.current = 'livekit';
         // Fetch the token before tearing down the previous room so room switches can overlap
         // disconnect with DNS/TLS/ICE pre-warming via prepareConnection.
         const tokenRes = await api.getVoiceToken({
@@ -849,8 +1066,9 @@ export function useMediaRoom({
         setJoined(true);
         setConnecting(false);
         setReconnecting(false);
+        setSwitchingProvider(false);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to connect to LiveKit';
+        const msg = err instanceof Error ? err.message : 'Failed to connect to Lantern relay';
         const isSignalUnreachable =
           /signal connection|networkerror|failed to fetch|econnrefused|unreachable/i.test(msg);
         await leave();
@@ -863,15 +1081,17 @@ export function useMediaRoom({
           setJoined(true);
           setConnecting(false);
           setReconnecting(false);
+          setSwitchingProvider(false);
           setError('Voice server unreachable. Switched to room text chat.');
         } else {
           setConnecting(false);
           setReconnecting(false);
+          setSwitchingProvider(false);
           setError(msg);
         }
       }
     },
-    [activeRoom, detachAllAudio, gameCode, identity, leave, name, syncParticipantsAndVideo, syncVideoProcessor]
+    [detachAllAudio, gameCode, identity, leave, name, syncAudioMetersFromMap, syncParticipantsAndVideo, syncVideoProcessor]
   );
 
   const prepareConnection = useCallback(() => {
@@ -894,6 +1114,18 @@ export function useMediaRoom({
 
   const toggleMic = useCallback(async () => {
     if (!configuredRef.current || isSpectatorRef.current || hiddenSpectatorRef.current) return;
+    const cf = cfClientRef.current;
+    if (cf) {
+      try {
+        setError(null);
+        const nextEnabled = !cf.isMicrophoneEnabled;
+        desiredMicEnabledRef.current = nextEnabled;
+        await cf.setMicrophoneEnabled(nextEnabled);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not toggle microphone');
+      }
+      return;
+    }
     const room = roomRef.current;
     if (!room) {
       desiredMicEnabledRef.current = true;
@@ -913,11 +1145,57 @@ export function useMediaRoom({
 
   const toggleCam = useCallback(async () => {
     if (!configuredRef.current || isSpectatorRef.current || hiddenSpectatorRef.current) return;
+    // During Night in Town Square, keep camera off and toggle whether it resumes at dawn.
+    if (isNightPhaseRef.current && activeRoom === 'town-square') {
+      const nextRestore = !camRestoreAfterNightRef.current;
+      camRestoreAfterNightRef.current = nextRestore;
+      setCamPausedForNight(nextRestore);
+      const cf = cfClientRef.current;
+      if (cf && cf.isCameraEnabled) {
+        try {
+          await cf.setCameraEnabled(false);
+        } catch {
+          // ignore
+        }
+      }
+      const room = roomRef.current;
+      if (room && room.localParticipant.isCameraEnabled) {
+        try {
+          await room.localParticipant.setCameraEnabled(false);
+          processorRef.current = null;
+          setEffectsStatus('idle');
+          setEffectsError(null);
+          syncParticipantsAndVideo(room);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    const cf = cfClientRef.current;
+    if (cf) {
+      try {
+        setError(null);
+        await cf.setCameraEnabled(!cf.isCameraEnabled);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not toggle camera');
+      }
+      return;
+    }
     const room = roomRef.current;
     if (!room) {
       await join(activeRoom);
+      const nextCF = cfClientRef.current as CloudflareMediaClient | null;
+      if (nextCF && !hiddenSpectatorRef.current && !(isNightPhaseRef.current && activeRoom === 'town-square')) {
+        try {
+          await nextCF.setCameraEnabled(true);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not enable camera');
+        }
+        return;
+      }
       const nextRoom = roomRef.current as Room | null;
-      if (nextRoom && !hiddenSpectatorRef.current) {
+      if (nextRoom && !hiddenSpectatorRef.current && !(isNightPhaseRef.current && activeRoom === 'town-square')) {
         try {
           await nextRoom.localParticipant.setCameraEnabled(true);
           await syncVideoProcessor(nextRoom);
@@ -945,12 +1223,72 @@ export function useMediaRoom({
     }
   }, [activeRoom, join, syncParticipantsAndVideo, syncVideoProcessor]);
 
+  // Automatically disable camera during Night in Town Square and restore it at Day if it was enabled.
+  useEffect(() => {
+    const room = roomRef.current;
+    const cf = cfClientRef.current;
+    if (isNightPhase && activeRoom === 'town-square') {
+      if (cf && !isSpectatorRef.current && !hiddenSpectatorRef.current && cf.isCameraEnabled) {
+        camRestoreAfterNightRef.current = true;
+        setCamPausedForNight(true);
+        void cf.setCameraEnabled(false).catch(() => {});
+        return;
+      }
+      if (room && !isSpectatorRef.current && !hiddenSpectatorRef.current && room.localParticipant.isCameraEnabled) {
+        camRestoreAfterNightRef.current = true;
+        setCamPausedForNight(true);
+        void room.localParticipant
+          .setCameraEnabled(false)
+          .then(() => {
+            processorRef.current = null;
+            setEffectsStatus('idle');
+            setEffectsError(null);
+            if (roomRef.current === room) {
+              syncParticipantsAndVideo(room);
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    if (!isNightPhase && camRestoreAfterNightRef.current) {
+      camRestoreAfterNightRef.current = false;
+      setCamPausedForNight(false);
+      if (joined && cf && !isSpectatorRef.current && !hiddenSpectatorRef.current && !cf.isCameraEnabled) {
+        void cf.setCameraEnabled(true).catch((err) => {
+          setError(err instanceof Error ? err.message : 'Could not restore camera at dawn');
+        });
+        return;
+      }
+      if (joined && room && !isSpectatorRef.current && !hiddenSpectatorRef.current && !room.localParticipant.isCameraEnabled) {
+        void room.localParticipant
+          .setCameraEnabled(true)
+          .then(() => syncVideoProcessor(room))
+          .then(() => {
+            if (roomRef.current === room) {
+              syncParticipantsAndVideo(room);
+            }
+          })
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : 'Could not restore camera at dawn');
+          });
+      }
+    }
+  }, [isNightPhase, activeRoom, joined, syncParticipantsAndVideo, syncVideoProcessor]);
+
   const setAutoFrame = useCallback(
     (enabled: boolean) => {
       setAutoFrameState(enabled);
       autoFrameRef.current = enabled;
       localStorage.setItem('wt_cam_auto_frame', enabled ? 'true' : 'false');
-      void syncVideoProcessor(roomRef.current);
+      if (cfClientRef.current) {
+        void cfClientRef.current.updateEffectsConfig({
+          autoFrame: enabled,
+          backgroundBlur: backgroundBlurRef.current,
+        });
+      } else {
+        void syncVideoProcessor(roomRef.current);
+      }
     },
     [syncVideoProcessor]
   );
@@ -960,7 +1298,14 @@ export function useMediaRoom({
       setBackgroundBlurState(enabled);
       backgroundBlurRef.current = enabled;
       localStorage.setItem('wt_cam_bg_blur', enabled ? 'true' : 'false');
-      void syncVideoProcessor(roomRef.current);
+      if (cfClientRef.current) {
+        void cfClientRef.current.updateEffectsConfig({
+          autoFrame: autoFrameRef.current,
+          backgroundBlur: enabled,
+        });
+      } else {
+        void syncVideoProcessor(roomRef.current);
+      }
     },
     [syncVideoProcessor]
   );
@@ -977,6 +1322,15 @@ export function useMediaRoom({
       desiredMicEnabledRef.current = !enabled;
       setPushToTalkState(enabled);
       localStorage.setItem('wt_push_to_talk', enabled ? 'true' : 'false');
+      const cf = cfClientRef.current;
+      if (cf) {
+        if (enabled && cf.isMicrophoneEnabled) {
+          void cf.setMicrophoneEnabled(false);
+        } else if (!enabled && !hiddenSpectatorRef.current && !cf.isMicrophoneEnabled) {
+          void cf.setMicrophoneEnabled(true);
+        }
+        return;
+      }
       const room = roomRef.current;
       if (room && enabled && room.localParticipant.isMicrophoneEnabled) {
         void room.localParticipant.setMicrophoneEnabled(false).then(() => {
@@ -1029,6 +1383,10 @@ export function useMediaRoom({
       return next;
     });
 
+    const cf = cfClientRef.current;
+    if (cf) {
+      cf.setParticipantVolume(targetIdentity, mediaVol);
+    }
     const room = roomRef.current;
     if (room) {
       for (const rp of room.remoteParticipants.values()) {
@@ -1047,9 +1405,13 @@ export function useMediaRoom({
     } catch {
       // ignore storage errors
     }
+    const defaultMediaVol = toMediaVolume(DEFAULT_PARTICIPANT_VOLUME);
+    const cf = cfClientRef.current;
+    if (cf) {
+      cf.setAllParticipantVolumes(defaultMediaVol);
+    }
     const room = roomRef.current;
     if (room) {
-      const defaultMediaVol = toMediaVolume(DEFAULT_PARTICIPANT_VOLUME);
       for (const rp of room.remoteParticipants.values()) {
         rp.setVolume(defaultMediaVol);
       }
@@ -1057,6 +1419,15 @@ export function useMediaRoom({
   }, []);
 
   const unlockAudio = useCallback(async () => {
+    const cf = cfClientRef.current;
+    if (cf) {
+      const ok = await cf.unlockAudio();
+      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+        await audioCtxRef.current.resume().catch(() => {});
+      }
+      setAudioBlocked(!ok);
+      return;
+    }
     const room = roomRef.current;
     if (!room) return;
     try {
@@ -1069,6 +1440,25 @@ export function useMediaRoom({
       setAudioBlocked(true);
     }
   }, []);
+
+  // Automatically switch voice relays when the Storyteller toggles Lantern <-> Cloudveil mid-game.
+  useEffect(() => {
+    if (!joined) {
+      activeProviderRef.current = voiceProvider;
+      return;
+    }
+    if (activeProviderRef.current === voiceProvider) return;
+    setSwitchingProvider(true);
+    void join(activeRoomRef.current);
+  }, [voiceProvider, joined, join]);
+
+  // Re-sync Cloudveil peer tracks whenever the backend broadcasts a cf_voice_update for our subroom.
+  useEffect(() => {
+    if (!cfUpdateSignal) return;
+    const cf = cfClientRef.current;
+    if (!cf || cfUpdateSignal.roomId !== activeRoomRef.current) return;
+    void cf.syncPeers();
+  }, [cfUpdateSignal]);
 
   // Rejoin automatically if spectator status changes while connected (e.g. claiming a seat or stepping down)
   useEffect(() => {
@@ -1093,6 +1483,11 @@ export function useMediaRoom({
       e.preventDefault();
       if (pttActiveRef.current) return;
       pttActiveRef.current = true;
+      const cf = cfClientRef.current;
+      if (cf) {
+        void cf.setMicrophoneEnabled(true);
+        return;
+      }
       const room = roomRef.current;
       if (room) {
         void room.localParticipant.setMicrophoneEnabled(true).then(() => {
@@ -1104,6 +1499,11 @@ export function useMediaRoom({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code !== pttKey || !pttActiveRef.current) return;
       pttActiveRef.current = false;
+      const cf = cfClientRef.current;
+      if (cf) {
+        void cf.setMicrophoneEnabled(false);
+        return;
+      }
       const room = roomRef.current;
       if (room) {
         void room.localParticipant.setMicrophoneEnabled(false).then(() => {
@@ -1125,16 +1525,23 @@ export function useMediaRoom({
   useEffect(() => {
     return () => {
       const existing = roomRef.current;
+      const existingCF = cfClientRef.current;
       roomRef.current = null;
+      cfClientRef.current = null;
       detachAllAudio();
       if (existing) {
         void existing.disconnect();
+      }
+      if (existingCF) {
+        void existingCF.disconnect();
       }
     };
   }, [detachAllAudio]);
 
   return {
     activeRoom,
+    voiceProvider,
+    switchingProvider,
     joined,
     connecting,
     reconnecting,
@@ -1144,6 +1551,7 @@ export function useMediaRoom({
     audioBlocked,
     micEnabled,
     camEnabled,
+    camPausedForNight,
     autoFrame,
     backgroundBlur,
     effectsStatus,

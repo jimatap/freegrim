@@ -3,6 +3,7 @@ package room
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"strings"
 	"time"
 
@@ -101,11 +102,35 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			}
 		}
 
+	case "toggle_brb":
+		targetID := c.ID
+		if c.IsStoryteller && strings.TrimSpace(msg.TargetID) != "" {
+			targetID = strings.TrimSpace(msg.TargetID)
+		}
+		if p := r.findPlayer(targetID); p != nil && !p.IsEmpty {
+			p.IsBRB = !p.IsBRB
+			dirty = true
+		}
+
+	case "set_secret_knock":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		knock := NormalizeSecretKnock(msg.SecretKnock)
+		r.State.SecretKnock = knock
+		if knock == "" {
+			r.State.SecretKnockScope = ""
+		} else {
+			r.State.SecretKnockScope = NormalizeSecretKnockScope(msg.SecretKnockScope)
+		}
+		dirty = true
+
 	case "take_seat":
-		// Allows an unseated spectator to sit down: claims the first open seat, or
-		// appends a new standard seat while fewer than MaxPlayers seats exist.
+		// Allows an unseated spectator to sit in an existing open seat (never creates new seats;
+		// only Storytellers may add seats). Once a game has started and before a winner is declared,
+		// sitting down requires Storyteller approval.
 		if !c.IsStoryteller && r.findPlayer(c.ID) == nil {
-			if c.IsSpectator && r.State.EffectiveVisibility().BlockSpoiledSeatClaim && r.State.SpectatorHasSeenGrim(c.ID) {
+			if c.IsSpectator && r.State.IsSpoiledSeatClaimBlocked(c.ID) {
 				return false, true
 			}
 			var vacant *Player
@@ -115,55 +140,15 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					break
 				}
 			}
-			if vacant != nil {
-				oldID := vacant.ID
-				vacant.ID = c.ID
-				r.remapShadowPlayerIDLocked(oldID, c.ID)
-				vacant.Name = c.Name
-				vacant.Pronouns = c.Pronouns
-				vacant.AvatarURL = c.AvatarURL
-				vacant.WaxSealColor = normalizeWaxSealColor(c.WaxSealColor)
-				vacant.SpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
-				vacant.NameplateTheme = normalizeNameplateTheme(c.NameplateTheme)
-				vacant.NameplateStyle = normalizeNameplateStyle(c.NameplateStyle)
-				vacant.SupporterTier = c.SupporterTier
-				vacant.IsEmpty = false
-				vacant.Connected = true
-				vacant.HandRaised = false
-			} else if len(r.State.Players) < MaxPlayers {
-				r.State.Players = append(r.State.Players, &Player{
-					ID:             c.ID,
-					Name:           c.Name,
-					Pronouns:       c.Pronouns,
-					AvatarURL:      c.AvatarURL,
-					WaxSealColor:   normalizeWaxSealColor(c.WaxSealColor),
-					SpeakingColor:  normalizeSpeakingColor(c.SpeakingColor),
-					NameplateTheme: normalizeNameplateTheme(c.NameplateTheme),
-					NameplateStyle: normalizeNameplateStyle(c.NameplateStyle),
-					SupporterTier:  c.SupporterTier,
-					Seat:           len(r.State.Players),
-					HasGhostVote:   true,
-					Connected:      true,
-					Reminders:      []ReminderToken{},
-				})
-				r.ensureShadowPlayerLocked(c.ID)
-			} else {
+			if vacant == nil {
 				return false, true
 			}
-			for client := range r.clients {
-				if client.ID == c.ID {
-					client.IsSpectator = false
-				}
+			if r.State.IsSeatApprovalRequired() || (r.State.SecretKnock != "" && !r.isKnockVerifiedLocked(c.ID)) {
+				r.queueSeatRequestLocked(c.ID, c.Name, -1, true, vacant)
+				dirty = true
+				break
 			}
-			if len(r.State.Spectators) > 0 {
-				nextSpecs := make([]*Spectator, 0, len(r.State.Spectators))
-				for _, sp := range r.State.Spectators {
-					if sp.ID != c.ID {
-						nextSpecs = append(nextSpecs, sp)
-					}
-				}
-				r.State.Spectators = nextSpecs
-			}
+			r.seatSpectatorInEmptySeatLocked(c.ID, c.Name, c.Pronouns, c.AvatarURL, c.WaxSealColor, c.SpeakingColor, c.NameplateTheme, c.NameplateStyle, c.SupporterTier, vacant)
 			dirty = true
 		}
 
@@ -363,30 +348,15 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 
 	case "claim_seat":
 		if !c.IsStoryteller && msg.TargetID != "" {
-			if c.IsSpectator && r.State.EffectiveVisibility().BlockSpoiledSeatClaim && r.State.SpectatorHasSeenGrim(c.ID) {
+			if c.IsSpectator && r.State.IsSpoiledSeatClaimBlocked(c.ID) {
 				return false, true
 			}
 			if target := r.findPlayer(msg.TargetID); target != nil && target.IsEmpty {
 				current := r.findPlayer(c.ID)
 				if current != nil && !current.IsEmpty && current.ID != target.ID {
-					// After tokens are dealt, a seated player moving to another seat requires ST approval.
-					if r.State.HasRolesDealt() {
-						next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests)+1)
-						for _, existing := range r.State.SeatMoveRequests {
-							if existing.RequesterID != c.ID {
-								next = append(next, existing)
-							}
-						}
-						next = append(next, SeatMoveRequest{
-							ID:            "sm_" + uuid.NewString()[:8],
-							RequesterID:   c.ID,
-							RequesterName: current.Name,
-							FromSeat:      current.Seat,
-							TargetSeatID:  target.ID,
-							TargetSeat:    target.Seat,
-							Timestamp:     time.Now().UnixMilli(),
-						})
-						r.State.SeatMoveRequests = next
+					// After a game has started and before a winner is declared, moving seats requires ST approval.
+					if r.State.IsSeatApprovalRequired() {
+						r.queueSeatRequestLocked(c.ID, current.Name, current.Seat, false, target)
 						dirty = true
 						break
 					}
@@ -395,39 +365,14 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					break
 				}
 
-				// Spectator claiming an open seat, preserving its role, death state, ghost vote, and reminders.
-				oldTargetID := target.ID
-				target.ID = c.ID
-				r.remapShadowPlayerIDLocked(oldTargetID, c.ID)
-				target.Name = c.Name
-				target.Pronouns = c.Pronouns
-				target.AvatarURL = c.AvatarURL
-				target.WaxSealColor = normalizeWaxSealColor(c.WaxSealColor)
-				target.SpeakingColor = normalizeSpeakingColor(c.SpeakingColor)
-				target.NameplateTheme = normalizeNameplateTheme(c.NameplateTheme)
-				target.NameplateStyle = normalizeNameplateStyle(c.NameplateStyle)
-				target.SupporterTier = c.SupporterTier
-				target.IsEmpty = false
-				target.Connected = true
-				target.HandRaised = false
-
-				// Transition out of Spectator mode if claiming from Spectator.
-				if c.IsSpectator {
-					for client := range r.clients {
-						if client.ID == c.ID {
-							client.IsSpectator = false
-						}
-					}
-					if len(r.State.Spectators) > 0 {
-						nextSpecs := make([]*Spectator, 0, len(r.State.Spectators))
-						for _, sp := range r.State.Spectators {
-							if sp.ID != c.ID {
-								nextSpecs = append(nextSpecs, sp)
-							}
-						}
-						r.State.Spectators = nextSpecs
-					}
+				// Spectator claiming an open seat requires ST approval while a game is in progress.
+				if r.State.IsSeatApprovalRequired() {
+					r.queueSeatRequestLocked(c.ID, c.Name, -1, true, target)
+					dirty = true
+					break
 				}
+
+				r.seatSpectatorInEmptySeatLocked(c.ID, c.Name, c.Pronouns, c.AvatarURL, c.WaxSealColor, c.SpeakingColor, c.NameplateTheme, c.NameplateStyle, c.SupporterTier, target)
 				dirty = true
 			}
 		}
@@ -470,10 +415,16 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				break
 			}
 			r.State.SeatMoveRequests = next
-			current := r.findPlayer(matched.RequesterID)
 			target := r.findPlayer(matched.TargetSeatID)
-			if current != nil && !current.IsEmpty && target != nil && target.IsEmpty && current.ID != target.ID {
-				r.moveSeatedPlayerToEmptySeatLocked(current, target)
+			if matched.FromSpectator || matched.FromSeat < 0 {
+				if target != nil && target.IsEmpty && r.findPlayer(matched.RequesterID) == nil {
+					r.seatSpectatorByIDLocked(matched.RequesterID, matched.RequesterName, target)
+				}
+			} else {
+				current := r.findPlayer(matched.RequesterID)
+				if current != nil && !current.IsEmpty && target != nil && target.IsEmpty && current.ID != target.ID {
+					r.moveSeatedPlayerToEmptySeatLocked(current, target)
+				}
 			}
 			dirty = true
 		}
@@ -606,7 +557,7 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 
 	case "set_pronouns":
-		// Only a player themselves may change their own pronouns (never another player or Storyteller).
+		// Only a user themselves may change their own pronouns (never another player or Storyteller).
 		if msg.TargetID != "" && msg.TargetID != c.ID {
 			break
 		}
@@ -619,9 +570,19 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			p.Pronouns = pronouns
 			dirty = true
 		}
+		if c.IsStoryteller {
+			if ch := r.State.FindCoHost(c.ID); ch != nil {
+				ch.Pronouns = pronouns
+				r.State.NormalizeCoHosts()
+				dirty = true
+			} else if r.State.HostUserID == "" || r.State.HostUserID == c.ID {
+				r.State.HostPronouns = pronouns
+				dirty = true
+			}
+		}
 
 	case "set_nameplate":
-		// Free Pride & Heritage nameplate theme/style: any player (including guests) may update their own seat.
+		// Free Pride & Heritage nameplate theme/style: any player or Storyteller (including guests) may update their own.
 		if msg.TargetID != "" && msg.TargetID != c.ID {
 			break
 		}
@@ -633,6 +594,18 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			p.NameplateTheme = theme
 			p.NameplateStyle = style
 			dirty = true
+		}
+		if c.IsStoryteller {
+			if ch := r.State.FindCoHost(c.ID); ch != nil {
+				ch.NameplateTheme = theme
+				ch.NameplateStyle = style
+				r.State.NormalizeCoHosts()
+				dirty = true
+			} else if r.State.HostUserID == "" || r.State.HostUserID == c.ID {
+				r.State.HostNameplateTheme = theme
+				r.State.HostNameplateStyle = style
+				dirty = true
+			}
 		}
 
 	case "set_avatar":
@@ -831,6 +804,21 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		return false, true
 
+	case "shuffle_seats":
+		if !c.IsStoryteller || len(r.State.Players) < 2 {
+			return false, true
+		}
+		if r.State.Nomination != nil && r.State.Nomination.Active {
+			return false, true
+		}
+		rand.Shuffle(len(r.State.Players), func(i, j int) {
+			r.State.Players[i], r.State.Players[j] = r.State.Players[j], r.State.Players[i]
+		})
+		for i, p := range r.State.Players {
+			p.Seat = i
+		}
+		dirty = true
+
 	case "promote_co_storyteller":
 		if !c.IsStoryteller || msg.TargetID == "" || msg.TargetID == r.State.HostUserID {
 			return false, true
@@ -849,8 +837,11 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			return false, true
 		}
 		targetName := ""
+		targetPronouns := ""
 		targetAvatar := ""
 		targetSpeaking := ""
+		targetNPTheme := ""
+		targetNPStyle := ""
 		targetSupporter := ""
 		targetConnected := false
 		for _, sp := range r.State.Spectators {
@@ -862,8 +853,11 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		if p := r.findPlayer(msg.TargetID); p != nil {
 			targetName = p.Name
+			targetPronouns = p.Pronouns
 			targetAvatar = p.AvatarURL
 			targetSpeaking = p.SpeakingColor
+			targetNPTheme = p.NameplateTheme
+			targetNPStyle = p.NameplateStyle
 			targetSupporter = p.SupporterTier
 			targetConnected = p.Connected
 		}
@@ -872,11 +866,20 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if targetName == "" {
 					targetName = cl.Name
 				}
+				if cl.Pronouns != "" {
+					targetPronouns = cl.Pronouns
+				}
 				if cl.AvatarURL != "" {
 					targetAvatar = cl.AvatarURL
 				}
 				if cl.SpeakingColor != "" {
 					targetSpeaking = cl.SpeakingColor
+				}
+				if cl.NameplateTheme != "" {
+					targetNPTheme = cl.NameplateTheme
+				}
+				if cl.NameplateStyle != "" {
+					targetNPStyle = cl.NameplateStyle
 				}
 				if cl.SupporterTier != "" {
 					targetSupporter = cl.SupporterTier
@@ -889,12 +892,15 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		r.removeFromPlayersOrSpectatorsLocked(msg.TargetID)
 		r.State.CoHosts = append(r.State.CoHosts, &CoStoryteller{
-			ID:            msg.TargetID,
-			Name:          targetName,
-			AvatarURL:     targetAvatar,
-			SpeakingColor: normalizeSpeakingColor(targetSpeaking),
-			SupporterTier: targetSupporter,
-			Connected:     targetConnected,
+			ID:             msg.TargetID,
+			Name:           targetName,
+			Pronouns:       targetPronouns,
+			AvatarURL:      targetAvatar,
+			SpeakingColor:  normalizeSpeakingColor(targetSpeaking),
+			NameplateTheme: normalizeNameplateTheme(targetNPTheme),
+			NameplateStyle: normalizeNameplateStyle(targetNPStyle),
+			SupporterTier:  targetSupporter,
+			Connected:      targetConnected,
 		})
 		r.State.NormalizeCoHosts()
 		for cl := range r.clients {
@@ -970,6 +976,20 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			if sp.ID == c.ID {
 				if !sp.GrimApproved && !sp.GrimRequested {
 					sp.GrimRequested = true
+					dirty = true
+				}
+				break
+			}
+		}
+
+	case "set_spoiled_chat_opt_in":
+		if !c.IsSpectator || c.IsStoryteller || c.ID == "" {
+			return false, true
+		}
+		for _, sp := range r.State.Spectators {
+			if sp.ID == c.ID {
+				if sp.SpoiledChatOptIn != msg.OptIn {
+					sp.SpoiledChatOptIn = msg.OptIn
 					dirty = true
 				}
 				break
@@ -1060,15 +1080,115 @@ func (r *Room) moveSeatedPlayerToEmptySeatLocked(current, target *Player) {
 	target.HandRaised = false
 }
 
+func (r *Room) queueSeatRequestLocked(requesterID, requesterName string, fromSeat int, fromSpectator bool, target *Player) {
+	next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests)+1)
+	for _, existing := range r.State.SeatMoveRequests {
+		if existing.RequesterID != requesterID {
+			next = append(next, existing)
+		}
+	}
+	next = append(next, SeatMoveRequest{
+		ID:            "sm_" + uuid.NewString()[:8],
+		RequesterID:   requesterID,
+		RequesterName: requesterName,
+		FromSeat:      fromSeat,
+		FromSpectator: fromSpectator,
+		TargetSeatID:  target.ID,
+		TargetSeat:    target.Seat,
+		Timestamp:     time.Now().UnixMilli(),
+	})
+	r.State.SeatMoveRequests = next
+}
+
+func (r *Room) seatSpectatorInEmptySeatLocked(
+	userID, name, pronouns, avatarURL, waxSeal, speakingColor, nameplateTheme, nameplateStyle, supporterTier string,
+	target *Player,
+) {
+	oldTargetID := target.ID
+	target.ID = userID
+	r.remapShadowPlayerIDLocked(oldTargetID, userID)
+	target.Name = name
+	target.Pronouns = pronouns
+	target.AvatarURL = avatarURL
+	target.WaxSealColor = normalizeWaxSealColor(waxSeal)
+	target.SpeakingColor = normalizeSpeakingColor(speakingColor)
+	target.NameplateTheme = normalizeNameplateTheme(nameplateTheme)
+	target.NameplateStyle = normalizeNameplateStyle(nameplateStyle)
+	target.SupporterTier = supporterTier
+	target.IsEmpty = false
+	target.Connected = true
+	target.HandRaised = false
+
+	for client := range r.clients {
+		if client.ID == userID {
+			client.IsSpectator = false
+		}
+	}
+	if len(r.State.Spectators) > 0 {
+		nextSpecs := make([]*Spectator, 0, len(r.State.Spectators))
+		for _, sp := range r.State.Spectators {
+			if sp.ID != userID {
+				nextSpecs = append(nextSpecs, sp)
+			}
+		}
+		r.State.Spectators = nextSpecs
+	}
+}
+
+func (r *Room) seatSpectatorByIDLocked(userID, fallbackName string, target *Player) {
+	name := fallbackName
+	var pronouns, avatarURL, waxSeal, speakingColor, nameplateTheme, nameplateStyle, supporterTier string
+	connected := false
+	for client := range r.clients {
+		if client.ID == userID {
+			if client.Name != "" {
+				name = client.Name
+			}
+			pronouns = client.Pronouns
+			avatarURL = client.AvatarURL
+			waxSeal = client.WaxSealColor
+			speakingColor = client.SpeakingColor
+			nameplateTheme = client.NameplateTheme
+			nameplateStyle = client.NameplateStyle
+			supporterTier = client.SupporterTier
+			connected = true
+			break
+		}
+	}
+	if name == "" {
+		for _, sp := range r.State.Spectators {
+			if sp.ID == userID && sp.Name != "" {
+				name = sp.Name
+				break
+			}
+		}
+	}
+	r.seatSpectatorInEmptySeatLocked(userID, name, pronouns, avatarURL, waxSeal, speakingColor, nameplateTheme, nameplateStyle, supporterTier, target)
+	target.Connected = connected
+}
+
 func (r *Room) pruneSeatMoveRequestsLocked() {
 	if len(r.State.SeatMoveRequests) == 0 {
 		return
 	}
 	next := make([]SeatMoveRequest, 0, len(r.State.SeatMoveRequests))
 	for _, req := range r.State.SeatMoveRequests {
-		cur := r.findPlayer(req.RequesterID)
 		tgt := r.findPlayer(req.TargetSeatID)
-		if cur == nil || cur.IsEmpty || tgt == nil || !tgt.IsEmpty || cur.ID == tgt.ID {
+		if tgt == nil || !tgt.IsEmpty {
+			continue
+		}
+		if req.FromSpectator || req.FromSeat < 0 {
+			if r.findPlayer(req.RequesterID) != nil {
+				continue
+			}
+			req.FromSeat = -1
+			req.FromSpectator = true
+			req.TargetSeat = tgt.Seat
+			next = append(next, req)
+			continue
+		}
+		cur := r.findPlayer(req.RequesterID)
+		if cur == nil || cur.IsEmpty || cur.ID == tgt.ID {
 			continue
 		}
 		req.FromSeat = cur.Seat

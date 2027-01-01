@@ -17,12 +17,17 @@ const (
 	defaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
 	defaultOpenRouterModel   = "anthropic/claude-haiku-5.5"
 
-	maxForgeRequestBytes      = 256 << 10 // 256 KiB
-	maxForgeHistory           = 20
-	maxForgeMessageChars      = 4000
-	forgeRequestTimeout       = 45 * time.Second
-	maxForgeRequestsPerWindow = 20
-	forgeRateWindow           = 10 * time.Minute
+	maxForgeRequestBytes       = 256 << 10 // 256 KiB
+	maxForgeImportRequestBytes = 512 << 10 // 512 KiB
+	maxForgeHistory            = 20
+	maxForgeMessageChars       = 4000
+	maxForgeImportSourceChars  = 120000
+	maxForgeImportNotesChars   = 1000
+	forgeRequestTimeout        = 45 * time.Second
+	forgeImportTimeout         = 90 * time.Second
+	forgeImportMaxTokens       = 16384
+	maxForgeRequestsPerWindow  = 20
+	forgeRateWindow            = 10 * time.Minute
 )
 
 var (
@@ -85,6 +90,12 @@ type ScriptForgeRequest struct {
 	Script   *Script              `json:"script,omitempty"`
 }
 
+type ScriptForgeImportRequest struct {
+	Source   string `json:"source"`
+	Filename string `json:"filename,omitempty"`
+	Notes    string `json:"notes,omitempty"`
+}
+
 type ScriptForgeResponse struct {
 	Reply  string  `json:"reply"`
 	Script *Script `json:"script,omitempty"`
@@ -110,7 +121,7 @@ func NewScriptForge(cfg ScriptForgeConfig) *ScriptForge {
 	return &ScriptForge{
 		cfg: cfg,
 		client: &http.Client{
-			Timeout: forgeRequestTimeout,
+			Timeout: forgeImportTimeout,
 		},
 		requests: make(map[string][]time.Time),
 	}
@@ -237,6 +248,79 @@ Keep night order numbers sensible (e.g., 5–60; 0 means the role does not wake 
 	return b.String()
 }
 
+func buildImportSystemPrompt() string {
+	var b strings.Builder
+	b.WriteString(`You are Script Forge, a ParlorSpec v0.3 script conversion specialist for FreeGrim.
+The user is providing a script exported or copied from another social-deduction platform (such as JSON arrays of role objects or role IDs, YAML, CSV, or plain-text role lists).
+Your task is to analyze the input and convert it into a valid, playable ParlorSpec v0.3 JSON script for FreeGrim.
+
+TEAM MAPPING (always map into FreeGrim's standalone teams):
+- Good village / investigative / core roles -> "citizen"
+- Good quirky / detrimental / outsider roles -> "stranger"
+- Evil helper / support / saboteur roles -> "accomplice"
+- Evil killer / leader roles -> "fiend"
+- Drop-in / neutral / variable roles -> "wanderer"
+- Table-wide rule modifiers -> "myth" (optional subtype "rule" or "variant")
+
+RULES:
+- Preserve role mechanics, night order numbers, night reminders, reminder tokens, setup flags, jinxes, and custom statuses accurately.
+- Where a role wakes at night, include sensible night.first / night.other order numbers (1-99), concise Storyteller reminders, and guided night actions when clearly applicable ("pick_players", "pick_roles", "show_number", "yes_no", "show_info", "board_peek").
+- Choose the best thematic iconKey for each role from ONLY this exact list:
+`)
+	b.WriteString(strings.Join(ValidIconKeys, ", "))
+	b.WriteString(`
+- Never mention or name third-party games in the output script metadata, abilities, or your reply.
+- Never use em dashes in your reply or script text.
+- If the source only contains role names or IDs without full ability text, note clearly in "reply" what was inferred or filled in.
+- If the source is not a recognizable social-deduction script or cannot be converted into a valid ParlorSpec v0.3 script, set "script" to null and explain clearly in "reply" why it could not be converted.
+
+PARLORSPEC V0.3 TARGET FORMAT FOR "script":
+{
+  "$schema": "https://parlorspec.org/schemas/v0.3/script.schema.json",
+  "parlorspec": "0.3.0",
+  "meta": {
+    "id": "kebab-case-slug",
+    "name": "Script Name",
+    "author": "Author or empty string",
+    "difficulty": "beginner" | "intermediate" | "advanced" | "expert",
+    "description": "1-2 sentence atmospheric summary.",
+    "storytellerTitle": "Optional custom host title (omit for default)"
+  },
+  "x-grimcircle": {
+    "accentColor": "#8a2323"
+  },
+  "roles": [
+    {
+      "id": "unique_snake_case_id",
+      "name": "Role Name",
+      "team": "citizen" | "stranger" | "accomplice" | "fiend" | "wanderer" | "myth",
+      "subtype": "rule" | "variant" (optional, myth only),
+      "ability": "Concise mechanical ability.",
+      "setup": false,
+      "reminders": ["Short Token Label"],
+      "night": {
+        "first": { "order": 15, "reminder": "Short Storyteller prompt.", "action": { "kind": "pick_players", "count": 1 } },
+        "other": { "order": 20, "reminder": "Short Storyteller prompt.", "action": { "kind": "pick_players", "count": 1 } }
+      },
+      "x-grimcircle": {
+        "iconKey": "one_of_the_valid_icon_keys_above"
+      }
+    }
+  ],
+  "jinxes": [
+    { "roles": ["role_a", "role_b"], "reason": "Interaction rule." }
+  ]
+}
+
+OUTPUT FORMAT:
+Always respond with a single valid JSON object (no extra text outside the JSON):
+{
+  "reply": "Concise summary of the converted script, team counts, and any assumptions or notes (or why conversion failed).",
+  "script": <full ParlorSpec v0.3 JSON object, or null if it could not be converted>
+}`)
+	return b.String()
+}
+
 func (f *ScriptForge) Chat(ctx context.Context, userID string, req ScriptForgeRequest) (ScriptForgeResponse, error) {
 	if !f.Configured() {
 		return ScriptForgeResponse{}, ErrScriptForgeNotConfigured
@@ -285,17 +369,63 @@ func (f *ScriptForge) Chat(ctx context.Context, userID string, req ScriptForgeRe
 		return ScriptForgeResponse{}, fmt.Errorf("%w: message content cannot be empty", ErrScriptForgeBadRequest)
 	}
 
+	return f.sendCompletion(ctx, orMessages, 4096, 0.7, forgeRequestTimeout)
+}
+
+func (f *ScriptForge) ImportScript(ctx context.Context, userID string, req ScriptForgeImportRequest) (ScriptForgeResponse, error) {
+	if !f.Configured() {
+		return ScriptForgeResponse{}, ErrScriptForgeNotConfigured
+	}
+	source := strings.TrimSpace(req.Source)
+	if source == "" {
+		return ScriptForgeResponse{}, fmt.Errorf("%w: paste or upload a script to convert", ErrScriptForgeBadRequest)
+	}
+	if !f.checkRateLimit(userID, time.Now()) {
+		return ScriptForgeResponse{}, ErrScriptForgeRateLimited
+	}
+
+	if len(source) > maxForgeImportSourceChars {
+		source = source[:maxForgeImportSourceChars]
+	}
+
+	var userPrompt strings.Builder
+	userPrompt.WriteString("Convert the following script from another platform into a ParlorSpec v0.3 compatible script for FreeGrim.")
+	if fn := strings.TrimSpace(req.Filename); fn != "" {
+		userPrompt.WriteString("\nSource filename: ")
+		userPrompt.WriteString(fn)
+	}
+	if notes := strings.TrimSpace(req.Notes); notes != "" {
+		if len(notes) > maxForgeImportNotesChars {
+			notes = notes[:maxForgeImportNotesChars]
+		}
+		userPrompt.WriteString("\nAdditional notes: ")
+		userPrompt.WriteString(notes)
+	}
+	userPrompt.WriteString("\n\nSOURCE SCRIPT:\n")
+	userPrompt.WriteString(source)
+
+	orMessages := []openRouterMessage{
+		{Role: "system", Content: buildImportSystemPrompt()},
+		{Role: "user", Content: userPrompt.String()},
+	}
+	return f.sendCompletion(ctx, orMessages, forgeImportMaxTokens, 0.3, forgeImportTimeout)
+}
+
+func (f *ScriptForge) sendCompletion(ctx context.Context, orMessages []openRouterMessage, maxTokens int, temperature float64, timeout time.Duration) (ScriptForgeResponse, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	payload, err := json.Marshal(openRouterRequest{
 		Model:       f.Model(),
 		Messages:    orMessages,
-		MaxTokens:   4096,
-		Temperature: 0.7,
+		MaxTokens:   maxTokens,
+		Temperature: temperature,
 	})
 	if err != nil {
 		return ScriptForgeResponse{}, ErrScriptForgeUpstream
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, f.cfg.BaseURL+"/chat/completions", bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, f.cfg.BaseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return ScriptForgeResponse{}, ErrScriptForgeUpstream
 	}
@@ -392,6 +522,20 @@ func sanitizeGeneratedScript(raw []byte) (Script, bool) {
 	}
 	for i := range sc.Roles {
 		team := strings.ToLower(strings.TrimSpace(sc.Roles[i].Team))
+		switch team {
+		case "townsfolk", "villager":
+			team = "citizen"
+		case "outsider":
+			team = "stranger"
+		case "minion":
+			team = "accomplice"
+		case "demon", "werewolf":
+			team = "fiend"
+		case "traveler", "traveller":
+			team = "wanderer"
+		case "fabled", "loric":
+			team = "myth"
+		}
 		if !validTeams[team] {
 			team = "citizen"
 		}

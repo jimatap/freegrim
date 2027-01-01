@@ -24,9 +24,13 @@ type Config struct {
 	DatabaseURL      string
 	JWTSecret        string
 	CORSOrigin       string
-	LiveKitURL       string
-	LiveKitAPIKey    string
-	LiveKitAPISecret string
+	LiveKitURL               string
+	LiveKitAPIKey            string
+	LiveKitAPISecret         string
+	CFRealtimeAppID          string
+	CFRealtimeAPIToken       string
+	CFTurnKeyID              string
+	CFTurnAPIToken           string
 	AdminEmail               string
 	AdminPassword            string
 	AdminName                string
@@ -138,9 +142,13 @@ func Load() Config {
 		DatabaseURL:              envOr("DATABASE_URL", "postgres://localhost:5432/freegrim?sslmode=disable"),
 		JWTSecret:                envOr("JWT_SECRET", ""),
 		CORSOrigin:               envOr("CORS_ORIGIN", "http://localhost:5173"),
-		LiveKitURL:       envOr("LIVEKIT_URL", ""),
-		LiveKitAPIKey:    envOr("LIVEKIT_API_KEY", ""),
-		LiveKitAPISecret: envOr("LIVEKIT_API_SECRET", ""),
+		LiveKitURL:               envOr("LIVEKIT_URL", ""),
+		LiveKitAPIKey:            envOr("LIVEKIT_API_KEY", ""),
+		LiveKitAPISecret:         envOr("LIVEKIT_API_SECRET", ""),
+		CFRealtimeAppID:          envOrFirst("CF_REALTIME_APP_ID", "CF_SFU_APP_ID"),
+		CFRealtimeAPIToken:       envOrFirst("CF_REALTIME_API_TOKEN", "CF_SFU_APP_SECRET"),
+		CFTurnKeyID:              envOr("CF_TURN_KEY_ID", ""),
+		CFTurnAPIToken:           envOr("CF_TURN_API_TOKEN", ""),
 		AdminEmail:               envOr("ADMIN_EMAIL", ""),
 		AdminPassword:            envOr("ADMIN_PASSWORD", ""),
 		AdminName:                envOr("ADMIN_NAME", "Admin"),
@@ -182,6 +190,15 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+func envOrFirst(keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func envBool(key string, fallback bool) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
 	switch v {
@@ -214,7 +231,7 @@ func loadDotEnv(path string) {
 		}
 		k = strings.TrimSpace(k)
 		v = strings.Trim(strings.TrimSpace(v), `"'`)
-		if k != "" && os.Getenv(k) == "" {
+		if _, exists := os.LookupEnv(k); k != "" && !exists {
 			_ = os.Setenv(k, v)
 		}
 	}

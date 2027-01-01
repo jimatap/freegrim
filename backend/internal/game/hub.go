@@ -150,6 +150,16 @@ func (h *Hub) CheckVoiceAccess(ctx context.Context, gameCode, identity, subroom 
 	return rm.CheckVoiceAccess(identity, subroom)
 }
 
+func (h *Hub) BroadcastCFVoiceUpdate(gameCode, subroom string) {
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	h.mu.RLock()
+	rm := h.rooms[code]
+	h.mu.RUnlock()
+	if rm != nil {
+		rm.BroadcastCFVoiceUpdate(subroom)
+	}
+}
+
 // StartEvictionLoop periodically flushes and evicts idle rooms with zero connected
 // clients from in-memory storage to prevent unbounded memory growth.
 // Evicted rooms are reloaded transparently from PostgreSQL if someone rejoins later.
@@ -224,7 +234,7 @@ func (h *Hub) CanHost(ctx context.Context, userID string) (bool, error) {
 	return canHost, nil
 }
 
-func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, scriptID string, customScript *scripts.Script) (*Room, error) {
+func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, scriptID string, customScript *scripts.Script, secretKnock, secretKnockScope string) (*Room, error) {
 	var sc scripts.Script
 	hasScript := false
 	if customScript != nil && len(customScript.Roles) > 0 {
@@ -272,6 +282,12 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 		}
 	}
 
+	cleanedKnock := room.NormalizeSecretKnock(secretKnock)
+	cleanedKnockScope := ""
+	if cleanedKnock != "" {
+		cleanedKnockScope = room.NormalizeSecretKnockScope(secretKnockScope)
+	}
+
 	code := generateCode()
 	state := &State{
 		Code:              code,
@@ -282,6 +298,8 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 		HostSpeakingColor: hostSpeakingColor,
 		HostSupporterTier: hostSupporterTier,
 		CoHostInviteToken: generateCoHostToken(),
+		SecretKnock:       cleanedKnock,
+		SecretKnockScope:  cleanedKnockScope,
 		Script:            sc,
 		Phase:             "day",
 		DayNumber:         0,

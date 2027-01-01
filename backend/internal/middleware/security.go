@@ -49,6 +49,20 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		} else if strings.HasPrefix(lk, "ws://") {
 			addConnect("http://" + strings.TrimPrefix(lk, "ws://"))
 		}
+		if u, err := url.Parse(lk); err == nil {
+			host := strings.ToLower(u.Hostname())
+			if host == "livekit.cloud" || strings.HasSuffix(host, ".livekit.cloud") {
+				for _, lkWild := range []string{
+					"https://*.livekit.cloud",
+					"wss://*.livekit.cloud",
+				} {
+					if !seen[lkWild] {
+						seen[lkWild] = true
+						connectSources = append(connectSources, lkWild)
+					}
+				}
+			}
+		}
 	}
 	if cf := strings.TrimSpace(cfg.ContactFormURL); cf != "" {
 		addConnect(cf)
