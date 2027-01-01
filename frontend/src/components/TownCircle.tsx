@@ -1806,7 +1806,8 @@ export const TownCircle: React.FC<Props> = ({
           <React.Fragment key={p.id}>
             {/* 1. INNER CIRCLE: Role Token + Shroud + Wax Vote Seal + Reminders (always layered above player pods) */}
             <div
-              className="wt-seat"
+              className="wt-seat wt-seat-token"
+              data-fan-open={openReminderFanSeatId === p.id ? 'true' : 'false'}
               onMouseLeave={() => {
                 scheduleReminderLeave(p.id);
               }}
@@ -3044,7 +3045,7 @@ export const TownCircle: React.FC<Props> = ({
               const showAnyQuickBubble = showWhisperBubble || showEnterPrivateChatBubble || showEnterFollowBubble;
               return (
                 <div
-                  className="wt-seat"
+                  className="wt-seat wt-seat-pod"
                   style={{
                     position: 'absolute',
                     left: `${podX}%`,

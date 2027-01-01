@@ -1080,11 +1080,24 @@ button {
   transition: left 0.5s var(--ease-spring), top 0.5s var(--ease-spring);
 }
 
-.wt-seat:hover {
-  z-index: 32 !important;
+.wt-seat-pod:hover {
+  z-index: 30 !important;
+}
+
+.wt-seat-token:hover {
+  z-index: 42 !important;
+}
+
+.wt-seat-token[data-fan-open="true"] {
+  z-index: 55 !important;
+}
+
+.wt-seat-token:has(.wt-rem-hover:hover) {
+  z-index: 60 !important;
 }
 
 .wt-seat-btn {
+  will-change: transform;
   transition: transform 0.18s var(--ease-bounce), opacity 0.3s ease, filter 0.3s ease, box-shadow 0.22s ease;
 }
 
@@ -1099,6 +1112,7 @@ button {
 }
 
 .wt-rem-hover {
+  will-change: transform;
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 
