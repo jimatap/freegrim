@@ -61,23 +61,51 @@ export const EndGameModal: React.FC<EndGameModalProps> = ({
           </div>
         )}
 
-        <label
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            fontSize: '0.82rem',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer',
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={revealOnEnd}
-            onChange={(e) => onRevealOnEndChange(e.target.checked)}
-          />
-          Also reveal all player roles (Grimoire Reveal)
-        </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+            Grimoire Reveal Mode
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!revealOnEnd}
+              className={`btn btn-sm ${!revealOnEnd ? 'btn-primary' : ''}`}
+              style={{
+                padding: '0.5rem 0.55rem',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: '0.15rem',
+                textAlign: 'left',
+              }}
+              onClick={() => onRevealOnEndChange(false)}
+            >
+              <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>Blank Canvas (1-by-1)</span>
+              <span style={{ fontSize: '0.66rem', opacity: 0.85, fontWeight: 400, lineHeight: 1.25 }}>
+                Grey out roles and click tokens to reveal
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={revealOnEnd}
+              className={`btn btn-sm ${revealOnEnd ? 'btn-primary' : ''}`}
+              style={{
+                padding: '0.5rem 0.55rem',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: '0.15rem',
+                textAlign: 'left',
+              }}
+              onClick={() => onRevealOnEndChange(true)}
+            >
+              <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>Reveal All Now</span>
+              <span style={{ fontSize: '0.66rem', opacity: 0.85, fontWeight: 400, lineHeight: 1.25 }}>
+                Show every role to the table immediately
+              </span>
+            </button>
+          </div>
+        </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem' }}>
           <button
@@ -148,7 +176,7 @@ interface NominationModalProps {
   nomineeId: string;
   onNominatorChange: (id: string) => void;
   onNomineeChange: (id: string) => void;
-  onStartNomination: (nomineeId: string, nominatorId?: string) => void;
+  onStartNomination: (nomineeId: string, nominatorId?: string, isSecret?: boolean) => void;
   onClose: () => void;
 }
 
@@ -163,6 +191,7 @@ export const NominationModal: React.FC<NominationModalProps> = ({
   onStartNomination,
   onClose,
 }) => {
+  const [isSecret, setIsSecret] = React.useState(false);
   if (!open) return null;
   const seatedPlayers = players.filter((p) => !p.isEmpty);
   const validNomineeId = seatedPlayers.some((p) => p.id === nomineeId)
@@ -260,6 +289,63 @@ export const NominationModal: React.FC<NominationModalProps> = ({
           </select>
         </div>
 
+        {/* Secret Voting toggle (Organ Grinder / blind vote) */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isSecret}
+          data-testid="nomination-secret-vote-switch"
+          onClick={() => setIsSecret((v) => !v)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            padding: '0.55rem 0.7rem',
+            borderRadius: '8px',
+            border: `1px solid ${isSecret ? 'rgba(176, 130, 210, 0.65)' : 'var(--border-subtle)'}`,
+            background: isSecret ? 'rgba(110, 64, 148, 0.22)' : 'rgba(16, 12, 10, 0.45)',
+            color: 'var(--text-primary)',
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: isSecret ? '#e7d2f8' : '#efe5d1' }}>
+              Secret Vote (Organ Grinder)
+            </span>
+            <span style={{ fontSize: '0.67rem', color: 'var(--text-muted)', lineHeight: 1.3 }}>
+              Hide raised hands and live vote tally from players. Storytellers still see all votes.
+            </span>
+          </div>
+          <span
+            aria-hidden="true"
+            style={{
+              width: 34,
+              height: 18,
+              borderRadius: '999px',
+              background: isSecret ? '#8c54b8' : 'rgba(212, 195, 160, 0.18)',
+              border: `1px solid ${isSecret ? '#caa2e8' : 'var(--border-subtle)'}`,
+              position: 'relative',
+              flexShrink: 0,
+              transition: 'background 0.15s ease',
+            }}
+          >
+            <span
+              style={{
+                position: 'absolute',
+                top: 1,
+                left: isSecret ? 16 : 1,
+                width: 14,
+                height: 14,
+                borderRadius: '999px',
+                background: '#f5ecfc',
+                transition: 'left 0.15s ease',
+              }}
+            />
+          </span>
+        </button>
+
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.2rem' }}>
           <button type="button" className="btn btn-sm" onClick={onClose}>
             Cancel
@@ -270,7 +356,7 @@ export const NominationModal: React.FC<NominationModalProps> = ({
             disabled={!validNomineeId}
             onClick={() => {
               if (!validNomineeId) return;
-              onStartNomination(validNomineeId, validNominatorId || undefined);
+              onStartNomination(validNomineeId, validNominatorId || undefined, isSecret);
               onClose();
             }}
           >
@@ -618,6 +704,68 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               </div>
             </div>
           </label>
+          <div
+            role="switch"
+            tabIndex={0}
+            aria-checked={visibility.allowPlayerBluffs ?? true}
+            onClick={() => onUpdate({ allowPlayerBluffs: !(visibility.allowPlayerBluffs ?? true) })}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                onUpdate({ allowPlayerBluffs: !(visibility.allowPlayerBluffs ?? true) });
+              }
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              padding: '0.55rem 0.65rem',
+              borderRadius: '8px',
+              background: 'rgba(212, 195, 160, 0.045)',
+              border: '1px solid rgba(212, 195, 160, 0.14)',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                Allow Player Bluffs Tab &amp; In-Play Script Tracker
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
+                Lets players track personal bluff notes in a Bluffs tab and click roles on the script to mark what they think is in play.
+              </div>
+            </div>
+            <span
+              aria-hidden="true"
+              style={{
+                marginTop: '0.15rem',
+                width: 34,
+                height: 20,
+                borderRadius: '999px',
+                background: (visibility.allowPlayerBluffs ?? true)
+                  ? 'linear-gradient(180deg, #b88836, #7d571c)'
+                  : 'rgba(255, 255, 255, 0.12)',
+                border: `1px solid ${(visibility.allowPlayerBluffs ?? true) ? '#f5dfa4' : 'var(--border-subtle)'}`,
+                position: 'relative',
+                flexShrink: 0,
+                transition: 'background 0.16s ease',
+              }}
+            >
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 2,
+                  left: (visibility.allowPlayerBluffs ?? true) ? 16 : 2,
+                  width: 14,
+                  height: 14,
+                  borderRadius: '999px',
+                  background: '#fff8ea',
+                  boxShadow: '0 1px 3px rgba(0, 0, 0, 0.55)',
+                  transition: 'left 0.16s ease',
+                }}
+              />
+            </span>
+          </div>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.2rem' }}>
@@ -632,6 +780,7 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 showNightOrder: true,
                 allowNightWhispers: true,
                 blockSpoiledSeatClaim: true,
+                allowPlayerBluffs: true,
               })
             }
           >

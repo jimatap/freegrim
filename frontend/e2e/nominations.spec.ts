@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  addEmptySeats,
   clickStorytellerMenu,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
@@ -30,6 +31,7 @@ test.describe('Nomination & Self-Nomination Flows', () => {
 
       const copyCodeBtn = stPage.locator('header').getByTitle(/Copy direct invite link/i);
       const roomCode = (await copyCodeBtn.innerText()).trim();
+      await addEmptySeats(stPage, 2);
 
       for (const [page, name] of [
         [p1Page, 'Alice'],
@@ -158,6 +160,7 @@ test.describe('Nomination & Self-Nomination Flows', () => {
       const roomCode = (
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
+      await addEmptySeats(stPage, roster.length);
 
       for (const name of roster) {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

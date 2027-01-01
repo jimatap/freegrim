@@ -1,19 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpDown, Check, Clock, Hand, Lock, Pause, Play, RotateCcw, XCircle } from 'lucide-react';
-import type { Nomination, Player } from '../types/game';
+import { ArrowUpDown, Check, Clock, EyeOff, Hand, Lock, Pause, Play, RotateCcw, XCircle } from 'lucide-react';
+import type { ExecutionBlock, Nomination, Player } from '../types/game';
 
 const VOTE_STEP_PRESETS_MS = [250, 500, 750, 1000, 1500];
 
 interface Props {
   nomination: Nomination;
+  onTheBlock?: ExecutionBlock;
   seatCount: number;
   eligibleVoterCount?: number;
   roomVoteStepMs?: number;
   you?: Player;
   isStoryteller: boolean;
+  canSeeGrim?: boolean;
   canSwap?: boolean;
   onVote: () => void;
   onSwap?: () => void;
+  onToggleSecretVote?: () => void;
   onSetVoteStepMs: (stepMs: number) => void;
   onStartVote: () => void;
   onPauseVote: () => void;
@@ -29,14 +32,17 @@ function formatSeconds(ms: number): string {
 
 export const VoteClock: React.FC<Props> = ({
   nomination,
+  onTheBlock,
   seatCount,
   eligibleVoterCount,
   roomVoteStepMs,
   you,
   isStoryteller,
+  canSeeGrim = false,
   canSwap = false,
   onVote,
   onSwap,
+  onToggleSecretVote,
   onSetVoteStepMs,
   onStartVote,
   onPauseVote,
@@ -83,17 +89,32 @@ export const VoteClock: React.FC<Props> = ({
   const yourHandUp = you ? (isSweep ? !!you.handRaised : yourVote || !!you.handRaised) : false;
   const canVote =
     !!you &&
-    (!you.isDead || you.hasGhostVote) &&
+    (Boolean(nomination.isExile) || !you.isDead || you.hasGhostVote) &&
     !nomination.locked &&
     !(isSweep && yourCounted);
-  const passing = nomination.voteCount >= nomination.threshold;
+  const hideTally = Boolean(nomination.isSecret && !canSeeGrim);
+  const passing = !hideTally && nomination.voteCount >= nomination.threshold;
+  const tiedBlock = Boolean(
+    !nomination.isExile &&
+      nomination.tieThreshold &&
+      nomination.tieThreshold > 0 &&
+      nomination.voteCount === nomination.tieThreshold
+  );
   const maxVoters = Math.max(eligibleVoterCount ?? seatCount, nomination.threshold, nomination.voteCount, 1);
   const neededPct = Math.min(100, (nomination.threshold / maxVoters) * 100);
   const votePct = Math.min(100, (nomination.voteCount / maxVoters) * 100);
   const votesRemaining = Math.max(0, nomination.threshold - nomination.voteCount);
   const votesOver = Math.max(0, nomination.voteCount - nomination.threshold);
 
-  const statusLabel = nomination.locked
+  const statusLabel = nomination.isExile
+    ? nomination.locked
+      ? 'Exile Locked'
+      : isRunning
+      ? 'Exile Live'
+      : isPaused
+      ? 'Exile Paused'
+      : 'Exile Vote'
+    : nomination.locked
     ? 'Vote Locked'
     : isRunning
     ? 'Voting Live'
@@ -119,24 +140,42 @@ export const VoteClock: React.FC<Props> = ({
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-        <span
-          className="badge"
-          style={{
-            color: isRunning ? '#f5dfa4' : '#f2b8ad',
-            background: isRunning ? 'rgba(196, 152, 82, 0.2)' : 'var(--accent-wax-dim)',
-            borderColor: isRunning ? 'var(--border-brass)' : 'var(--border-wax)',
-          }}
-        >
-          {statusLabel}
-        </span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+          <span
+            className="badge"
+            style={{
+              color: isRunning ? '#f5dfa4' : '#f2b8ad',
+              background: isRunning ? 'rgba(196, 152, 82, 0.2)' : 'var(--accent-wax-dim)',
+              borderColor: isRunning ? 'var(--border-brass)' : 'var(--border-wax)',
+            }}
+          >
+            {statusLabel}
+          </span>
+          {nomination.isSecret && (
+            <span
+              data-testid="vote-clock-secret-badge"
+              className="badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.2rem',
+                color: '#e7d2f8',
+                background: 'rgba(110, 64, 148, 0.3)',
+                borderColor: 'rgba(176, 130, 210, 0.65)',
+              }}
+            >
+              <EyeOff size={10} /> Secret
+            </span>
+          )}
+        </div>
         <span
           style={{
             fontSize: '0.76rem',
             fontWeight: 600,
-            color: passing ? '#a5c79b' : 'var(--text-secondary)',
+            color: hideTally ? '#dfc7f5' : passing ? '#a5c79b' : 'var(--text-secondary)',
           }}
         >
-          {nomination.voteCount} / {nomination.threshold} needed
+          {hideTally ? 'Tally hidden' : `${nomination.voteCount} / ${nomination.threshold} needed`}
         </span>
       </div>
 
@@ -178,16 +217,38 @@ export const VoteClock: React.FC<Props> = ({
               {nomination.nominator}
             </div>
           </div>
-          {isStoryteller && !nomination.locked && voteStatus === 'ready' && canSwap && onSwap && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: '0.18rem 0.45rem', fontSize: '0.68rem', flexShrink: 0 }}
-              title="Swap nominator and nominee"
-              onClick={onSwap}
-            >
-              <ArrowUpDown size={11} /> Swap
-            </button>
+          {isStoryteller && !nomination.locked && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+              {onToggleSecretVote && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="vote-clock-toggle-secret-btn"
+                  style={{
+                    padding: '0.18rem 0.42rem',
+                    fontSize: '0.66rem',
+                    borderColor: nomination.isSecret ? 'rgba(176, 130, 210, 0.7)' : undefined,
+                    background: nomination.isSecret ? 'rgba(110, 64, 148, 0.28)' : undefined,
+                    color: nomination.isSecret ? '#e7d2f8' : undefined,
+                  }}
+                  title="Toggle Secret Voting (hides raised hands and live tally from players)"
+                  onClick={onToggleSecretVote}
+                >
+                  <EyeOff size={11} /> {nomination.isSecret ? 'Secret On' : 'Secret'}
+                </button>
+              )}
+              {voteStatus === 'ready' && canSwap && onSwap && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '0.18rem 0.45rem', fontSize: '0.68rem' }}
+                  title="Swap nominator and nominee"
+                  onClick={onSwap}
+                >
+                  <ArrowUpDown size={11} /> Swap
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -213,15 +274,52 @@ export const VoteClock: React.FC<Props> = ({
               fontWeight: 700,
               letterSpacing: '0.09em',
               textTransform: 'uppercase',
-              color: '#e67e78',
+              color: nomination.isExile ? '#d4aa5a' : '#e67e78',
             }}
           >
-            Nominee (On the Block)
+            {nomination.isExile ? 'Exile Nominee (Wanderer)' : 'Nominee'}
           </div>
           <div className="display-title" style={{ fontSize: '1.14rem', fontWeight: 700, color: '#f2e4c9' }}>
             {nomination.nominee}
           </div>
         </div>
+        {!nomination.isExile && onTheBlock && (
+          <div
+            data-testid="vote-clock-block-context"
+            style={{
+              marginTop: '0.12rem',
+              paddingTop: '0.26rem',
+              borderTop: '1px solid rgba(212, 195, 160, 0.14)',
+              fontSize: '0.68rem',
+              color: '#f2c89b',
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: '0.35rem',
+            }}
+          >
+            <span>
+              {onTheBlock.tied || !onTheBlock.playerName
+                ? `Tied at ${onTheBlock.votes} (nobody on block)`
+                : `On block: ${onTheBlock.playerName} (${onTheBlock.votes})`}
+            </span>
+            <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>
+              {nomination.tieThreshold ? `${nomination.tieThreshold} tie / ${nomination.threshold} beat` : `${nomination.threshold} to take`}
+            </span>
+          </div>
+        )}
+        {nomination.isExile && (
+          <div
+            style={{
+              marginTop: '0.12rem',
+              paddingTop: '0.24rem',
+              borderTop: '1px solid rgba(212, 195, 160, 0.14)',
+              fontSize: '0.66rem',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            All players (including dead without ghost votes) may vote. Does not spend ghost votes.
+          </div>
+        )}
       </div>
 
       {/* Live sweep countdown and seat progress */}
@@ -249,7 +347,24 @@ export const VoteClock: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Vote threshold progress bar (prefilled striped target zone + live vote fill) */}
+      {/* Vote threshold progress bar (hidden from players during Secret Voting) */}
+      {hideTally ? (
+        <div
+          data-testid="vote-clock-secret-notice"
+          style={{
+            padding: '0.38rem 0.55rem',
+            borderRadius: '7px',
+            background: 'rgba(110, 64, 148, 0.18)',
+            border: '1px solid rgba(176, 130, 210, 0.42)',
+            color: '#e7d2f8',
+            fontSize: '0.7rem',
+            textAlign: 'center',
+            lineHeight: 1.35,
+          }}
+        >
+          Secret Vote active: raised hands and live vote counts are hidden from town.
+        </div>
+      ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.24rem' }}>
         <div
           style={{
@@ -303,6 +418,7 @@ export const VoteClock: React.FC<Props> = ({
           </span>
         </div>
       </div>
+      )}
 
       {/* Storyteller configurable timer speed selector (before starting sweep) */}
       {isStoryteller && !nomination.locked && voteStatus === 'ready' && (
@@ -434,9 +550,17 @@ export const VoteClock: React.FC<Props> = ({
       </div>
 
       {nomination.locked && (
-        <div style={{ textAlign: 'center', fontSize: '0.78rem', color: passing ? '#a5c79b' : 'var(--text-secondary)' }}>
+        <div style={{ textAlign: 'center', fontSize: '0.78rem', color: passing ? '#a5c79b' : tiedBlock ? '#f5d284' : 'var(--text-secondary)' }}>
           <Check size={13} style={{ verticalAlign: 'middle' }} />{' '}
-          {passing ? 'Threshold reached: on the block.' : 'Not enough votes.'}
+          {nomination.isExile
+            ? passing
+              ? 'Exile threshold reached.'
+              : 'Not enough votes to exile.'
+            : passing
+            ? 'Threshold reached: now on the block.'
+            : tiedBlock
+            ? 'Tied! Nobody is on the block.'
+            : 'Not enough votes.'}
         </div>
       )}
     </div>

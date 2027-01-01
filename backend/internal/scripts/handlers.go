@@ -232,3 +232,54 @@ func (h *Handler) ScriptForgeChat(c *gin.Context) {
 
 	c.JSON(http.StatusOK, resp)
 }
+
+func (h *Handler) ScriptForgeImport(c *gin.Context) {
+	claims := auth.GetClaims(c)
+	if claims == nil || claims.IsGuest || claims.Role == "guest" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "sign in to use Script Forge"})
+		return
+	}
+
+	var hasPro bool
+	var err error
+	if _, _, hp, ok := auth.ViewAsTier(claims.ViewAs); ok {
+		hasPro = hp
+	} else {
+		hasPro, err = h.service.HasPro(c.Request.Context(), claims.UserID)
+	}
+	if err != nil || !hasPro {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "Script Forge is available to Supporter ($4/mo) Patreon members. Connect Patreon from the Lobby to unlock it.",
+		})
+		return
+	}
+
+	if !h.forge.Configured() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": ErrScriptForgeNotConfigured.Error()})
+		return
+	}
+
+	var req ScriptForgeImportRequest
+	dec := json.NewDecoder(io.LimitReader(c.Request.Body, maxForgeImportRequestBytes))
+	if err := dec.Decode(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid Script Forge import payload"})
+		return
+	}
+
+	resp, err := h.forge.ImportScript(c.Request.Context(), claims.UserID, req)
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, ErrScriptForgeBadRequest):
+			status = http.StatusBadRequest
+		case errors.Is(err, ErrScriptForgeRateLimited):
+			status = http.StatusTooManyRequests
+		case errors.Is(err, ErrScriptForgeNotConfigured):
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
+}

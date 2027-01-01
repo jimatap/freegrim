@@ -20,15 +20,19 @@ const MaxScriptsPerUser = 200
 var ErrScriptLimitReached = errors.New("script library limit reached (maximum 200 saved scripts per account)")
 
 type Service struct {
-	pool *pgxpool.Pool
-	mu   sync.RWMutex
-	mem  map[string]map[string]Script // fallback when PostgreSQL is unavailable: userID -> scriptID -> Script
+	pool        *pgxpool.Pool
+	mu          sync.RWMutex
+	mem         map[string]map[string]Script // fallback when PostgreSQL is unavailable: userID -> scriptID -> Script
+	seededUsers map[string]bool              // fallback starter-script tracking when PostgreSQL is unavailable
+	customChars map[string]map[string]Role   // fallback when PostgreSQL is unavailable: userID -> roleID -> Role
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{
-		pool: pool,
-		mem:  make(map[string]map[string]Script),
+		pool:        pool,
+		mem:         make(map[string]map[string]Script),
+		seededUsers: make(map[string]bool),
+		customChars: make(map[string]map[string]Role),
 	}
 }
 
@@ -96,10 +100,49 @@ func ParseScript(raw []byte) (Script, error) {
 	return sc, nil
 }
 
+// EnsureStarterScript seeds the default Midnight Vigil script once for a user
+// so every player has a playable script without uploading JSON first. Because
+// seeding is tracked per user, deleting Midnight Vigil keeps it removed.
+func (s *Service) EnsureStarterScript(ctx context.Context, userID string) {
+	if strings.TrimSpace(userID) == "" {
+		return
+	}
+
+	if s.pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			var markedID string
+			err := s.pool.QueryRow(ctx, `
+				UPDATE users
+				SET starter_script_seeded = TRUE
+				WHERE id = $1 AND starter_script_seeded = FALSE
+				RETURNING id
+			`, userID).Scan(&markedID)
+			if err != nil {
+				// Either already seeded (pgx.ErrNoRows) or user row not found.
+				return
+			}
+			_, _ = s.SaveForUser(ctx, userID, StarterMidnightVigilScript())
+			return
+		}
+	}
+
+	s.mu.Lock()
+	if s.seededUsers[userID] {
+		s.mu.Unlock()
+		return
+	}
+	s.seededUsers[userID] = true
+	s.mu.Unlock()
+
+	_, _ = s.SaveForUser(ctx, userID, StarterMidnightVigilScript())
+}
+
 func (s *Service) ListForUser(ctx context.Context, userID string) ([]Summary, error) {
 	if strings.TrimSpace(userID) == "" {
 		return []Summary{}, nil
 	}
+
+	s.EnsureStarterScript(ctx, userID)
 
 	if s.pool != nil {
 		if _, err := uuid.Parse(userID); err == nil {

@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { TrackEvent, type Track } from 'livekit-client';
+import { TrackEvent } from 'livekit-client';
+import type { MediaVideoTrack } from '../hooks/useMediaRoom';
 
 interface Props {
-  track: Track;
+  track: MediaVideoTrack;
   mirrored?: boolean;
   style?: React.CSSProperties;
 }
@@ -13,6 +14,15 @@ export const VideoTile: React.FC<Props> = ({ track, mirrored = false, style }) =
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
+
+    if (track instanceof MediaStreamTrack) {
+      el.srcObject = new MediaStream([track]);
+      void el.play().catch(() => {});
+      return () => {
+        el.srcObject = null;
+      };
+    }
+
     track.attach(el);
 
     const onProcessorUpdate = () => {

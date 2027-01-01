@@ -1,6 +1,7 @@
 package room
 
 import (
+	"strings"
 	"time"
 )
 
@@ -20,9 +21,10 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					return false, true
 				}
 				nextHand := !p.HandRaised
-				// Dead players without a ghost vote cannot raise a hand to vote.
+				// Dead players without a ghost vote cannot raise a hand for execution votes,
+				// but they may still vote on Traveler/Wanderer exiles.
 				isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
-				if nextHand && isDead && !hasGhost {
+				if nextHand && !nom.IsExile && isDead && !hasGhost {
 					return false, true
 				}
 				p.HandRaised = nextHand
@@ -36,6 +38,13 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				dirty = true
 			}
 		}
+
+	case "toggle_secret_vote":
+		if !c.IsStoryteller || r.State.Nomination == nil || !r.State.Nomination.Active {
+			return false, true
+		}
+		r.State.Nomination.IsSecret = !r.State.Nomination.IsSecret
+		dirty = true
 
 	case "start_nomination":
 		if !c.IsStoryteller {
@@ -55,20 +64,11 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		r.stopVoteTimerLocked()
 		slot := r.normalizeSlotLocked(msg.GameSlot)
-		living := 0
 		for _, p := range r.State.Players {
 			p.HandRaised = false
-			if !p.IsEmpty {
-				isDead, _ := r.playerVoteStatusLocked(p, slot)
-				if !isDead {
-					living++
-				}
-			}
 		}
-		threshold := (living + 1) / 2
-		if threshold < 1 {
-			threshold = 1
-		}
+		isExile := r.isPlayerWandererLocked(nom, slot)
+		threshold, tieThreshold := r.computeNominationThresholdsLocked(slot, isExile)
 		stepMs := r.effectiveVoteStepMsLocked()
 		r.State.Nomination = &Nomination{
 			GameSlot:      slot,
@@ -76,6 +76,8 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			NomineeID:     nom.ID,
 			Nominator:     nominatorName,
 			Nominee:       nom.Name,
+			IsExile:       isExile,
+			IsSecret:      msg.IsSecret,
 			Votes:         make(map[string]bool),
 			Counted:       make(map[string]bool),
 			CountedSeats:  0,
@@ -83,6 +85,7 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			Locked:        false,
 			Active:        true,
 			Threshold:     threshold,
+			TieThreshold:  tieThreshold,
 			VoteStatus:    "ready",
 			VoteStepMs:    stepMs,
 			VoteTotalMs:   int64(len(r.State.Players)) * stepMs,
@@ -169,7 +172,7 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			nom.Votes = make(map[string]bool)
 			for _, p := range r.State.Players {
 				isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
-				if !p.IsEmpty && p.HandRaised && (!isDead || hasGhost) {
+				if !p.IsEmpty && p.HandRaised && (nom.IsExile || !isDead || hasGhost) {
 					nom.Votes[p.ID] = true
 				}
 			}
@@ -202,9 +205,9 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if msg.Vote != nil {
 			val = *msg.Vote
 		}
-		// Dead players can only vote if they still have their ghost vote.
+		// Dead players without a ghost vote can only vote on Traveler/Wanderer exiles.
 		isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
-		if val && isDead && !hasGhost {
+		if val && !nom.IsExile && isDead && !hasGhost {
 			return false, true
 		}
 		p.HandRaised = val
@@ -235,6 +238,8 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		nom.NominatorID, nom.NomineeID = curNominee.ID, curNominator.ID
 		nom.Nominator, nom.Nominee = curNominee.Name, curNominator.Name
+		nom.IsExile = r.isPlayerWandererLocked(curNominator, nom.GameSlot)
+		nom.Threshold, nom.TieThreshold = r.computeNominationThresholdsLocked(nom.GameSlot, nom.IsExile)
 		nom.Votes = make(map[string]bool)
 		nom.Counted = make(map[string]bool)
 		nom.CountedSeats = 0
@@ -243,6 +248,16 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			p.HandRaised = false
 		}
 		dirty = true
+
+	case "clear_on_the_block":
+		if c.IsStoryteller {
+			slot := r.normalizeSlotLocked(msg.GameSlot)
+			if r.onTheBlockForSlotLocked(slot) != nil {
+				r.setOnTheBlockForSlotLocked(slot, nil)
+				r.recomputeActiveNominationThresholdLocked(slot)
+				dirty = true
+			}
+		}
 
 	case "end_nomination":
 		if c.IsStoryteller {
@@ -333,27 +348,180 @@ func (r *Room) lockNominationLocked() {
 	for _, p := range r.State.Players {
 		if nom.Votes[p.ID] {
 			voters = append(voters, p.Name)
-			if isShadowNom {
-				ps := r.ensureShadowPlayerLocked(p.ID)
-				if ps.IsDead {
-					ps.HasGhostVote = false
+			// Exile votes do not consume dead players' ghost votes.
+			if !nom.IsExile {
+				if isShadowNom {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if ps.IsDead {
+						ps.HasGhostVote = false
+					}
+				} else if p.IsDead {
+					p.HasGhostVote = false
 				}
-			} else if p.IsDead {
-				p.HasGhostVote = false
+			}
+		}
+	}
+	curDay := r.dayNumberForSlotLocked(nom.GameSlot)
+	if !nom.IsExile {
+		baseMajority := r.baseVoteMajorityLocked(nom.GameSlot, false)
+		if nom.VoteCount >= baseMajority {
+			curBlock := r.onTheBlockForSlotLocked(nom.GameSlot)
+			if curBlock == nil || curBlock.Day != curDay || nom.VoteCount > curBlock.Votes {
+				r.setOnTheBlockForSlotLocked(nom.GameSlot, &ExecutionBlock{
+					Day:        curDay,
+					PlayerID:   nom.NomineeID,
+					PlayerName: nom.Nominee,
+					Votes:      nom.VoteCount,
+					Tied:       false,
+				})
+			} else if nom.VoteCount == curBlock.Votes {
+				r.setOnTheBlockForSlotLocked(nom.GameSlot, &ExecutionBlock{
+					Day:   curDay,
+					Votes: curBlock.Votes,
+					Tied:  true,
+				})
 			}
 		}
 	}
 	rec := VoteRecord{
-		Day:       r.dayNumberForSlotLocked(nom.GameSlot),
+		Day:       curDay,
 		Nominator: nom.Nominator,
 		Nominee:   nom.Nominee,
 		Votes:     nom.VoteCount,
 		Voters:    voters,
+		IsExile:   nom.IsExile,
+		IsSecret:  nom.IsSecret,
 	}
 	if isShadowNom {
 		r.State.Shadow.VoteHistory = append(r.State.Shadow.VoteHistory, rec)
 	} else {
 		r.State.VoteHistory = append(r.State.VoteHistory, rec)
+	}
+}
+
+func (r *Room) isPlayerWandererLocked(p *Player, slot string) bool {
+	if p == nil || p.IsEmpty {
+		return false
+	}
+	roleID := p.RoleID
+	roles := r.State.Script.Roles
+	customWanderers := r.State.CustomWanderers
+	if r.isShadowSlotLocked(slot) {
+		ps := r.ensureShadowPlayerLocked(p.ID)
+		if ps != nil {
+			roleID = ps.RoleID
+		} else {
+			roleID = ""
+		}
+		roles = r.State.Shadow.Script.Roles
+		customWanderers = r.State.Shadow.CustomWanderers
+	}
+	if roleID == "" {
+		return false
+	}
+	for _, role := range roles {
+		if role.ID == roleID {
+			t := strings.ToLower(strings.TrimSpace(role.Team))
+			return t == "wanderer" || t == "traveler" || t == "traveller"
+		}
+	}
+	for _, role := range customWanderers {
+		if role.ID == roleID {
+			t := strings.ToLower(strings.TrimSpace(role.Team))
+			return t == "wanderer" || t == "traveler" || t == "traveller"
+		}
+	}
+	return false
+}
+
+func (r *Room) playerDepartedLocked(p *Player, slot string) bool {
+	if p == nil {
+		return false
+	}
+	if r.isShadowSlotLocked(slot) {
+		if ps := r.ensureShadowPlayerLocked(p.ID); ps != nil {
+			return ps.IsDeparted
+		}
+		return false
+	}
+	return p.IsDeparted
+}
+
+func (r *Room) baseVoteMajorityLocked(slot string, isExile bool) int {
+	eligible := 0
+	for _, p := range r.State.Players {
+		if p.IsEmpty || r.playerDepartedLocked(p, slot) {
+			continue
+		}
+		if isExile {
+			eligible++
+			continue
+		}
+		isDead, _ := r.playerVoteStatusLocked(p, slot)
+		if !isDead {
+			eligible++
+		}
+	}
+	threshold := (eligible + 1) / 2
+	if threshold < 1 {
+		threshold = 1
+	}
+	return threshold
+}
+
+func (r *Room) onTheBlockForSlotLocked(slot string) *ExecutionBlock {
+	if r.isShadowSlotLocked(slot) {
+		return r.State.Shadow.OnTheBlock
+	}
+	return r.State.OnTheBlock
+}
+
+func (r *Room) setOnTheBlockForSlotLocked(slot string, block *ExecutionBlock) {
+	if r.isShadowSlotLocked(slot) {
+		r.State.Shadow.OnTheBlock = block
+		return
+	}
+	r.State.OnTheBlock = block
+}
+
+func (r *Room) computeNominationThresholdsLocked(slot string, isExile bool) (int, int) {
+	base := r.baseVoteMajorityLocked(slot, isExile)
+	if isExile {
+		return base, 0
+	}
+	curDay := r.dayNumberForSlotLocked(slot)
+	block := r.onTheBlockForSlotLocked(slot)
+	if block != nil && block.Day == curDay && block.Votes > 0 {
+		needed := block.Votes + 1
+		if needed < base {
+			needed = base
+		}
+		if !block.Tied && block.PlayerID != "" {
+			return needed, block.Votes
+		}
+		return needed, 0
+	}
+	return base, 0
+}
+
+func (r *Room) recomputeActiveNominationThresholdLocked(slot string) {
+	nom := r.State.Nomination
+	if nom == nil || !nom.Active || nom.Locked {
+		return
+	}
+	if r.normalizeSlotLocked(nom.GameSlot) != r.normalizeSlotLocked(slot) {
+		return
+	}
+	nom.Threshold, nom.TieThreshold = r.computeNominationThresholdsLocked(nom.GameSlot, nom.IsExile)
+}
+
+func (r *Room) clearBlockIfPlayerRemovedLocked(playerID, slot string) {
+	if playerID == "" {
+		return
+	}
+	block := r.onTheBlockForSlotLocked(slot)
+	if block != nil && !block.Tied && block.PlayerID == playerID {
+		r.setOnTheBlockForSlotLocked(slot, nil)
 	}
 }
 
@@ -446,7 +614,7 @@ func (r *Room) onVoteTimerTick(gen uint64) {
 		nom.Counted[p.ID] = true
 		nom.CountedSeats = nextK
 		isDead, hasGhost := r.playerVoteStatusLocked(p, nom.GameSlot)
-		if !p.IsEmpty && p.HandRaised && (!isDead || hasGhost) {
+		if !p.IsEmpty && p.HandRaised && (nom.IsExile || !isDead || hasGhost) {
 			nom.Votes[p.ID] = true
 		} else {
 			nom.Votes[p.ID] = false

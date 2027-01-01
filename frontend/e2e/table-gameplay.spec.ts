@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   E2E_SCRIPT,
+  addEmptySeats,
   clickStorytellerMenu,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
@@ -44,6 +45,7 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       const copyCodeBtn = stPage.locator('header').getByTitle(/Copy direct invite link/i);
       const roomCode = (await copyCodeBtn.innerText()).trim();
       expect(roomCode).toMatch(/^[A-Z0-9]{4,8}$/);
+      await addEmptySeats(stPage, 2);
 
       // 2. Player 1 (Alice) and Player 2 (Bram) join with pronouns; Spectator (Iris) joins to watch
       const joinAs = async (
@@ -185,9 +187,9 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await expect(p1Page.locator('header').getByText('Grimoire Revealed')).toBeVisible();
       await expect(p1Page.getByText('Secret ST Note')).toHaveCount(0);
 
-      // 9. Spectator Chat requires Grimoire approval and stays private between approved Spectator and Storyteller
-      await specPage.locator('header').getByRole('button', { name: /Pin Script/i }).click();
-      await expect(specPage.getByPlaceholder(/Message the spectator box/i)).toHaveCount(0);
+      // 9. Spectator Chat separates Unspoiled vs Spoiled chat; Grimoire approval unlocks Spoiled chat
+      await specPage.getByTitle('Spectator Box').click();
+      await specPage.getByTestId('spec-channel-spoiled').click();
       await specPage.locator('aside').last().getByRole('button', { name: /Request to See Grimoire/i }).click();
 
       const grimBanner = stPage.getByTestId('st-grim-request-banner');
@@ -195,7 +197,7 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await grimBanner.getByRole('button', { name: /^Approve$/i }).click();
       await expect(grimBanner).toBeHidden();
 
-      const specInput = specPage.getByPlaceholder(/Message the spectator box/i);
+      const specInput = specPage.getByPlaceholder(/Message (spoiled|unspoiled) gallery/i);
       await expect(specInput).toBeVisible();
       await specInput.fill('Great plot twist from the gallery!');
       await specInput.press('Enter');

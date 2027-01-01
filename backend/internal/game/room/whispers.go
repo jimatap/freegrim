@@ -10,6 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
+func normalizeWhisperTrailStyle(raw string) string {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case "ember", "wax_note", "smoke_ribbon", "ink_raven", "brass_shimmer":
+		return strings.TrimSpace(strings.ToLower(raw))
+	default:
+		return "ember"
+	}
+}
+
 func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bool) {
 	dirty := false
 	switch msg.Type {
@@ -303,7 +312,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		}
 
 	case "send_spectator_chat":
-		if !c.IsStoryteller && !(c.IsSpectator && r.State.SpectatorCanSeeGrim(c.ID)) {
+		if !c.IsStoryteller && !c.IsSpectator {
 			return false, true
 		}
 		body := strings.TrimSpace(msg.Body)
@@ -313,13 +322,31 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		if len(body) > 500 {
 			body = body[:500]
 		}
+		channel := strings.ToLower(strings.TrimSpace(msg.Channel))
+		canUseSpoiled := c.IsStoryteller || (c.IsSpectator && r.State.SpectatorCanSeeSpoiledChat(c.ID))
+		if channel == "" {
+			if canUseSpoiled {
+				channel = "spoiled"
+			} else {
+				channel = "unspoiled"
+			}
+		}
+		if channel != "unspoiled" && channel != "spoiled" {
+			return false, true
+		}
+		if channel == "spoiled" && !canUseSpoiled {
+			return false, true
+		}
 		senderName := r.displayNameForLocked(c.ID, c.Name)
+		senderUnspoiled := c.IsSpectator && !r.State.SpectatorHasSeenGrim(c.ID)
 		r.State.SpectatorChat = append(r.State.SpectatorChat, SpectatorMessage{
-			ID:         uuid.NewString(),
-			SenderID:   c.ID,
-			SenderName: senderName,
-			Body:       body,
-			Timestamp:  time.Now().UnixMilli(),
+			ID:              uuid.NewString(),
+			SenderID:        c.ID,
+			SenderName:      senderName,
+			Body:            body,
+			Channel:         channel,
+			SenderUnspoiled: senderUnspoiled,
+			Timestamp:       time.Now().UnixMilli(),
 		})
 		if len(r.State.SpectatorChat) > 200 {
 			r.State.SpectatorChat = r.State.SpectatorChat[len(r.State.SpectatorChat)-200:]
@@ -337,6 +364,10 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		isPublic := msg.Public || (len(msg.TargetIDs) == 1 && strings.TrimSpace(msg.TargetIDs[0]) == "public")
 		senderName := r.displayNameForLocked(c.ID, c.Name)
 		if isPublic {
+			// Spectators may read public chat but cannot post in it.
+			if c.IsSpectator {
+				return false, true
+			}
 			r.State.Whispers = append(r.State.Whispers, WhisperMessage{
 				ID:           uuid.NewString(),
 				SenderID:     c.ID,
@@ -491,6 +522,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 						FromSeatID: senderSeat.ID,
 						ToSeatID:   targetSeat.ID,
 						Scale:      scale,
+						Style:      normalizeWhisperTrailStyle(msg.WhisperTrailStyle),
 						Timestamp:  nowMs,
 					})
 					if len(r.State.WhisperPulses) > 16 {
@@ -510,7 +542,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			return false, true
 		}
 		for i, w := range r.State.Whispers {
-			if w.ID == targetID {
+			if w.ID == targetID && w.SenderID == c.ID {
 				r.State.Whispers = append(r.State.Whispers[:i], r.State.Whispers[i+1:]...)
 				dirty = true
 				break
@@ -518,7 +550,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		}
 
 	case "ping_storyteller":
-		if c.IsStoryteller {
+		if c.IsStoryteller || c.IsSpectator {
 			return false, true
 		}
 		now := time.Now().UnixMilli()

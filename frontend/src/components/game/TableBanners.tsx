@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { ArrowRightLeft, BellRing, Check, Eye } from 'lucide-react';
 import type { VoiceRoomId } from '../../hooks/useMediaRoom';
 import type { SeatMoveRequest, Spectator, VoiceInvite, VoiceJoinRequest } from '../../types/game';
@@ -45,7 +45,27 @@ export const TableBanners: React.FC<TableBannersProps> = ({
   seatMoveRequests,
   onAcceptVoiceInvite,
   send,
-}) => (
+}) => {
+  const [exitingKeys, setExitingKeys] = useState<Set<string>>(() => new Set());
+  const runWithExit = useCallback((key: string, action: () => void) => {
+    setExitingKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    window.setTimeout(() => {
+      action();
+      setExitingKeys((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }, 180);
+  }, []);
+
+  return (
   <>
     {/* Storyteller Spectator Grimoire Request Banners */}
     {isStoryteller && pendingGrimRequests.length > 0 && (
@@ -68,7 +88,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
             role="status"
             aria-live="polite"
             data-testid="st-grim-request-banner"
-            className="card"
+            className={`card ${exitingKeys.has(`grim:${sp.id}`) ? 'wt-banner-exit' : 'wt-banner-enter'}`}
             style={{
               padding: '0.7rem 0.9rem',
               border: '1.5px solid var(--border-brass)',
@@ -110,7 +130,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() =>
-                  send({ type: 'set_spectator_grim', targetId: sp.id, approved: true })
+                  runWithExit(`grim:${sp.id}`, () =>
+                    send({ type: 'set_spectator_grim', targetId: sp.id, approved: true })
+                  )
                 }
               >
                 Approve
@@ -119,7 +141,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                 type="button"
                 className="btn btn-sm"
                 onClick={() =>
-                  send({ type: 'set_spectator_grim', targetId: sp.id, approved: false })
+                  runWithExit(`grim:${sp.id}`, () =>
+                    send({ type: 'set_spectator_grim', targetId: sp.id, approved: false })
+                  )
                 }
               >
                 Deny
@@ -236,7 +260,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
         }}
       >
         <div
-          className="card"
+          className={`card ${exitingKeys.has('recall') ? 'wt-banner-exit' : 'wt-banner-enter'}`}
           style={{
             padding: '0.7rem 0.9rem',
             border: '1.5px solid var(--border-brass)',
@@ -286,7 +310,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
             <button
               type="button"
               className="btn btn-sm"
-              onClick={onDismissTownRecall}
+              onClick={() => runWithExit('recall', onDismissTownRecall)}
             >
               Dismiss
             </button>
@@ -313,7 +337,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
         {seatMoveRequests.map((req) => (
           <div
             key={req.id}
-            className="card"
+            className={`card ${exitingKeys.has(`seat:${req.id}`) ? 'wt-banner-exit' : 'wt-banner-enter'}`}
             style={{
               padding: '0.65rem 0.85rem',
               border: '1.5px solid var(--border-brass)',
@@ -343,14 +367,22 @@ export const TableBanners: React.FC<TableBannersProps> = ({
               </span>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#f2e6cf' }}>
-                  {isStoryteller
-                    ? `${req.requesterName} wants to move seats`
-                    : 'Seat move requested'}
+                  {req.fromSpectator || req.fromSeat < 0
+                    ? isStoryteller
+                      ? `${req.requesterName} wants to take a seat`
+                      : 'Seat requested'
+                    : isStoryteller
+                      ? `${req.requesterName} wants to move seats`
+                      : 'Seat move requested'}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                  {isStoryteller
-                    ? `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1}`
-                    : `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1} (waiting for ${stTitle} approval)`}
+                  {req.fromSpectator || req.fromSeat < 0
+                    ? isStoryteller
+                      ? `Spectator → Seat ${req.targetSeat + 1}`
+                      : `Seat ${req.targetSeat + 1} (waiting for ${stTitle} approval)`
+                    : isStoryteller
+                      ? `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1}`
+                      : `Seat ${req.fromSeat + 1} → Seat ${req.targetSeat + 1} (waiting for ${stTitle} approval)`}
                 </div>
               </div>
             </div>
@@ -361,7 +393,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                     type="button"
                     className="btn btn-primary btn-sm"
                     onClick={() =>
-                      send({ type: 'respond_seat_move', targetId: req.id, choice: 'approve' })
+                      runWithExit(`seat:${req.id}`, () =>
+                        send({ type: 'respond_seat_move', targetId: req.id, choice: 'approve' })
+                      )
                     }
                   >
                     Approve
@@ -370,7 +404,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                     type="button"
                     className="btn btn-sm"
                     onClick={() =>
-                      send({ type: 'respond_seat_move', targetId: req.id, choice: 'decline' })
+                      runWithExit(`seat:${req.id}`, () =>
+                        send({ type: 'respond_seat_move', targetId: req.id, choice: 'decline' })
+                      )
                     }
                   >
                     Decline
@@ -381,7 +417,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                   type="button"
                   className="btn btn-sm"
                   onClick={() =>
-                    send({ type: 'respond_seat_move', targetId: req.id, choice: 'cancel' })
+                    runWithExit(`seat:${req.id}`, () =>
+                      send({ type: 'respond_seat_move', targetId: req.id, choice: 'cancel' })
+                    )
                   }
                 >
                   Cancel
@@ -393,7 +431,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
         {incomingVoiceJoinRequests.map((req) => (
           <div
             key={req.id}
-            className="card"
+            className={`card ${exitingKeys.has(`join:${req.id}`) ? 'wt-banner-exit' : 'wt-banner-enter'}`}
             style={{
               padding: '0.65rem 0.85rem',
               border: '1.5px solid var(--border-brass)',
@@ -435,7 +473,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() =>
-                  send({ type: 'respond_voice_join', targetId: req.id, choice: 'accept' })
+                  runWithExit(`join:${req.id}`, () =>
+                    send({ type: 'respond_voice_join', targetId: req.id, choice: 'accept' })
+                  )
                 }
               >
                 Let In
@@ -444,7 +484,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
                 type="button"
                 className="btn btn-sm"
                 onClick={() =>
-                  send({ type: 'respond_voice_join', targetId: req.id, choice: 'decline' })
+                  runWithExit(`join:${req.id}`, () =>
+                    send({ type: 'respond_voice_join', targetId: req.id, choice: 'decline' })
+                  )
                 }
               >
                 Decline
@@ -455,7 +497,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
         {incomingVoiceInvites.map((inv) => (
           <div
             key={inv.id}
-            className="card"
+            className={`card ${exitingKeys.has(`inv:${inv.id}`) ? 'wt-banner-exit' : 'wt-banner-enter'}`}
             style={{
               padding: '0.65rem 0.85rem',
               border: '1.5px solid var(--border-brass)',
@@ -496,14 +538,18 @@ export const TableBanners: React.FC<TableBannersProps> = ({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => onAcceptVoiceInvite(inv)}
+                onClick={() => runWithExit(`inv:${inv.id}`, () => onAcceptVoiceInvite(inv))}
               >
                 Join
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => send({ type: 'dismiss_voice_invite', targetId: inv.id })}
+                onClick={() =>
+                  runWithExit(`inv:${inv.id}`, () =>
+                    send({ type: 'dismiss_voice_invite', targetId: inv.id })
+                  )
+                }
               >
                 Dismiss
               </button>
@@ -513,6 +559,7 @@ export const TableBanners: React.FC<TableBannersProps> = ({
       </div>
     )}
   </>
-);
+  );
+};
 
 export type { VoiceRoomId };

@@ -138,8 +138,8 @@ test.describe('Co-Storytelling (Up to 4 STs, Shared Night Sheet, Sanctum, Broadc
           expect(cardBox!.width, `4-ST card width at ${vp.name}`).toBeLessThanOrEqual(290);
           expect(cardBox!.height, `4-ST card height at ${vp.name}`).toBeLessThanOrEqual(285);
 
-          // 3. Center Day pill and script name remain unobstructed
-          const dayPill = p1Page.getByText(/^Day \d+$/).first();
+          // 3. Center Day/Pregame pill and script name remain unobstructed
+          const dayPill = p1Page.getByText(/^(Pregame|Day \d+)$/).first();
           const dayBox = await dayPill.boundingBox();
           expect(dayBox, `Day pill box at ${vp.name}`).not.toBeNull();
 
@@ -238,7 +238,8 @@ test.describe('Co-Storytelling (Up to 4 STs, Shared Night Sheet, Sanctum, Broadc
       await p1Page.getByPlaceholder(/Message all Storytellers/i).press('Enter');
 
       // Co-ST Elena opens Whispers and sees the broadcast thread, then replies
-      await co1Page.getByRole('button', { name: /Whispers|Chat/i }).first().click();
+      await co1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
+      await co1Page.getByTestId('chat-tab-private').click();
       await co1Page.getByRole('button', { name: /Alice & Storytellers/i }).click();
       await expect(co1Page.getByText('Broadcast question to all STs', { exact: true })).toBeVisible();
       await co1Page.getByPlaceholder(/Reply to Alice \(visible to all STs\)/i).fill('Elena replying to broadcast');

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   E2E_SCRIPT,
+  addEmptySeats,
   clickStorytellerMenu,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
@@ -197,6 +198,7 @@ test.describe('Script Library & HTTPS JSON Loading', () => {
       const roomCode = (
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
+      await addEmptySeats(stPage, 1);
 
       // Player joins the live table
       await p1Page.goto('/join');

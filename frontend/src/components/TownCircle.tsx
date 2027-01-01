@@ -1,17 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, MessageCircle, Moon, Pencil, Sparkles, Sun, X } from 'lucide-react';
-import type { Track } from 'livekit-client';
-import type { ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Axe, BookOpen, Check, Coffee, Crown, DoorOpen, Eye, EyeOff, Feather, Flame, Hand, Headphones, MessageCircle, Moon, Pencil, Plus, Sparkles, Sun, Volume2, X } from 'lucide-react';
+import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '../themes';
 import { useTokenArtStyle } from '../tokenArt';
-import { DEFAULT_WHISPER_TRAIL_STYLE, type WhisperTrailStyle } from '../whisperTrail';
+import {
+  DEFAULT_WHISPER_TRAIL_DISPLAY_MODE,
+  DEFAULT_WHISPER_TRAIL_STYLE,
+  type WhisperTrailDisplayMode,
+  type WhisperTrailStyle,
+} from '../whisperTrail';
 import { WhisperTrailOverlay } from './WhisperTrailOverlay';
 import type { GameSlot, GameState, Player, PointerStyle, ReminderToken, Role } from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { getInitials } from '../utils/initials';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
-import { ReminderTokenBadge } from './ReminderTokenBadge';
+import { COMMON_REMINDER_PRESETS, REMINDER_COLOR_OPTIONS, ReminderArtwork, ReminderTokenBadge } from './ReminderTokenBadge';
+import { ReminderTooltip } from './ReminderTooltip';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
 import { AvatarImage } from './AvatarImage';
@@ -40,6 +45,14 @@ interface SeatDragState {
   target: SeatDragTarget | null;
 }
 
+export interface QuickReminderTemplate {
+  label: string;
+  color: string;
+  iconKey: string;
+  roleId?: string;
+  isCustom?: boolean;
+}
+
 interface Props {
   state: GameState;
   youId: string;
@@ -51,14 +64,31 @@ interface Props {
   nominationPick?: NominationPickState | null;
   playerGuesses: Record<string, PlayerGuess>;
   playerReminders?: Record<string, ReminderToken[]>;
-  videoTracks?: Record<string, Track>;
+  quickCustomReminders?: QuickReminderTemplate[];
+  onQuickAddReminder?: (targetId: string, token: QuickReminderTemplate) => void;
+  onQuickRemoveReminder?: (targetId: string, reminderId: string) => void;
+  onQuickEditReminder?: (targetId: string, reminderId: string, nextLabel: string) => void;
+  onSaveQuickCustomReminder?: (tpl: QuickReminderTemplate) => void;
+  onRemoveQuickCustomReminder?: (label: string) => void;
+  videoTracks?: Record<string, MediaVideoTrack>;
   speakingIds?: Set<string>;
   connectedVoiceIds?: Set<string>;
   connectionQualities?: Record<string, ParticipantConnectionQuality>;
   activeVoiceRoom?: VoiceRoomId;
   pointerStyleOverride?: PointerStyle;
   whisperTrailStyle?: WhisperTrailStyle;
+  whisperTrailDisplayMode?: WhisperTrailDisplayMode;
   whisperNeighborIds?: Set<string>;
+  eligibleWhisperIds?: Set<string>;
+  quickChatBubblesOpen?: boolean;
+  onInviteToPrivateChat?: (targetId: string) => void;
+  onToggleFollow?: (targetId: string) => void;
+  showBaseCounts?: boolean;
+  onToggleBaseCounts?: () => void;
+  activeChatPeerIds?: Set<string>;
+  revealClickMode?: boolean;
+  onToggleDead?: (targetId: string) => void;
+  onToggleGhostVote?: (targetId: string) => void;
   onSelectPlayer: (p: Player) => void;
   onWhisperNeighbor?: (p: Player) => void;
   onRequestJoinVoiceRoom?: (roomId: VoiceRoomId) => void;
@@ -400,10 +430,10 @@ function computeReminderClusterOffsets(
   extraRadialOffset = 0
 ): Array<{ d: number; t: number }> {
   if (total <= 0) return [];
-  const gap = 2.5;
+  const gap = 8;
   const stepT = discSize + gap;
-  const stepR = discSize * 0.92 + gap;
-  const d0 = tokenRadius + discSize * 0.5 + 5 + extraRadialOffset;
+  const stepR = discSize + 14;
+  const d0 = tokenRadius + discSize * 0.5 + 8 + extraRadialOffset;
   const wideAllowed = playerCount <= 12;
 
   let rows: number[];
@@ -435,6 +465,48 @@ function computeReminderClusterOffsets(
   return pts;
 }
 
+const STANDARD_BASE_COUNTS: Record<number, { citizen: number; stranger: number; accomplice: number; fiend: number }> = {
+  5: { citizen: 3, stranger: 0, accomplice: 1, fiend: 1 },
+  6: { citizen: 3, stranger: 1, accomplice: 1, fiend: 1 },
+  7: { citizen: 5, stranger: 0, accomplice: 1, fiend: 1 },
+  8: { citizen: 5, stranger: 1, accomplice: 1, fiend: 1 },
+  9: { citizen: 5, stranger: 2, accomplice: 1, fiend: 1 },
+  10: { citizen: 7, stranger: 0, accomplice: 2, fiend: 1 },
+  11: { citizen: 7, stranger: 1, accomplice: 2, fiend: 1 },
+  12: { citizen: 7, stranger: 2, accomplice: 2, fiend: 1 },
+  13: { citizen: 9, stranger: 0, accomplice: 3, fiend: 1 },
+  14: { citizen: 9, stranger: 1, accomplice: 3, fiend: 1 },
+  15: { citizen: 9, stranger: 2, accomplice: 3, fiend: 1 },
+};
+
+function computeBaseTeamCounts(
+  players: Player[],
+  roleMap: Map<string, Role>,
+  distributions?: Record<string, Record<string, number>>
+) {
+  const occupied = players.filter((p) => !p.isEmpty);
+  let wanderers = 0;
+  for (const p of occupied) {
+    const r = p.roleId ? roleMap.get(p.roleId) : undefined;
+    if (r?.team === 'wanderer') wanderers += 1;
+  }
+  const basePlayers = occupied.length - wanderers;
+  if (basePlayers < 5) return null;
+  const clamped = Math.min(15, basePlayers);
+  const custom = distributions?.[String(basePlayers)] || distributions?.[String(clamped)];
+  if (custom) {
+    return {
+      citizen: custom.citizen ?? 0,
+      stranger: custom.stranger ?? 0,
+      accomplice: custom.accomplice ?? 0,
+      fiend: custom.fiend ?? 0,
+      wanderer: wanderers,
+    };
+  }
+  const std = STANDARD_BASE_COUNTS[clamped];
+  return std ? { ...std, wanderer: wanderers } : null;
+}
+
 export const TownCircle: React.FC<Props> = ({
   state,
   youId,
@@ -446,6 +518,12 @@ export const TownCircle: React.FC<Props> = ({
   nominationPick = null,
   playerGuesses,
   playerReminders,
+  quickCustomReminders = [],
+  onQuickAddReminder,
+  onQuickRemoveReminder,
+  onQuickEditReminder,
+  onSaveQuickCustomReminder,
+  onRemoveQuickCustomReminder,
   videoTracks,
   speakingIds,
   connectedVoiceIds,
@@ -453,7 +531,18 @@ export const TownCircle: React.FC<Props> = ({
   activeVoiceRoom,
   pointerStyleOverride,
   whisperTrailStyle = DEFAULT_WHISPER_TRAIL_STYLE,
+  whisperTrailDisplayMode = DEFAULT_WHISPER_TRAIL_DISPLAY_MODE,
   whisperNeighborIds,
+  eligibleWhisperIds,
+  quickChatBubblesOpen = false,
+  onInviteToPrivateChat,
+  onToggleFollow,
+  showBaseCounts = false,
+  onToggleBaseCounts,
+  activeChatPeerIds,
+  revealClickMode = false,
+  onToggleDead,
+  onToggleGhostVote,
   onSelectPlayer,
   onWhisperNeighbor,
   onRequestJoinVoiceRoom,
@@ -477,6 +566,335 @@ export const TownCircle: React.FC<Props> = ({
   const circleRef = useRef<HTMLDivElement | null>(null);
   const [circleSize, setCircleSize] = useState<number>(680);
   const [dragState, setDragState] = useState<SeatDragState | null>(null);
+  const [hiddenPortraitIds, setHiddenPortraitIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(`wt_hidden_portraits_${state.code.toUpperCase()}`);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleHidePortrait = (playerId: string) => {
+    setHiddenPortraitIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(playerId)) next.delete(playerId);
+      else next.add(playerId);
+      try {
+        localStorage.setItem(
+          `wt_hidden_portraits_${state.code.toUpperCase()}`,
+          JSON.stringify(Array.from(next))
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const [hoveredReminderSeatId, setHoveredReminderSeatId] = useState<string | null>(null);
+  const [openReminderFanSeatId, setOpenReminderFanSeatId] = useState<string | null>(null);
+  const fanOrbitRadiusRef = useRef<number>(120);
+  const reminderLeaveTimerRef = useRef<number | null>(null);
+  const reminderDwellTimerRef = useRef<number | null>(null);
+  const cancelReminderLeaveTimer = () => {
+    if (reminderLeaveTimerRef.current !== null) {
+      window.clearTimeout(reminderLeaveTimerRef.current);
+      reminderLeaveTimerRef.current = null;
+    }
+  };
+  const cancelReminderDwellTimer = () => {
+    if (reminderDwellTimerRef.current !== null) {
+      window.clearTimeout(reminderDwellTimerRef.current);
+      reminderDwellTimerRef.current = null;
+    }
+  };
+  const scheduleReminderDwell = (seatId: string) => {
+    cancelReminderDwellTimer();
+    reminderDwellTimerRef.current = window.setTimeout(() => {
+      cancelReminderLeaveTimer();
+      setHoveredReminderSeatId(seatId);
+      reminderDwellTimerRef.current = null;
+    }, 220);
+  };
+  const scheduleReminderLeave = (seatId: string) => {
+    cancelReminderDwellTimer();
+    cancelReminderLeaveTimer();
+    reminderLeaveTimerRef.current = window.setTimeout(() => {
+      setHoveredReminderSeatId((prev) => (prev === seatId ? null : prev));
+      setOpenReminderFanSeatId((prev) => (prev === seatId ? null : prev));
+      reminderLeaveTimerRef.current = null;
+    }, 240);
+  };
+  useEffect(() => () => {
+    cancelReminderLeaveTimer();
+    cancelReminderDwellTimer();
+  }, []);
+
+  // Dismiss the radial reminder fan automatically when the pointer pulls outside its orbit,
+  // or when pressing Escape / clicking outside. Keep it rock-solid while inside the orbit.
+  useEffect(() => {
+    if (!openReminderFanSeatId) return;
+    const dismissFan = () => {
+      cancelReminderLeaveTimer();
+      setOpenReminderFanSeatId(null);
+      setHoveredReminderSeatId(null);
+    };
+    const handlePointerMove = (e: PointerEvent) => {
+      const root = circleRef.current;
+      if (!root) return;
+      const ghostEl = root.querySelector('[data-testid="ghost-reminder-add"]') as HTMLElement | null;
+      if (!ghostEl) return;
+      const rect = ghostEl.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dist = Math.hypot(e.clientX - cx, e.clientY - cy);
+      const orbitLimit = fanOrbitRadiusRef.current + 58;
+      if (dist <= orbitLimit) {
+        cancelReminderLeaveTimer();
+        return;
+      }
+      // Still allow hovering the parent seat token itself
+      const seatIdxAttr = ghostEl.getAttribute('data-seat-index');
+      if (seatIdxAttr !== null) {
+        const seatTokenEl = root.querySelector(
+          `[data-testid="role-token"][data-seat-index="${seatIdxAttr}"]`
+        ) as HTMLElement | null;
+        if (seatTokenEl) {
+          const sr = seatTokenEl.getBoundingClientRect();
+          const pad = 14;
+          if (
+            e.clientX >= sr.left - pad &&
+            e.clientX <= sr.right + pad &&
+            e.clientY >= sr.top - pad &&
+            e.clientY <= sr.bottom + pad
+          ) {
+            cancelReminderLeaveTimer();
+            return;
+          }
+        }
+      }
+      dismissFan();
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('[data-testid="reminder-fan"]') ||
+        target?.closest('[data-testid="ghost-reminder-add"]')
+      ) {
+        return;
+      }
+      dismissFan();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissFan();
+    };
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openReminderFanSeatId]);
+  const [reminderModalState, setReminderModalState] = useState<
+    | { mode: 'create'; seatId: string; draft: string; color: string; roleId: string }
+    | { mode: 'edit'; seatId: string; reminderId: string; draft: string }
+    | null
+  >(null);
+  const canQuickEditReminders = Boolean(onQuickAddReminder && !isSpectator);
+
+  // Build count-aware quick-add reminder pool grouped by role team
+  // (citizen -> stranger -> accomplice -> fiend -> wanderer -> myth -> presets -> custom last).
+  const quickReminderPool = useMemo(() => {
+    interface PoolEntry {
+      key: string;
+      label: string;
+      color: string;
+      iconKey: string;
+      roleId?: string;
+      roleName?: string;
+      teamOrder: number;
+      maxCopies: number; // 0 = unlimited (custom / generic)
+      isCustom?: boolean;
+    }
+    const TEAM_SORT_ORDER: Record<string, number> = {
+      citizen: 0,
+      stranger: 1,
+      accomplice: 2,
+      fiend: 3,
+      wanderer: 4,
+      myth: 5,
+    };
+    const entries: PoolEntry[] = [];
+    const byKey = new Map<string, PoolEntry>();
+
+    if (isStoryteller) {
+      for (const p of players) {
+        if (p.isEmpty || !p.roleId) continue;
+        const role = roleMap.get(p.roleId);
+        if (!role || !role.reminders || role.reminders.length === 0) continue;
+        const color = TEAM_COLORS[role.team] || '#c49852';
+        const teamOrder = TEAM_SORT_ORDER[role.team] ?? 6;
+        for (const rawLabel of role.reminders) {
+          const label = rawLabel.trim();
+          if (!label) continue;
+          const k = `role:${role.id}:${label.toLowerCase()}`;
+          const existing = byKey.get(k);
+          if (existing) {
+            existing.maxCopies += 1;
+          } else {
+            const entry: PoolEntry = {
+              key: k,
+              label,
+              color,
+              iconKey: role.iconKey || 'bookmark',
+              roleId: role.id,
+              roleName: role.name,
+              teamOrder,
+              maxCopies: 1,
+            };
+            byKey.set(k, entry);
+            entries.push(entry);
+          }
+        }
+      }
+      if (entries.length < 2) {
+        const existingLabels = new Set(entries.map((e) => e.label.toLowerCase()));
+        for (const preset of COMMON_REMINDER_PRESETS.slice(0, 4)) {
+          const lower = preset.label.toLowerCase();
+          const k = `preset:${lower}`;
+          if (!byKey.has(k) && !existingLabels.has(lower)) {
+            const matchedRole = state.script.roles.find(
+              (r) =>
+                r.name.toLowerCase() === lower ||
+                (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
+            );
+            const entry: PoolEntry = {
+              key: k,
+              label: preset.label,
+              color: matchedRole ? TEAM_COLORS[matchedRole.team] || preset.color : preset.color,
+              iconKey: matchedRole?.iconKey || preset.iconKey,
+              roleId: matchedRole?.id,
+              roleName: matchedRole?.name,
+              teamOrder: 7,
+              maxCopies: 0,
+            };
+            byKey.set(k, entry);
+            existingLabels.add(lower);
+            entries.push(entry);
+          }
+        }
+      }
+    } else if (!isSpectator) {
+      // Players do not know which roles are in play, so include reminders from ALL roles on the script
+      // (plus any active/revealed Wanderers) with their associated role name, grouped by team.
+      const scriptRolePool: Role[] = [...state.script.roles];
+      const seenRoleIds = new Set(scriptRolePool.map((r) => r.id));
+      for (const p of players) {
+        if (p.isEmpty || !p.roleId || seenRoleIds.has(p.roleId)) continue;
+        const r = roleMap.get(p.roleId);
+        if (r && r.team === 'wanderer') {
+          scriptRolePool.push(r);
+          seenRoleIds.add(r.id);
+        }
+      }
+      for (const role of scriptRolePool) {
+        if (!role.reminders || role.reminders.length === 0) continue;
+        const color = TEAM_COLORS[role.team] || '#c49852';
+        const teamOrder = TEAM_SORT_ORDER[role.team] ?? 6;
+        for (const rawLabel of role.reminders) {
+          const label = rawLabel.trim();
+          if (!label) continue;
+          const k = `role:${role.id}:${label.toLowerCase()}`;
+          if (!byKey.has(k)) {
+            const entry: PoolEntry = {
+              key: k,
+              label,
+              color,
+              iconKey: role.iconKey || 'bookmark',
+              roleId: role.id,
+              roleName: role.name,
+              teamOrder,
+              maxCopies: 0,
+            };
+            byKey.set(k, entry);
+            entries.push(entry);
+          }
+        }
+      }
+      if (entries.length < 2) {
+        const existingLabels = new Set(entries.map((e) => e.label.toLowerCase()));
+        for (const preset of COMMON_REMINDER_PRESETS.slice(0, 5)) {
+          const lower = preset.label.toLowerCase();
+          const k = `preset:${lower}`;
+          if (!byKey.has(k) && !existingLabels.has(lower)) {
+            const matchedRole = state.script.roles.find(
+              (r) =>
+                r.name.toLowerCase() === lower ||
+                (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
+            );
+            const entry: PoolEntry = {
+              key: k,
+              label: preset.label,
+              color: matchedRole ? TEAM_COLORS[matchedRole.team] || preset.color : preset.color,
+              iconKey: matchedRole?.iconKey || preset.iconKey,
+              roleId: matchedRole?.id,
+              roleName: matchedRole?.name,
+              teamOrder: 7,
+              maxCopies: 0,
+            };
+            byKey.set(k, entry);
+            existingLabels.add(lower);
+            entries.push(entry);
+          }
+        }
+      }
+    }
+
+    // Sort role reminders by role team first, keeping presets after roles and custom reminders always last.
+    entries.sort((a, b) => a.teamOrder - b.teamOrder);
+
+    const customEntries: PoolEntry[] = [];
+    for (const custom of quickCustomReminders) {
+      const label = custom.label.trim();
+      if (!label) continue;
+      const linkedRole = custom.roleId ? roleMap.get(custom.roleId) : undefined;
+      const k = `custom:${custom.roleId || ''}:${label.toLowerCase()}`;
+      if (!byKey.has(k)) {
+        const entry: PoolEntry = {
+          key: k,
+          label,
+          color: custom.color || (linkedRole ? TEAM_COLORS[linkedRole.team] : '#b88428'),
+          iconKey: custom.iconKey || linkedRole?.iconKey || 'feather',
+          roleId: custom.roleId || undefined,
+          roleName: linkedRole ? linkedRole.name : 'Custom',
+          teamOrder: 8,
+          maxCopies: 0,
+          isCustom: true,
+        };
+        byKey.set(k, entry);
+        customEntries.push(entry);
+      }
+    }
+    return [...entries, ...customEntries];
+  }, [isStoryteller, isSpectator, players, state.script.roles, state.customWanderers, quickCustomReminders]);
+
+  const findReminderHolders = (roleId: string | undefined, label: string) => {
+    if (!roleId) return [];
+    const targetLower = label.trim().toLowerCase();
+    const out: { seatId: string; seatName: string; remId: string }[] = [];
+    for (const pl of players) {
+      const list = isStoryteller ? pl.reminders || [] : playerReminders?.[pl.id] || [];
+      for (const rem of list) {
+        if (rem.roleId === roleId && rem.label.trim().toLowerCase() === targetLower) {
+          out.push({ seatId: pl.id, seatName: pl.name, remId: rem.id });
+        }
+      }
+    }
+    return out;
+  };
   const pendingDragRef = useRef<{
     sourceId: string;
     sourceIdx: number;
@@ -505,20 +923,28 @@ export const TownCircle: React.FC<Props> = ({
   // Because reminder tokens now cluster inward into the circle, player pods can sit closer and larger while scaling with screen size.
   const maxSize = count <= 6 ? 1840 : count <= 10 ? 1920 : count <= 14 ? 2000 : 2080;
   const scale = Math.max(0.76, Math.min(2.85, circleSize / 680));
-  const tokenOrbitPct = count <= 8 ? 24 : count <= 12 ? 26.5 : count <= 15 ? 28.5 : 30;
-  const podOrbitPct = count <= 8 ? 43.5 : count <= 12 ? 45 : count <= 15 ? 46.5 : 47.5;
-  const baseTokenDiameter = count <= 8 ? 77 : count <= 12 ? 66 : count <= 15 ? 58 : 48;
-  const tokenDiameter = Math.round(baseTokenDiameter * scale);
-  const ringMidPct = (tokenOrbitPct + podOrbitPct) / 2;
+  const tokenOrbitPct = count <= 8 ? 26.5 : count <= 12 ? 29 : count <= 15 ? 31 : 32.5;
+  const podOrbitPct = count <= 8 ? 44.5 : count <= 12 ? 46 : count <= 15 ? 47.5 : 48.5;
 
   // Pure circular video medallions with internal name bar: zero external box corners,
   // so adjacent pods pack cleanly right up to chord distance with maximum video diameter.
   const podOrbitRadius = circleSize * (podOrbitPct / 100);
   const tokenOrbitRadius = circleSize * (tokenOrbitPct / 100);
   const adjacentChord = count > 1 ? 2 * podOrbitRadius * Math.sin(Math.PI / count) : circleSize;
+  const tokenAdjacentChord = count > 1 ? 2 * tokenOrbitRadius * Math.sin(Math.PI / count) : circleSize;
   const radialGap = podOrbitRadius - tokenOrbitRadius;
+
+  // Size character tokens as large as the ring allows while keeping just a few pixels (~4px)
+  // between adjacent painted token rims (never touching).
+  const targetTokenDiameter = Math.round(
+    (count <= 8 ? 128 : count <= 12 ? 112 : count <= 15 ? 98 : 80) * scale
+  );
+  const maxTokenByChord = Math.max(40, Math.floor(tokenAdjacentChord - 4));
+  const tokenDiameter = Math.min(targetTokenDiameter, maxTokenByChord);
+  const ringMidPct = (tokenOrbitPct + podOrbitPct) / 2;
+
   const maxByChord = Math.floor(adjacentChord - 6);
-  const maxByRadial = Math.floor((radialGap - tokenDiameter / 2 - 8) * 2);
+  const maxByRadial = Math.floor((radialGap - tokenDiameter / 2 - 6) * 2);
   const maxPortraitFit = Math.max(44, Math.floor(Math.min(maxByChord, maxByRadial)));
 
   const targetAvatarSize = Math.round((count <= 8 ? 144 : count <= 12 ? 128 : count <= 15 ? 124 : 104) * scale);
@@ -593,7 +1019,7 @@ export const TownCircle: React.FC<Props> = ({
   const sweepProgress = isSweepMode ? liveProgress : 0;
   const tokenInnerEdgePct = tokenOrbitPct - (tokenDiameter / (2 * Math.max(circleSize, 1))) * 100;
   // Size the pointer stage so the longest tip (y=-90 in -100..100 SVG) clears the inner edge of role tokens.
-  const pointerStagePct = Math.max(28, Math.min(48, ((tokenInnerEdgePct - 1.5) * 2) / 0.9));
+  const pointerStagePct = Math.max(20, Math.min(48, ((tokenInnerEdgePct - 3.6) * 2) / 0.9));
   const nextSeatIdx =
     voteStatus === 'running' && nomineeIdx >= 0 && count > 0 && countedSeats < count
       ? (nomineeIdx + countedSeats + 1) % count
@@ -1009,7 +1435,11 @@ export const TownCircle: React.FC<Props> = ({
           transition: 'top 0.4s var(--ease-spring), transform 0.4s var(--ease-spring), box-shadow 0.4s ease, background 0.4s ease, border-color 0.4s ease, color 0.4s ease',
         }}
       >
-        {state.phase === 'night' ? `Night ${state.dayNumber}` : `Day ${state.dayNumber}`}
+        {state.phase === 'night'
+          ? `Night ${state.dayNumber}`
+          : state.dayNumber === 0
+            ? 'Pregame'
+            : `Day ${state.dayNumber}`}
       </div>
 
       {/* Center Table Details: script name & living count, anchored cleanly below Day/Night pill and fades out during nominations */}
@@ -1108,6 +1538,67 @@ export const TownCircle: React.FC<Props> = ({
             ? `${players.filter((p) => !p.isEmpty).length}/${players.length} seated`
             : `${players.length} seated`}
         </div>
+        {(() => {
+          const baseCounts = computeBaseTeamCounts(players, roleMap, state.script.distributions);
+          if (!baseCounts) return null;
+          return (
+            <div style={{ marginTop: '0.26rem', pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}>
+              {showBaseCounts ? (
+                <button
+                  type="button"
+                  data-testid="base-counts-pill"
+                  onClick={onToggleBaseCounts}
+                  title="Base character counts (press T to toggle)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.38rem',
+                    padding: '0.14rem 0.56rem',
+                    borderRadius: '999px',
+                    background: 'rgba(18, 13, 10, 0.88)',
+                    border: '1px solid var(--border-brass)',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.65)',
+                  }}
+                >
+                  <span style={{ color: TEAM_COLORS.citizen }}>{baseCounts.citizen}C</span>
+                  <span style={{ color: 'var(--text-muted)' }}>·</span>
+                  <span style={{ color: TEAM_COLORS.stranger }}>{baseCounts.stranger}S</span>
+                  <span style={{ color: 'var(--text-muted)' }}>·</span>
+                  <span style={{ color: TEAM_COLORS.accomplice }}>{baseCounts.accomplice}A</span>
+                  <span style={{ color: 'var(--text-muted)' }}>·</span>
+                  <span style={{ color: TEAM_COLORS.fiend }}>{baseCounts.fiend}F</span>
+                  {baseCounts.wanderer > 0 && (
+                    <>
+                      <span style={{ color: 'var(--text-muted)' }}>·</span>
+                      <span style={{ color: TEAM_COLORS.wanderer }}>+{baseCounts.wanderer}W</span>
+                    </>
+                  )}
+                </button>
+              ) : onToggleBaseCounts ? (
+                <button
+                  type="button"
+                  data-testid="base-counts-toggle"
+                  onClick={onToggleBaseCounts}
+                  title="Show base character counts (shortcut: T)"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '0.05rem 0.35rem',
+                    fontSize: '0.66rem',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    opacity: 0.75,
+                  }}
+                >
+                  Counts (T)
+                </button>
+              ) : null}
+            </div>
+          );
+        })()}
         {count === 0 && (
           <div
             style={{
@@ -1187,6 +1678,7 @@ export const TownCircle: React.FC<Props> = ({
         players={players}
         podOrbitPct={podOrbitPct}
         style={whisperTrailStyle}
+        displayMode={whisperTrailDisplayMode}
       />
 
       {/* Player Seats: Inner Role Token + Separate Outer Identity Pod */}
@@ -1216,10 +1708,33 @@ export const TownCircle: React.FC<Props> = ({
           actualRole &&
           (actualRole.team === 'wanderer' || (defaultRoleAlign && explicitAlignment !== defaultRoleAlign))
         );
-        const guess = !showGrim && !seatRevealed && !actualRole ? playerGuesses[p.id] : undefined;
+        const selfOverride =
+          !showGrim && !seatRevealed && p.id === youId ? playerGuesses[p.id] : undefined;
+        const guess =
+          selfOverride || (!showGrim && !seatRevealed && !actualRole ? playerGuesses[p.id] : undefined);
         const guessedRole = guess?.roleId ? roleMap.get(guess.roleId) : undefined;
-        const displayRole = actualRole || guessedRole;
-        const isGuess = !actualRole && (!!guessedRole || !!guess?.alignment);
+        const displayRole = selfOverride?.roleId ? guessedRole || actualRole : actualRole || guessedRole;
+        const isGuess = Boolean(
+          selfOverride?.roleId || selfOverride?.alignment || (!actualRole && (!!guessedRole || !!guess?.alignment))
+        );
+        const guessedRoleDefaultAlign: 'good' | 'evil' | undefined =
+          guessedRole?.team === 'accomplice' || guessedRole?.team === 'fiend'
+            ? 'evil'
+            : guessedRole?.team === 'citizen' || guessedRole?.team === 'stranger'
+              ? 'good'
+              : undefined;
+        const effectiveAlignmentOverride: 'good' | 'evil' | undefined = actualRole
+          ? explicitAlignment
+          : guess?.alignment;
+        const showAlignmentPill = Boolean(
+          (isAlignmentFlipped && explicitAlignment) ||
+            (!actualRole &&
+              guessedRole &&
+              guess?.alignment &&
+              (guessedRole.team === 'wanderer' ||
+                (guessedRoleDefaultAlign && guess.alignment !== guessedRoleDefaultAlign)))
+        );
+        const pillAlignment = actualRole ? explicitAlignment : guess?.alignment;
 
         const isYou = p.id === youId;
         const selected = p.id === selectedPlayerId;
@@ -1227,7 +1742,8 @@ export const TownCircle: React.FC<Props> = ({
         const isCounted = !!activeNomination?.counted?.[p.id];
         const isNextUp = nextSeatIdx === idx;
         const handUp = !!p.handRaised || voted;
-        const customWax = getWaxSealPalette(p.waxSealColor);
+        const isUniformVoteHand = Boolean(handUp && (activeNomination || voted));
+        const customWax = isUniformVoteHand ? null : getWaxSealPalette(p.waxSealColor);
         const isNominee = !!activeNomination && activeNomination.nomineeId === p.id;
         const isNominator = !!activeNomination && activeNomination.nominatorId === p.id;
         const isPickAnchor = !!nominationPick && nominationPick.anchorId === p.id;
@@ -1236,6 +1752,13 @@ export const TownCircle: React.FC<Props> = ({
         const isDropTarget =
           dragState?.target?.kind === 'swap' && dragState.target.targetId === p.id;
         const seatPointerHandlers = makeSeatPointerHandlers(p.id, idx);
+        const isActiveChatPeer = Boolean(!p.isEmpty && !isYou && activeChatPeerIds?.has(p.id));
+        const isBlankCanvasHidden = Boolean(
+          revealClickMode && isStoryteller && !p.isEmpty && !p.roleRevealed && !state.grimRevealed
+        );
+        const isBlankCanvasRevealed = Boolean(
+          revealClickMode && isStoryteller && !p.isEmpty && (p.roleRevealed || state.grimRevealed)
+        );
 
         // Distinct Blue (Good) vs Red (Evil) outer halo when a player has marked an alignment guess without a specific role
         const alignmentRing =
@@ -1245,8 +1768,9 @@ export const TownCircle: React.FC<Props> = ({
               ? '#b8252d'
               : null;
 
-        const isFollowed =
-          isSpectator && Boolean(canSeeGrim && followedPlayerId && p.id === followedPlayerId);
+        const isFollowed = Boolean(
+          (isStoryteller || (isSpectator && canSeeGrim)) && followedPlayerId && p.id === followedPlayerId
+        );
 
         const tokenOuterRing = isDropTarget
           ? '#f0cb75'
@@ -1255,42 +1779,71 @@ export const TownCircle: React.FC<Props> = ({
             : isSweepMode && isCounted && voted
               ? '#8db582'
               : isNominee || (isPickAnchor && nominationPick?.anchorRole === 'nominee')
-                ? '#e04f4a'
+                ? '#f2b94b'
                 : isNominator || (isPickAnchor && nominationPick?.anchorRole === 'nominator')
                   ? '#d4aa5a'
                   : isPickTarget
                     ? 'rgba(212, 170, 90, 0.72)'
                     : handUp
-                      ? (customWax ? customWax.ring : '#d94c46')
-                      : isFollowed
-                        ? '#f3d89c'
-                        : selected
-                          ? '#d4aa5a'
-                          : alignmentRing
-                            ? alignmentRing
-                            : isYou
-                              ? 'rgba(196, 152, 82, 0.8)'
-                              : 'transparent';
+                      ? (customWax ? customWax.ring : '#e03e36')
+                      : isBlankCanvasRevealed
+                        ? '#e6c278'
+                        : isBlankCanvasHidden
+                          ? 'rgba(180, 165, 145, 0.35)'
+                          : isActiveChatPeer
+                            ? '#4fd1c5'
+                        : isFollowed
+                          ? '#f3d89c'
+                          : selected
+                            ? '#d4aa5a'
+                            : alignmentRing
+                              ? alignmentRing
+                              : isYou
+                                ? 'rgba(196, 152, 82, 0.8)'
+                                : 'transparent';
 
         return (
           <React.Fragment key={p.id}>
             {/* 1. INNER CIRCLE: Role Token + Shroud + Wax Vote Seal + Reminders (always layered above player pods) */}
             <div
               className="wt-seat"
+              onMouseLeave={() => {
+                scheduleReminderLeave(p.id);
+              }}
               style={{
                 position: 'absolute',
                 left: `${tokenX}%`,
                 top: `${tokenY}%`,
                 transform: 'translate(-50%, -50%)',
                 animationDelay: `${idx * 35}ms`,
-                zIndex: selected ? 24 : 20,
+                zIndex:
+                  openReminderFanSeatId === p.id
+                    ? 45
+                    : hoveredReminderSeatId === p.id
+                      ? 40
+                      : selected
+                        ? 38
+                        : p.roleRevealed && !state.grimRevealed
+                          ? 37
+                          : isBlankCanvasHidden
+                            ? 34
+                            : 35,
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 gap: '0.18rem',
               }}
             >
-              <div style={{ position: 'relative', display: 'inline-flex' }}>
+              <div
+                style={{ position: 'relative', display: 'inline-flex' }}
+                onMouseEnter={() => {
+                  if (canQuickEditReminders && !p.isEmpty) {
+                    cancelReminderDwellTimer();
+                    cancelReminderLeaveTimer();
+                    setHoveredReminderSeatId(p.id);
+                  }
+                }}
+              >
               <RoleTooltip
                 role={displayRole}
                 subtitle={isGuess ? 'Your speculative guess' : undefined}
@@ -1299,6 +1852,8 @@ export const TownCircle: React.FC<Props> = ({
                 <button
                   data-testid="role-token"
                   data-seat-index={idx}
+                  data-reveal-hidden={isBlankCanvasHidden ? 'true' : 'false'}
+                  data-role-revealed={p.roleRevealed || state.grimRevealed ? 'true' : 'false'}
                   className={`wt-seat-btn ${voted ? 'is-voted' : ''}`}
                   onClick={() => handleSeatClick(p)}
                   {...seatPointerHandlers}
@@ -1307,7 +1862,7 @@ export const TownCircle: React.FC<Props> = ({
                     background: 'transparent',
                     border: `2px solid ${tokenOuterRing}`,
                     borderRadius: '999px',
-                    padding: '2px',
+                    padding: '0px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -1323,14 +1878,16 @@ export const TownCircle: React.FC<Props> = ({
                         : isSweepMode && isCounted && voted
                           ? '0 0 18px rgba(141, 181, 130, 0.8), 0 4px 14px rgba(0, 0, 0, 0.7)'
                           : isNominee
-                            ? '0 0 20px rgba(224, 79, 74, 0.85), 0 0 8px rgba(243, 216, 156, 0.5)'
+                            ? '0 0 22px rgba(242, 185, 75, 0.9), 0 0 0 2px rgba(255, 232, 168, 0.75)'
                             : handUp
-                              ? `0 0 18px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.72)'}, 0 4px 14px rgba(0, 0, 0, 0.7)`
-                              : isFollowed
-                                ? '0 0 18px rgba(243, 216, 156, 0.75), 0 4px 14px rgba(0, 0, 0, 0.7)'
-                                : selected
-                                  ? '0 0 14px rgba(212, 170, 90, 0.55)'
-                                  : alignmentRing
+                              ? `0 0 22px ${customWax ? customWax.glow : 'rgba(224, 62, 54, 0.85)'}, 0 4px 14px rgba(0, 0, 0, 0.75)`
+                              : isActiveChatPeer
+                                ? '0 0 18px rgba(79, 209, 197, 0.85), 0 0 0 2px rgba(79, 209, 197, 0.88)'
+                                : isFollowed
+                                  ? '0 0 18px rgba(243, 216, 156, 0.75), 0 4px 14px rgba(0, 0, 0, 0.7)'
+                                  : selected
+                                    ? '0 0 14px rgba(212, 170, 90, 0.55)'
+                                    : alignmentRing
                                     ? `0 0 12px ${alignmentRing}77`
                                     : hearthShadowMode
                                       ? HEARTH_SHADOW_THEMES[activeGameSlot].tokenRing
@@ -1343,7 +1900,11 @@ export const TownCircle: React.FC<Props> = ({
                           ? `${p.name} (following) - click to stop following`
                           : `${p.name} - click to follow into voice rooms`
                         : p.name
-                      : displayRole
+                      : revealClickMode && isStoryteller && !p.isEmpty
+                        ? p.roleRevealed || state.grimRevealed
+                          ? `${p.name}: click to hide role from table`
+                          : `${p.name}: click to reveal role to table`
+                        : displayRole
                         ? canDragSeats
                           ? `${p.name}: click to inspect, drag to move or swap`
                           : undefined
@@ -1361,8 +1922,13 @@ export const TownCircle: React.FC<Props> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      opacity: p.isDead ? 0.78 : 1,
-                      filter: p.isDead ? 'saturate(0.48) brightness(0.88)' : 'none',
+                      opacity: isBlankCanvasHidden ? 0.45 : p.isDead ? 0.68 : 1,
+                      filter: isBlankCanvasHidden
+                        ? 'grayscale(1) brightness(0.58) contrast(0.95)'
+                        : p.isDead
+                          ? 'grayscale(0.72) brightness(0.78) contrast(1.06)'
+                          : 'none',
+                      transition: 'opacity 0.2s ease, filter 0.2s ease',
                     }}
                   >
                     <RoleIcon
@@ -1370,7 +1936,7 @@ export const TownCircle: React.FC<Props> = ({
                       diameter={tokenDiameter}
                       showName={!!displayRole}
                       isGuess={isGuess}
-                      alignmentOverride={actualRole ? explicitAlignment : undefined}
+                      alignmentOverride={effectiveAlignmentOverride}
                     />
                   </div>
 
@@ -1439,8 +2005,8 @@ export const TownCircle: React.FC<Props> = ({
                     );
                   })()}
 
-                  {/* Alignment pill when a role's alignment is flipped or Wanderer alignment is visible */}
-                  {isAlignmentFlipped && explicitAlignment && (
+                  {/* Alignment pill when a role's alignment (real or guessed) is flipped or Wanderer alignment is visible */}
+                  {showAlignmentPill && pillAlignment && (
                     <span
                       data-testid="token-attr"
                       data-attr-kind="alignment"
@@ -1456,16 +2022,16 @@ export const TownCircle: React.FC<Props> = ({
                         textTransform: 'uppercase',
                         padding: '1px 5px',
                         borderRadius: '999px',
-                        background: explicitAlignment === 'good' ? '#1c5385' : '#961920',
+                        background: pillAlignment === 'good' ? '#1c5385' : '#961920',
                         color: '#f5ebd8',
                         border: '1px solid rgba(255,245,228,0.45)',
                         boxShadow: '0 2px 5px rgba(0, 0, 0, 0.65)',
                         pointerEvents: 'none',
                         zIndex: 8,
                       }}
-                      title={`Alignment: ${explicitAlignment === 'good' ? 'Good' : 'Evil'}`}
+                      title={`Alignment: ${pillAlignment === 'good' ? 'Good' : 'Evil'}`}
                     >
-                      {explicitAlignment}
+                      {pillAlignment}
                     </span>
                   )}
 
@@ -1517,7 +2083,7 @@ export const TownCircle: React.FC<Props> = ({
                   )}
 
                   {/* Storyteller indicator showing this token is currently revealed to all players */}
-                  {isStoryteller && p.roleRevealed && !state.grimRevealed && (
+                  {canSeeGrim && p.roleRevealed && !state.grimRevealed && (
                     <div
                       data-testid="token-attr"
                       data-attr-kind="revealed"
@@ -1534,7 +2100,7 @@ export const TownCircle: React.FC<Props> = ({
                         display: 'grid',
                         placeItems: 'center',
                         boxShadow: '0 2px 5px rgba(0,0,0,0.65)',
-                        zIndex: 8,
+                        zIndex: 14,
                       }}
                       title="Token revealed to all players"
                     >
@@ -1549,6 +2115,64 @@ export const TownCircle: React.FC<Props> = ({
                     </span>
                   )}
 
+                  {/* Distinct gold Nominee badge so the nominee never blends in with red voting hands */}
+                  {isNominee && (
+                    <span
+                      data-testid="token-attr"
+                      data-attr-kind="nominee"
+                      className="display-title"
+                      style={{
+                        position: 'absolute',
+                        bottom: -10,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background: 'linear-gradient(180deg, #c98f24, #84580d)',
+                        border: '1px solid #ffe7a8',
+                        color: '#fff8e6',
+                        fontSize: '7.5px',
+                        fontWeight: 800,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 0 10px rgba(242, 185, 75, 0.75), 0 2px 6px rgba(0, 0, 0, 0.8)',
+                        pointerEvents: 'none',
+                        zIndex: 11,
+                      }}
+                    >
+                      Nominee
+                    </span>
+                  )}
+
+                  {/* Grim-only death day/night badge (e.g. D2, N3) for Storyteller & Grim-approved spectators */}
+                  {canSeeGrim && p.isDead && p.diedPhase && (
+                    <span
+                      data-testid="death-day-badge"
+                      className="display-title"
+                      title={`Died ${p.diedPhase === 'night' ? 'Night' : 'Day'} ${p.diedDay ?? 0}`}
+                      style={{
+                        position: 'absolute',
+                        bottom: -4,
+                        left: -4,
+                        padding: '1px 5px',
+                        borderRadius: '999px',
+                        background: p.diedPhase === 'night' ? 'rgba(20, 26, 42, 0.96)' : 'rgba(42, 29, 18, 0.96)',
+                        border: `1px solid ${p.diedPhase === 'night' ? '#8ea8d8' : '#d4aa5a'}`,
+                        color: p.diedPhase === 'night' ? '#dbe8ff' : '#f7e4bc',
+                        fontSize: '8.5px',
+                        fontWeight: 800,
+                        letterSpacing: '0.04em',
+                        lineHeight: 1.25,
+                        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.85)',
+                        pointerEvents: 'none',
+                        zIndex: 10,
+                      }}
+                    >
+                      {p.diedPhase === 'night' ? 'N' : 'D'}{p.diedDay ?? 0}
+                    </span>
+                  )}
+
                   {/* Stamped wax seal for raised hand / active vote / counted vote */}
                   {handUp && (
                     <div
@@ -1557,32 +2181,32 @@ export const TownCircle: React.FC<Props> = ({
                       className="wt-hand-badge wt-wax-seal"
                       style={{
                         position: 'absolute',
-                        top: -7,
-                        right: -7,
-                        width: 26,
-                        height: 26,
+                        top: -8,
+                        right: -8,
+                        width: 30,
+                        height: 30,
                         borderRadius: '999px',
                         background:
                           isSweepMode && isCounted && voted
                             ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
                             : customWax
                               ? customWax.background
-                              : undefined,
-                        border: `1.5px solid ${isSweepMode && isCounted && voted
+                              : 'radial-gradient(circle at 35% 30%, #e8453c, #9a1418)',
+                        border: `2px solid ${isSweepMode && isCounted && voted
                             ? '#d8f0cf'
                             : customWax
                               ? customWax.border
-                              : '#f3d89c'
+                              : '#ffe6d6'
                           }`,
-                        boxShadow: `0 0 12px ${isSweepMode && isCounted && voted
-                            ? 'rgba(141, 181, 130, 0.85)'
+                        boxShadow: `0 0 16px ${isSweepMode && isCounted && voted
+                            ? 'rgba(141, 181, 130, 0.88)'
                             : customWax
                               ? customWax.glow
-                              : 'rgba(217, 76, 70, 0.85)'
-                          }, 0 3px 8px rgba(0, 0, 0, 0.7)`,
+                              : 'rgba(224, 62, 54, 0.92)'
+                          }, 0 3px 10px rgba(0, 0, 0, 0.78)`,
                         display: 'grid',
                         placeItems: 'center',
-                        zIndex: 9,
+                        zIndex: 11,
                       }}
                       title={
                         isSweepMode
@@ -1595,17 +2219,24 @@ export const TownCircle: React.FC<Props> = ({
                       }
                     >
                       {isSweepMode && isCounted && voted ? (
-                        <Check size={13} strokeWidth={2.8} color="#f5fff2" />
+                        <Check size={15} strokeWidth={3} color="#f5fff2" />
                       ) : (
-                        <Hand size={13} strokeWidth={2.5} color="#fff4df" />
+                        <Hand size={15} strokeWidth={2.6} color="#fff6e6" />
                       )}
                     </div>
                   )}
 
-                  {/* Dead vote indicator (red with skull when available, black when spent) */}
+                  {/* Dead vote indicator (red with skull when available, black when spent; ST clicks to toggle) */}
                   {p.isDead && (
                     <span data-testid="token-attr" data-attr-kind="dead-vote" style={{ display: 'contents' }}>
-                      <DeadVoteBadge hasGhostVote={p.hasGhostVote} />
+                      <DeadVoteBadge
+                        hasGhostVote={p.hasGhostVote}
+                        onClick={
+                          isStoryteller && onToggleGhostVote
+                            ? () => onToggleGhostVote(p.id)
+                            : undefined
+                        }
+                      />
                     </span>
                   )}
 
@@ -1778,19 +2409,70 @@ export const TownCircle: React.FC<Props> = ({
                   </div>
                 );
               })()}
+              {/* Storyteller hover-only Quick Kill / Revive axe button (lower-left of role token) */}
+              {isStoryteller && !p.isEmpty && !revealClickMode && !dragState && onToggleDead && (
+                <button
+                  type="button"
+                  className="wt-pod-hover-action"
+                  data-testid="token-quick-kill-btn"
+                  aria-label={
+                    p.isDead
+                      ? `Revive ${actualRole?.name || p.name}`
+                      : `Kill ${actualRole?.name || p.name}`
+                  }
+                  title={
+                    p.isDead
+                      ? `Revive ${actualRole?.name || p.name}`
+                      : `Kill ${actualRole?.name || p.name}`
+                  }
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                    onToggleDead(p.id);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    bottom: -4,
+                    left: -4,
+                    width: 24,
+                    height: 24,
+                    borderRadius: '999px',
+                    padding: 0,
+                    display: 'grid',
+                    placeItems: 'center',
+                    background: p.isDead
+                      ? 'linear-gradient(180deg, #3c7a52, #234d33)'
+                      : 'linear-gradient(180deg, #b82929, #781515)',
+                    border: `1.5px solid ${p.isDead ? '#b4e6bc' : '#f7c5be'}`,
+                    color: '#fff6f2',
+                    boxShadow: p.isDead
+                      ? '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(110, 188, 134, 0.45)'
+                      : '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(217, 54, 50, 0.55)',
+                    cursor: 'pointer',
+                    zIndex: 15,
+                  }}
+                >
+                  <Axe size={12} strokeWidth={2.4} />
+                </button>
+              )}
               </div>
 
-              {/* Visual Reminder Tokens (clustered inward along the seat's radius into the circle) */}
+              {/* Visual Reminder Tokens + Ghost "+" Fan-Out Quick-Add (clustered inward along seat radius) */}
               {(() => {
                 const visibleReminders = showGrim
                   ? p.reminders || []
                   : playerReminders?.[p.id] || [];
-                if (visibleReminders.length === 0) return null;
-                const remDiscSize = Math.round((count <= 10 ? 24 : 22) * Math.max(0.92, Math.min(2.4, scale)));
+                const canDwellInZone = Boolean(canQuickEditReminders && !p.isEmpty && !dragState);
+                const showGhostAdd = Boolean(
+                  canDwellInZone &&
+                    (hoveredReminderSeatId === p.id || openReminderFanSeatId === p.id)
+                );
+                if (visibleReminders.length === 0 && !canDwellInZone) return null;
+                const remDiscSize = Math.round((count <= 10 ? 34 : 30) * Math.max(0.92, Math.min(2.1, scale)));
                 const hasPerceivedPill = Boolean(
                   showGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
                 );
-                // Top-arc seats point inward straight down where the "Sees:" pill sits; give a little extra clearance there.
                 const extraClearance = hasPerceivedPill && sin < -0.5 ? 11 : 0;
                 const offsets = computeReminderClusterOffsets(
                   visibleReminders.length,
@@ -1803,34 +2485,487 @@ export const TownCircle: React.FC<Props> = ({
                 const inY = -sin;
                 const tanX = -sin;
                 const tanY = cos;
+                const maxPlacedD = offsets.reduce((m, pt) => Math.max(m, pt.d), 0);
+                const ghostD =
+                  visibleReminders.length > 0
+                    ? maxPlacedD + remDiscSize + 22
+                    : tokenDiameter / 2 + remDiscSize / 2 + 22 + extraClearance;
+                const ghostDx = inX * ghostD;
+                const ghostDy = inY * ghostD;
+                const fanOpen = showGhostAdd && openReminderFanSeatId === p.id;
+
                 return (
                   <>
+                    {/* Passive inner reminder-zone dwell sensor: lingering here reveals the ghost "+" without hovering the main token */}
+                    {canDwellInZone && !showGhostAdd && (
+                      <div
+                        aria-hidden="true"
+                        data-testid="reminder-dwell-zone"
+                        data-seat-index={idx}
+                        onMouseEnter={() => scheduleReminderDwell(p.id)}
+                        onMouseLeave={() => cancelReminderDwellTimer()}
+                        style={{
+                          position: 'absolute',
+                          left: `calc(50% + ${ghostDx.toFixed(1)}px)`,
+                          top: `calc(50% + ${ghostDy.toFixed(1)}px)`,
+                          transform: 'translate(-50%, -50%)',
+                          width: remDiscSize + 36,
+                          height: remDiscSize + 36,
+                          borderRadius: '999px',
+                          pointerEvents: 'auto',
+                          zIndex: 1,
+                        }}
+                      />
+                    )}
+
+                    {/* Invisible hover bridge inward so moving from token -> placed tokens -> ghost "+" -> fan never drops hover */}
+                    {showGhostAdd && (
+                      <div
+                        aria-hidden="true"
+                        onMouseEnter={() => cancelReminderLeaveTimer()}
+                        style={{
+                          position: 'absolute',
+                          left: '50%',
+                          top: '50%',
+                          width: `${Math.max(130, ghostD + 85)}px`,
+                          height: '96px',
+                          transformOrigin: '0 50%',
+                          transform: `translate(0, -50%) rotate(${((angle * 180) / Math.PI) + 180}deg)`,
+                          pointerEvents: 'auto',
+                          zIndex: 1,
+                        }}
+                      />
+                    )}
+
                     {visibleReminders.map((rem, rIdx) => {
-                      const pt = offsets[rIdx] || { d: tokenDiameter / 2 + remDiscSize / 2 + 5, t: 0 };
+                      const pt = offsets[rIdx] || { d: tokenDiameter / 2 + remDiscSize / 2 + 8, t: 0 };
                       const dx = inX * pt.d + tanX * pt.t;
                       const dy = inY * pt.d + tanY * pt.t;
+                      const isEditableCustom = Boolean(onQuickEditReminder && (rem.isCustom || !rem.roleId));
                       return (
                         <div
                           key={rem.id}
+                          className="wt-rem-hover"
+                          data-testid="grim-reminder-token"
+                          data-seat-index={idx}
+                          data-reminder-label={rem.label}
+                          onMouseEnter={() => {
+                            if (canQuickEditReminders && !p.isEmpty) {
+                              cancelReminderDwellTimer();
+                              cancelReminderLeaveTimer();
+                              setHoveredReminderSeatId(p.id);
+                            }
+                          }}
                           style={{
                             position: 'absolute',
                             left: `calc(50% + ${dx.toFixed(1)}px)`,
                             top: `calc(50% + ${dy.toFixed(1)}px)`,
                             transform: 'translate(-50%, -50%)',
-                            zIndex: 12,
+                            zIndex: 14,
                             pointerEvents: 'auto',
                           }}
                         >
-                          <ReminderTokenBadge
-                            token={rem}
-                            role={rem.roleId ? roleMap.get(rem.roleId) : undefined}
-                            variant="circle"
-                            size={remDiscSize}
-                            isPrivateNote={!canSeeGrim}
-                          />
+                          <div style={{ position: 'relative', display: 'inline-flex' }}>
+                            <ReminderTokenBadge
+                              token={rem}
+                              role={rem.roleId ? roleMap.get(rem.roleId) : undefined}
+                              variant="circle"
+                              size={remDiscSize}
+                              showLabel
+                              isPrivateNote={!canSeeGrim}
+                              onRemove={
+                                canQuickEditReminders && onQuickRemoveReminder
+                                  ? () => onQuickRemoveReminder(p.id, rem.id)
+                                  : undefined
+                              }
+                            />
+                            {canQuickEditReminders && isEditableCustom && (
+                              <button
+                                type="button"
+                                className="wt-rem-hover-action"
+                                data-testid="grim-reminder-edit"
+                                aria-label={`Edit ${rem.label}`}
+                                title={`Edit "${rem.label}"`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReminderModalState({
+                                    mode: 'edit',
+                                    seatId: p.id,
+                                    reminderId: rem.id,
+                                    draft: rem.label,
+                                  });
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  top: -5,
+                                  left: -5,
+                                  width: 16,
+                                  height: 16,
+                                  borderRadius: '999px',
+                                  border: '1px solid rgba(255, 238, 212, 0.85)',
+                                  background: '#6e5224',
+                                  color: '#fff6e6',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  zIndex: 18,
+                                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.75)',
+                                }}
+                              >
+                                <Pencil size={9} strokeWidth={2.6} />
+                              </button>
+                            )}
+                            {canQuickEditReminders && onQuickRemoveReminder && (
+                              <button
+                                type="button"
+                                className="wt-rem-hover-action"
+                                data-testid="grim-reminder-remove"
+                                aria-label={`Remove ${rem.label}`}
+                                title={`Remove ${rem.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onQuickRemoveReminder(p.id, rem.id);
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  top: -5,
+                                  right: -5,
+                                  width: 16,
+                                  height: 16,
+                                  borderRadius: '999px',
+                                  border: '1px solid rgba(255, 238, 212, 0.85)',
+                                  background: '#9e2626',
+                                  color: '#fff6e6',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  zIndex: 18,
+                                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.75)',
+                                }}
+                              >
+                                <X size={10} strokeWidth={2.8} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
+
+                    {/* Ghost "+" Reminder Token */}
+                    {showGhostAdd && (
+                      <button
+                        type="button"
+                        className="wt-centered-pop"
+                        data-testid="ghost-reminder-add"
+                        data-seat-index={idx}
+                        aria-label={`Quick-add reminder to ${p.name}`}
+                        title={`Hover or click to quick-add a reminder token to ${p.name}`}
+                        onMouseEnter={() => {
+                          cancelReminderLeaveTimer();
+                          setHoveredReminderSeatId(p.id);
+                          setOpenReminderFanSeatId(p.id);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenReminderFanSeatId((prev) => (prev === p.id ? null : p.id));
+                        }}
+                        style={{
+                          position: 'absolute',
+                          left: `calc(50% + ${ghostDx.toFixed(1)}px)`,
+                          top: `calc(50% + ${ghostDy.toFixed(1)}px)`,
+                          transform: 'translate(-50%, -50%)',
+                          width: remDiscSize,
+                          height: remDiscSize,
+                          borderRadius: '999px',
+                          border: fanOpen
+                            ? '1.5px solid #f5d284'
+                            : '1.5px dashed rgba(243, 216, 156, 0.72)',
+                          background: fanOpen
+                            ? 'rgba(196, 152, 82, 0.34)'
+                            : 'rgba(22, 16, 12, 0.68)',
+                          color: '#f5dfa4',
+                          display: 'grid',
+                          placeItems: 'center',
+                          padding: 0,
+                          cursor: 'pointer',
+                          zIndex: 28,
+                          pointerEvents: 'auto',
+                          boxShadow: fanOpen
+                            ? '0 0 14px rgba(212, 170, 90, 0.5)'
+                            : '0 2px 8px rgba(0, 0, 0, 0.6)',
+                          transition: 'all 0.16s ease',
+                        }}
+                      >
+                        <Plus size={16} strokeWidth={2.5} />
+                      </button>
+                    )}
+
+                    {/* Radial Fan Quick-Add Menu */}
+                    {fanOpen && (() => {
+                      const fanItems: Array<{
+                        key: string;
+                        label: string;
+                        color: string;
+                        iconKey: string;
+                        roleId?: string;
+                        roleName?: string;
+                        maxCopies: number;
+                        isCustom?: boolean;
+                        isCustomNew?: boolean;
+                      }> = [
+                        ...quickReminderPool,
+                        {
+                          key: '__custom_new__',
+                          label: 'Custom...',
+                          color: '#5e554d',
+                          iconKey: 'feather',
+                          maxCopies: 0,
+                          isCustomNew: true,
+                        },
+                      ];
+                      // Full-circle radial layout (1, 2, or 3 staggered concentric rings depending on count)
+                      // so all script/in-play reminders stay visible with generous spacing and role labels.
+                      const totalFan = fanItems.length;
+                      const ringCounts: number[] =
+                        totalFan <= 12
+                          ? [totalFan]
+                          : totalFan <= 26
+                            ? [Math.min(10, Math.ceil(totalFan * 0.42)), totalFan - Math.min(10, Math.ceil(totalFan * 0.42))]
+                            : [8, 14, totalFan - 22];
+                      const ringRadii: number[] = [];
+                      ringCounts.forEach((rc, rIdx) => {
+                        const prevR = rIdx > 0 ? ringRadii[rIdx - 1] : 0;
+                        const minR = rIdx === 0 ? (ringCounts.length === 1 ? 76 : 80) : prevR + 66;
+                        ringRadii.push(Math.max(minR, Math.ceil((rc * 64) / (2 * Math.PI))));
+                      });
+                      const outerRadius = ringRadii[ringRadii.length - 1] || 76;
+                      fanOrbitRadiusRef.current = outerRadius;
+                      const baseAngle = angle + Math.PI; // start pointing inward toward center
+                      return (
+                        <div data-testid="reminder-fan" className="wt-fan-pop" style={{ position: 'absolute', left: '50%', top: '50%', pointerEvents: 'none', zIndex: 42 }}>
+                          {fanItems.map((entry, fIdx) => {
+                            let ringIdx = 0;
+                            let idxInRing = fIdx;
+                            while (ringIdx < ringCounts.length - 1 && idxInRing >= ringCounts[ringIdx]) {
+                              idxInRing -= ringCounts[ringIdx];
+                              ringIdx += 1;
+                            }
+                            const ringCount = ringCounts[ringIdx];
+                            const ringRadius = ringRadii[ringIdx];
+                            const ringPhaseOffset = ringIdx % 2 === 1 ? Math.PI / Math.max(ringCount, 1) : 0;
+                            const a = baseAngle + ringPhaseOffset + (idxInRing / Math.max(ringCount, 1)) * Math.PI * 2;
+                            const fx = ghostDx + Math.cos(a) * ringRadius;
+                            const fy = ghostDy + Math.sin(a) * ringRadius;
+                            const isCustomNew = 'isCustomNew' in entry && entry.isCustomNew;
+                            const holders = !isCustomNew && entry.roleId && entry.maxCopies > 0
+                              ? findReminderHolders(entry.roleId, entry.label)
+                              : [];
+                            const otherHolder = holders.find((h) => h.seatId !== p.id);
+                            const alreadyHere = holders.some((h) => h.seatId === p.id);
+                            const shouldMoveByDefault = Boolean(
+                              !isCustomNew && entry.maxCopies > 0 && holders.length >= entry.maxCopies && otherHolder
+                            );
+                            const rolePrefix = entry.roleName ? `${entry.roleName} - ` : '';
+
+                            const linkedRole = entry.roleId ? roleMap.get(entry.roleId) : undefined;
+                            const fanButton = (
+                                <button
+                                  type="button"
+                                  data-testid={isCustomNew ? 'reminder-fan-custom' : 'reminder-fan-item'}
+                                  data-reminder-label={entry.label}
+                                  title={isCustomNew ? 'Create a custom reminder token' : undefined}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isCustomNew) {
+                                      setOpenReminderFanSeatId(null);
+                                      setReminderModalState({
+                                        mode: 'create',
+                                        seatId: p.id,
+                                        draft: '',
+                                        color: REMINDER_COLOR_OPTIONS[4].hex,
+                                        roleId: '',
+                                      });
+                                      return;
+                                    }
+                                    if (shouldMoveByDefault && otherHolder && !e.shiftKey) {
+                                      onQuickRemoveReminder?.(otherHolder.seatId, otherHolder.remId);
+                                    }
+                                    onQuickAddReminder?.(p.id, {
+                                      label: entry.label,
+                                      color: entry.color,
+                                      iconKey: entry.iconKey,
+                                      roleId: entry.roleId,
+                                      isCustom: entry.isCustom,
+                                    });
+                                    setOpenReminderFanSeatId(null);
+                                  }}
+                                  style={{
+                                    position: 'relative',
+                                    width: 56,
+                                    height: 56,
+                                    borderRadius: '999px',
+                                    border: `2px solid ${alreadyHere && !otherHolder ? 'rgba(212,195,160,0.4)' : entry.color}`,
+                                    background: `radial-gradient(circle at 35% 30%, ${entry.color}e6, #18110e)`,
+                                    color: '#fff6e6',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '1px',
+                                    padding: '2px',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.85)',
+                                    opacity: alreadyHere && !otherHolder ? 0.6 : 1,
+                                  }}
+                                >
+                                  <ReminderArtwork
+                                    iconKey={entry.iconKey}
+                                    label={entry.label}
+                                    size={22}
+                                    tintColor="#fff6e6"
+                                  />
+                                  <span
+                                    style={{
+                                      fontSize: '7.5px',
+                                      fontWeight: 700,
+                                      lineHeight: 1.05,
+                                      maxWidth: '48px',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.85)',
+                                    }}
+                                  >
+                                    {entry.label}
+                                  </span>
+                                  {entry.roleName && (
+                                    <span
+                                      data-testid="reminder-fan-role-badge"
+                                      style={{
+                                        position: 'absolute',
+                                        bottom: -10,
+                                        left: '50%',
+                                        transform: 'translateX(-50%)',
+                                        padding: '1px 6px',
+                                        borderRadius: '999px',
+                                        background: 'rgba(18, 13, 10, 0.98)',
+                                        border: `1px solid ${entry.color}`,
+                                        color: '#f5dfa4',
+                                        fontSize: '8.5px',
+                                        fontWeight: 700,
+                                        lineHeight: 1.25,
+                                        maxWidth: '92px',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                        pointerEvents: 'none',
+                                        zIndex: 5,
+                                        boxShadow: '0 1px 5px rgba(0, 0, 0, 0.85)',
+                                      }}
+                                    >
+                                      {entry.roleName}
+                                    </span>
+                                  )}
+                                  {shouldMoveByDefault && otherHolder && (
+                                    <span
+                                      data-testid="reminder-fan-move-badge"
+                                      style={{
+                                        position: 'absolute',
+                                        bottom: entry.roleName ? -22 : -10,
+                                        left: '50%',
+                                        transform: 'translateX(-50%)',
+                                        padding: '0 4px',
+                                        borderRadius: '999px',
+                                        background: '#16100c',
+                                        border: '1px solid rgba(243, 216, 156, 0.78)',
+                                        color: '#f5dfa4',
+                                        fontSize: '7px',
+                                        fontWeight: 700,
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      ⇄ {otherHolder.seatName}
+                                    </span>
+                                  )}
+                                </button>
+                            );
+
+                            return (
+                              <div
+                                key={entry.key}
+                                className="wt-rem-hover"
+                                style={{
+                                  position: 'absolute',
+                                  left: `${fx.toFixed(1)}px`,
+                                  top: `${fy.toFixed(1)}px`,
+                                  transform: 'translate(-50%, -50%)',
+                                  pointerEvents: 'auto',
+                                  display: 'inline-flex',
+                                }}
+                              >
+                                {isCustomNew ? (
+                                  fanButton
+                                ) : (
+                                  <ReminderTooltip
+                                    token={{
+                                      label: entry.label,
+                                      color: entry.color,
+                                      iconKey: entry.iconKey,
+                                      roleId: entry.roleId,
+                                    }}
+                                    role={linkedRole}
+                                    isPrivateNote={!canSeeGrim}
+                                    delayMs={120}
+                                    hint={
+                                      shouldMoveByDefault && otherHolder
+                                        ? `Click to move from ${otherHolder.seatName} · Shift+Click to add another copy`
+                                        : `Click to add ${rolePrefix}"${entry.label}" to ${p.name}`
+                                    }
+                                  >
+                                    {fanButton}
+                                  </ReminderTooltip>
+                                )}
+                                {entry.isCustom && !isCustomNew && onRemoveQuickCustomReminder && (
+                                  <button
+                                    type="button"
+                                    className="wt-rem-hover-action"
+                                    data-testid="reminder-fan-remove-custom"
+                                    data-reminder-label={entry.label}
+                                    aria-label={`Delete custom preset ${entry.label}`}
+                                    title={`Remove "${entry.label}" from quick-add fan`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRemoveQuickCustomReminder(entry.label);
+                                    }}
+                                    style={{
+                                      position: 'absolute',
+                                      top: -4,
+                                      right: -4,
+                                      width: 15,
+                                      height: 15,
+                                      borderRadius: '999px',
+                                      border: '1px solid rgba(255, 238, 212, 0.85)',
+                                      background: '#9e2626',
+                                      color: '#fff6e6',
+                                      display: 'grid',
+                                      placeItems: 'center',
+                                      padding: 0,
+                                      cursor: 'pointer',
+                                      zIndex: 20,
+                                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.75)',
+                                    }}
+                                  >
+                                    <X size={9} strokeWidth={2.8} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </>
                 );
               })()}
@@ -1880,9 +3015,33 @@ export const TownCircle: React.FC<Props> = ({
               const useBarPill = Boolean(nameplateTheme && nameplateStyle === 'bar');
               const portraitDiameter = hasVideo ? videoDiameter : avatarSize;
               const nameAbove = sin < -0.15;
+              const isOnTheBlock = Boolean(
+                !p.isEmpty &&
+                  state.onTheBlock &&
+                  !state.onTheBlock.tied &&
+                  state.onTheBlock.playerId === p.id
+              );
+              const canQuickWhisper = Boolean(
+                !p.isEmpty && !isYou && !dragState && eligibleWhisperIds?.has(p.id) && onWhisperNeighbor
+              );
               const showWhisperBubble = Boolean(
                 !p.isEmpty && whisperNeighborIds?.has(p.id) && onWhisperNeighbor
               );
+              const canQuickPrivateChat = Boolean(
+                !p.isEmpty &&
+                  !isYou &&
+                  !isSpectator &&
+                  !isAwayInVoice &&
+                  !dragState &&
+                  onInviteToPrivateChat &&
+                  (isStoryteller || (state.phase !== 'night' && !state.whisperCurfewActive))
+              );
+              const canQuickFollow = Boolean(
+                !p.isEmpty && !isYou && !dragState && onToggleFollow && (isStoryteller || (isSpectator && canSeeGrim))
+              );
+              const showEnterPrivateChatBubble = Boolean(quickChatBubblesOpen && canQuickPrivateChat);
+              const showEnterFollowBubble = Boolean(quickChatBubblesOpen && canQuickFollow);
+              const showAnyQuickBubble = showWhisperBubble || showEnterPrivateChatBubble || showEnterFollowBubble;
               return (
                 <div
                   className="wt-seat"
@@ -1892,9 +3051,9 @@ export const TownCircle: React.FC<Props> = ({
                     top: `${podY}%`,
                     transform: 'translate(-50%, -50%)',
                     animationDelay: `${idx * 35 + 40}ms`,
-                    zIndex: showWhisperBubble
+                    zIndex: showAnyQuickBubble
                       ? 26
-                      : selected || isNominee || isNominator || isPickAnchor
+                      : selected || isNominee || isNominator || isPickAnchor || isOnTheBlock
                         ? 14
                         : isSpeaking
                           ? 12
@@ -1907,56 +3066,115 @@ export const TownCircle: React.FC<Props> = ({
                     gap: '0.2rem',
                   }}
                 >
-                  {showWhisperBubble && (
-                    <button
-                      type="button"
-                      data-testid="neighbor-whisper-bubble"
+                  {showAnyQuickBubble && (
+                    <div
                       className="wt-tab-content"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onWhisperNeighbor?.(p);
-                      }}
-                      title={`Whisper ${p.name}`}
                       style={{
                         position: 'absolute',
-                        bottom: 'calc(100% + 6px)',
+                        bottom: handUp ? 'calc(100% + 22px)' : 'calc(100% + 8px)',
                         left: '50%',
                         transform: 'translateX(-50%)',
-                        zIndex: 28,
+                        zIndex: 29,
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '0.3rem',
-                        padding: '0.26rem 0.62rem',
-                        borderRadius: '999px',
-                        background: 'linear-gradient(180deg, #b88836, #7d571c)',
-                        border: '1.5px solid #f5dfa4',
-                        color: '#fff8ea',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        letterSpacing: '0.02em',
-                        whiteSpace: 'nowrap',
-                        cursor: 'pointer',
-                        boxShadow: '0 4px 14px rgba(0, 0, 0, 0.75), 0 0 14px rgba(230, 194, 120, 0.55)',
+                        gap: '0.25rem',
                       }}
                     >
-                      <MessageCircle size={13} strokeWidth={2.4} />
-                      <span>Whisper</span>
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          position: 'absolute',
-                          top: 'calc(100% - 1px)',
-                          left: '50%',
-                          transform: 'translateX(-50%)',
-                          width: 0,
-                          height: 0,
-                          borderLeft: '5px solid transparent',
-                          borderRight: '5px solid transparent',
-                          borderTop: '6px solid #f5dfa4',
-                        }}
-                      />
-                    </button>
+                      {showWhisperBubble && (
+                        <button
+                          type="button"
+                          data-testid="neighbor-whisper-bubble"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onWhisperNeighbor?.(p);
+                          }}
+                          title={`Whisper ${p.name}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.26rem',
+                            padding: '0.22rem 0.56rem',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                            border: '1.5px solid #f5dfa4',
+                            color: '#fff8ea',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.02em',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75), 0 0 12px rgba(230, 194, 120, 0.5)',
+                          }}
+                        >
+                          <MessageCircle size={12} strokeWidth={2.4} />
+                          <span>Whisper</span>
+                        </button>
+                      )}
+                      {showEnterPrivateChatBubble && (
+                        <button
+                          type="button"
+                          data-testid="private-chat-bubble"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInviteToPrivateChat?.(p.id);
+                          }}
+                          title={`Request private voice/chat room with ${p.name}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.24rem',
+                            padding: '0.22rem 0.52rem',
+                            borderRadius: '999px',
+                            background: 'linear-gradient(180deg, #2d7a72, #1b4f4a)',
+                            border: '1.5px solid #7ee6dc',
+                            color: '#f0fffd',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.02em',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75), 0 0 12px rgba(79, 209, 197, 0.45)',
+                          }}
+                        >
+                          <Volume2 size={12} strokeWidth={2.4} />
+                          <span>{showWhisperBubble ? 'Chat' : 'Private Chat'}</span>
+                        </button>
+                      )}
+                      {showEnterFollowBubble && (
+                        <button
+                          type="button"
+                          data-testid="follow-seat-bubble"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFollow?.(p.id);
+                          }}
+                          title={isFollowed ? `Stop following ${p.name}` : `Auto-follow ${p.name} into voice/chat rooms`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.22rem',
+                            padding: '0.22rem 0.5rem',
+                            borderRadius: '999px',
+                            background: isFollowed
+                              ? 'linear-gradient(180deg, #c98f24, #84580d)'
+                              : 'linear-gradient(180deg, #4b3860, #2c1f3b)',
+                            border: `1.5px solid ${isFollowed ? '#ffe7a8' : '#c9b3e8'}`,
+                            color: '#fff8ea',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.75)',
+                          }}
+                        >
+                          <Eye size={12} strokeWidth={2.4} />
+                          <span>{isFollowed ? 'Following' : 'Follow'}</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                   <button
                     type="button"
@@ -1997,31 +3215,37 @@ export const TownCircle: React.FC<Props> = ({
                           : usePodOutline
                             ? '3px solid transparent'
                             : `2.5px ${p.isEmpty || isAwayInVoice ? 'dashed' : 'solid'} ${handUp
-                              ? (customWax ? customWax.ring : '#d94c46')
+                              ? (customWax ? customWax.ring : '#e03e36')
                               : isNominee
-                                ? 'var(--accent-brass)'
-                                : isSpeaking
-                                  ? speakingPalette.bright
-                                  : isAwayInVoice
-                                    ? 'rgba(196, 152, 82, 0.72)'
-                                    : selected
-                                      ? 'var(--accent-brass)'
-                                      : isYou
-                                        ? 'var(--border-brass)'
-                                        : p.isEmpty
-                                          ? 'var(--border-subtle)'
-                                          : 'var(--pod-avatar-border)'
+                                ? '#f2b94b'
+                                : isActiveChatPeer
+                                  ? '#4fd1c5'
+                                  : isSpeaking
+                                    ? speakingPalette.bright
+                                    : isAwayInVoice
+                                      ? 'rgba(196, 152, 82, 0.72)'
+                                      : selected
+                                        ? 'var(--accent-brass)'
+                                        : isYou
+                                          ? 'var(--border-brass)'
+                                          : p.isEmpty
+                                            ? 'var(--border-subtle)'
+                                            : 'var(--pod-avatar-border)'
                             }`,
                         boxShadow: isDropTarget
                           ? '0 0 20px rgba(240, 203, 117, 0.85), 0 6px 16px rgba(0, 0, 0, 0.75)'
-                          : isSpeaking
-                            ? `0 0 18px rgba(${speakingPalette.rgb}, 0.65), 0 6px 14px rgba(0, 0, 0, 0.68)`
+                          : isNominee
+                            ? '0 0 22px rgba(242, 185, 75, 0.85), 0 6px 14px rgba(0, 0, 0, 0.72)'
                             : handUp
-                              ? `0 0 18px ${customWax ? customWax.glow : 'rgba(217, 76, 70, 0.58)'}, 0 6px 14px rgba(0, 0, 0, 0.7)`
-                              : usePodOutline && nameplateTheme
-                                ? `0 0 14px ${nameplateTheme.glow}, 0 6px 14px rgba(0, 0, 0, 0.68)`
-                                : '0 6px 16px rgba(0, 0, 0, 0.68)',
-                        opacity: isDraggingSeat ? 0.45 : p.isDead ? 0.72 : p.isEmpty ? 0.82 : 1,
+                              ? `0 0 22px ${customWax ? customWax.glow : 'rgba(224, 62, 54, 0.82)'}, 0 6px 14px rgba(0, 0, 0, 0.72)`
+                              : isActiveChatPeer
+                                ? '0 0 18px rgba(79, 209, 197, 0.82), 0 0 0 2px rgba(79, 209, 197, 0.75), 0 6px 14px rgba(0, 0, 0, 0.7)'
+                                : isSpeaking
+                                  ? `0 0 18px rgba(${speakingPalette.rgb}, 0.65), 0 6px 14px rgba(0, 0, 0, 0.68)`
+                                  : usePodOutline && nameplateTheme
+                                    ? `0 0 14px ${nameplateTheme.glow}, 0 6px 14px rgba(0, 0, 0, 0.68)`
+                                    : '0 6px 16px rgba(0, 0, 0, 0.68)',
+                        opacity: isDraggingSeat ? 0.45 : p.isDead ? 0.68 : p.isEmpty ? 0.82 : 1,
                         transition: 'width 0.22s ease, height 0.22s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease, opacity 0.16s ease',
                       } as React.CSSProperties
                     }
@@ -2060,11 +3284,22 @@ export const TownCircle: React.FC<Props> = ({
                         fontWeight: 700,
                         display: 'grid',
                         placeItems: 'center',
-                        paddingBottom: videoTrack || p.avatarUrl ? 0 : '22%',
+                        paddingBottom: (!hiddenPortraitIds.has(p.id) && (videoTrack || p.avatarUrl)) ? 0 : '22%',
+                        filter: p.isDead ? 'grayscale(0.95) brightness(0.64) contrast(1.08)' : undefined,
                       }}
                     >
                       {p.isEmpty ? (
                         p.seat + 1
+                      ) : hiddenPortraitIds.has(p.id) ? (
+                        <span
+                          style={
+                            isAwayInVoice
+                              ? { opacity: 0.45, transition: 'opacity 0.18s ease' }
+                              : undefined
+                          }
+                        >
+                          {getInitials(p.name)}
+                        </span>
                       ) : videoTrack ? (
                         <VideoTile track={videoTrack} mirrored={isYou} />
                       ) : p.avatarUrl ? (
@@ -2077,8 +3312,8 @@ export const TownCircle: React.FC<Props> = ({
                             height: '100%',
                             objectFit: 'cover',
                             display: 'block',
-                            opacity: isAwayInVoice ? 0.45 : 1,
-                            filter: isAwayInVoice ? 'saturate(0.45)' : undefined,
+                            opacity: isAwayInVoice || p.isBrb ? 0.45 : 1,
+                            filter: isAwayInVoice || p.isBrb ? 'saturate(0.45)' : undefined,
                             transition: 'opacity 0.18s ease, filter 0.18s ease',
                           }}
                         />
@@ -2339,38 +3574,76 @@ export const TownCircle: React.FC<Props> = ({
                       style={{ position: 'absolute', top: 0, right: 0, zIndex: 4 }}
                     />
 
+                    {/* BRB status badge anchored on pod (similar to Out / away in private room) */}
+                    {!p.isEmpty && p.isBrb && (
+                      <span
+                        data-testid="pod-brb-badge"
+                        title={`${p.name} is away (Be Right Back)`}
+                        style={{
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          transform: 'translate(-50%, -50%)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.2rem',
+                          padding: '0.16rem 0.46rem',
+                          borderRadius: '999px',
+                          fontSize: '0.66rem',
+                          fontWeight: 800,
+                          letterSpacing: '0.05em',
+                          textTransform: 'uppercase',
+                          background: 'rgba(28, 18, 10, 0.92)',
+                          border: '1.5px solid #e6b85c',
+                          color: '#ffe5ad',
+                          boxShadow: '0 3px 10px rgba(0, 0, 0, 0.85)',
+                          zIndex: 5,
+                          pointerEvents: 'none',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <Coffee size={11} strokeWidth={2.5} />
+                        BRB
+                      </span>
+                    )}
+
                     {/* Unmistakable Raised Hand / Counted Vote badge anchored at top of medallion */}
                     {handUp && (
                       <span
                         className="wt-wax-seal"
                         style={{
                           position: 'absolute',
-                          top: -9,
+                          top: -11,
                           left: '50%',
                           transform: 'translateX(-50%)',
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: '0.18rem',
-                          padding: '0.14rem 0.42rem',
+                          gap: '0.2rem',
+                          padding: '0.18rem 0.52rem',
                           borderRadius: '999px',
-                          fontSize: '0.64rem',
-                          fontWeight: 700,
-                          color: '#fff4df',
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          color: '#fff6e6',
                           background:
                             isSweepMode && isCounted && voted
                               ? 'radial-gradient(circle at 35% 30%, #6f9e64, #3b5f34)'
                               : customWax
                                 ? customWax.background
-                                : undefined,
-                          border: `1px solid ${isSweepMode && isCounted && voted
+                                : 'radial-gradient(circle at 35% 30%, #e8453c, #9a1418)',
+                          border: `1.5px solid ${isSweepMode && isCounted && voted
                               ? '#d8f0cf'
                               : customWax
                                 ? customWax.border
-                                : '#f3d89c'
+                                : '#ffe6d6'
                             }`,
-                          boxShadow: '0 3px 8px rgba(0, 0, 0, 0.7)',
+                          boxShadow: `0 0 14px ${isSweepMode && isCounted && voted
+                              ? 'rgba(141, 181, 130, 0.85)'
+                              : customWax
+                                ? customWax.glow
+                                : 'rgba(224, 62, 54, 0.9)'
+                            }, 0 3px 10px rgba(0, 0, 0, 0.78)`,
                           whiteSpace: 'nowrap',
-                          zIndex: 5,
+                          zIndex: 6,
                           flexShrink: 0,
                         }}
                         title={
@@ -2385,18 +3658,180 @@ export const TownCircle: React.FC<Props> = ({
                       >
                         {isSweepMode && isCounted && voted ? (
                           <>
-                            <Check size={11} strokeWidth={2.8} />
+                            <Check size={12} strokeWidth={3} />
                             Counted
                           </>
                         ) : (
                           <>
-                            <Hand size={11} strokeWidth={2.5} />
+                            <Hand size={12} strokeWidth={2.6} />
                             {isSweepMode ? 'Ready' : voted ? 'Vote' : 'Up'}
                           </>
                         )}
                       </span>
                     )}
                   </button>
+
+                  {/* Hover Hide/Show Portrait & Camera button (top-right of pod, local per-viewer toggle) */}
+                  {!p.isEmpty && !isYou && (
+                    <button
+                      type="button"
+                      className={hiddenPortraitIds.has(p.id) ? undefined : 'wt-pod-hover-action'}
+                      data-testid="pod-hide-portrait-btn"
+                      aria-label={
+                        hiddenPortraitIds.has(p.id)
+                          ? `Show ${p.name}'s portrait and camera`
+                          : `Hide ${p.name}'s portrait and camera`
+                      }
+                      title={
+                        hiddenPortraitIds.has(p.id)
+                          ? `Portrait & camera hidden for ${p.name} (click to show)`
+                          : `Hide ${p.name}'s portrait & camera (local only)`
+                      }
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        toggleHidePortrait(p.id);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 2,
+                        right: 2,
+                        width: 24,
+                        height: 24,
+                        borderRadius: '999px',
+                        padding: 0,
+                        display: 'grid',
+                        placeItems: 'center',
+                        background: hiddenPortraitIds.has(p.id)
+                          ? 'linear-gradient(180deg, #5d4b3a, #3a2d22)'
+                          : 'linear-gradient(180deg, #3a3430, #221d1a)',
+                        border: `1.5px solid ${hiddenPortraitIds.has(p.id) ? '#e6c280' : '#b8a993'}`,
+                        color: hiddenPortraitIds.has(p.id) ? '#ffe8b8' : '#efe5d1',
+                        boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8)',
+                        cursor: 'pointer',
+                        zIndex: 12,
+                      }}
+                    >
+                      {hiddenPortraitIds.has(p.id) ? (
+                        <EyeOff size={12} strokeWidth={2.4} />
+                      ) : (
+                        <EyeOff size={12} strokeWidth={2.2} />
+                      )}
+                    </button>
+                  )}
+
+                  {/* Option C: Hover corner speaker icon on player pod for 1-click Private Chat invite */}
+                  {canQuickPrivateChat && !showEnterPrivateChatBubble && (
+                    <button
+                      type="button"
+                      className="wt-pod-hover-action"
+                      data-testid="pod-private-chat-btn"
+                      aria-label={`Request private chat with ${p.name}`}
+                      title={`Request private chat with ${p.name}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        onInviteToPrivateChat?.(p.id);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        bottom: 2,
+                        right: 2,
+                        width: 24,
+                        height: 24,
+                        borderRadius: '999px',
+                        padding: 0,
+                        display: 'grid',
+                        placeItems: 'center',
+                        background: 'linear-gradient(180deg, #2d7a72, #1b4f4a)',
+                        border: '1.5px solid #7ee6dc',
+                        color: '#f0fffd',
+                        boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(79, 209, 197, 0.5)',
+                        cursor: 'pointer',
+                        zIndex: 12,
+                      }}
+                    >
+                      <Volume2 size={12} strokeWidth={2.4} />
+                    </button>
+                  )}
+
+                  {/* Option C: Hover Follow icon on player pod for STs & Grim-approved spectators */}
+                  {canQuickFollow && !showEnterFollowBubble && (
+                    <button
+                      type="button"
+                      className={isFollowed ? undefined : 'wt-pod-hover-action'}
+                      data-testid="pod-follow-btn"
+                      aria-label={isFollowed ? `Stop following ${p.name}` : `Follow ${p.name}`}
+                      title={isFollowed ? `Following ${p.name} (click to stop)` : `Auto-follow ${p.name} into voice/chat rooms`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        onToggleFollow?.(p.id);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        bottom: 2,
+                        ...(canQuickPrivateChat ? { left: 2 } : { right: 2 }),
+                        width: 24,
+                        height: 24,
+                        borderRadius: '999px',
+                        padding: 0,
+                        display: 'grid',
+                        placeItems: 'center',
+                        background: isFollowed
+                          ? 'linear-gradient(180deg, #c98f24, #84580d)'
+                          : 'linear-gradient(180deg, #4b3860, #2c1f3b)',
+                        border: `1.5px solid ${isFollowed ? '#ffe7a8' : '#c9b3e8'}`,
+                        color: '#fff8ea',
+                        boxShadow: isFollowed
+                          ? '0 0 12px rgba(242, 185, 75, 0.75), 0 3px 10px rgba(0, 0, 0, 0.8)'
+                          : '0 3px 10px rgba(0, 0, 0, 0.8)',
+                        cursor: 'pointer',
+                        zIndex: 12,
+                      }}
+                    >
+                      <Eye size={12} strokeWidth={2.4} />
+                    </button>
+                  )}
+
+                  {/* Hover Whisper text-chat button (top-left of pod; neighbors only for players, all seats for ST) */}
+                  {canQuickWhisper && !showWhisperBubble && (
+                    <button
+                      type="button"
+                      className="wt-pod-hover-action"
+                      data-testid="pod-whisper-btn"
+                      aria-label={`Whisper ${p.name}`}
+                      title={`Whisper ${p.name}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        onWhisperNeighbor?.(p);
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 2,
+                        left: 2,
+                        width: 24,
+                        height: 24,
+                        borderRadius: '999px',
+                        padding: 0,
+                        display: 'grid',
+                        placeItems: 'center',
+                        background: 'linear-gradient(180deg, #b88836, #7d571c)',
+                        border: '1.5px solid #f5dfa4',
+                        color: '#fff8ea',
+                        boxShadow: '0 3px 10px rgba(0, 0, 0, 0.8), 0 0 10px rgba(230, 194, 120, 0.45)',
+                        cursor: 'pointer',
+                        zIndex: 12,
+                      }}
+                    >
+                      <MessageCircle size={12} strokeWidth={2.4} />
+                    </button>
+                  )}
 
                   {/* Option B: Center ribbon overlay when player is away in a voice/whisper room */}
                   {isAwayInVoice && (
@@ -2554,6 +3989,31 @@ export const TownCircle: React.FC<Props> = ({
                     </span>
                   )}
 
+                  {isOnTheBlock && state.onTheBlock && (
+                    <span
+                      data-testid="seat-on-the-block-badge"
+                      title={`${p.name} is currently on the block with ${state.onTheBlock.votes} ${
+                        state.onTheBlock.votes === 1 ? 'vote' : 'votes'
+                      }`}
+                      style={{
+                        fontSize: '0.58rem',
+                        fontWeight: 700,
+                        letterSpacing: '0.05em',
+                        textTransform: 'uppercase',
+                        padding: '0.1rem 0.42rem',
+                        borderRadius: '999px',
+                        color: '#fff6e6',
+                        background: 'linear-gradient(180deg, #9f2d24, #681712)',
+                        border: '1px solid rgba(242, 180, 120, 0.8)',
+                        boxShadow: '0 2px 10px rgba(0, 0, 0, 0.65), 0 0 10px rgba(196, 74, 69, 0.35)',
+                        pointerEvents: 'none',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      On Block · {state.onTheBlock.votes}
+                    </span>
+                  )}
+
                   {(isNominee || isNominator || isPickAnchor) && (
                     <span
                       data-testid="nomination-role-badge"
@@ -2637,6 +4097,174 @@ export const TownCircle: React.FC<Props> = ({
             />
           </g>
         </svg>
+      )}
+
+      {/* Inline Custom Reminder Create / Edit Bar */}
+      {reminderModalState && (
+        <div
+          data-testid="grim-reminder-editor"
+          className="card wt-bottom-bar-pop"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            bottom: '4.4rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 70,
+            padding: '0.55rem 0.75rem',
+            borderRadius: '12px',
+            border: '1.5px solid var(--border-brass)',
+            background: 'linear-gradient(180deg, rgba(36, 25, 19, 0.98), rgba(20, 14, 11, 0.99))',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+          }}
+        >
+          <span style={{ fontSize: '0.74rem', fontWeight: 600, color: '#f3d89c', whiteSpace: 'nowrap' }}>
+            {reminderModalState.mode === 'create' ? 'New Custom Reminder:' : 'Edit Custom Reminder:'}
+          </span>
+          <input
+            data-testid="grim-custom-reminder-input"
+            className="input"
+            autoFocus
+            maxLength={48}
+            placeholder="e.g. Saw Evil"
+            value={reminderModalState.draft}
+            onChange={(e) =>
+              setReminderModalState((prev) => (prev ? { ...prev, draft: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setReminderModalState(null);
+              } else if (e.key === 'Enter') {
+                const label = reminderModalState.draft.trim();
+                if (!label) return;
+                if (reminderModalState.mode === 'create') {
+                  const linkedRole = reminderModalState.roleId
+                    ? roleMap.get(reminderModalState.roleId)
+                    : undefined;
+                  const tpl: QuickReminderTemplate = {
+                    label,
+                    color: reminderModalState.color || (linkedRole ? TEAM_COLORS[linkedRole.team] : '#b88428'),
+                    iconKey: linkedRole?.iconKey || 'feather',
+                    roleId: linkedRole?.id,
+                    isCustom: true,
+                  };
+                  onQuickAddReminder?.(reminderModalState.seatId, tpl);
+                  onSaveQuickCustomReminder?.(tpl);
+                } else {
+                  onQuickEditReminder?.(
+                    reminderModalState.seatId,
+                    reminderModalState.reminderId,
+                    label
+                  );
+                }
+                setReminderModalState(null);
+              }
+            }}
+            style={{ width: '155px', padding: '0.32rem 0.5rem', fontSize: '0.78rem' }}
+          />
+          {reminderModalState.mode === 'create' && (
+            <select
+              data-testid="grim-custom-reminder-role"
+              className="input"
+              aria-label="Associated role"
+              title="Optional role associated with this custom reminder"
+              value={reminderModalState.roleId}
+              onChange={(e) => {
+                const nextRoleId = e.target.value;
+                const picked = nextRoleId ? roleMap.get(nextRoleId) : undefined;
+                setReminderModalState((prev) =>
+                  prev && prev.mode === 'create'
+                    ? {
+                        ...prev,
+                        roleId: nextRoleId,
+                        color: picked ? TEAM_COLORS[picked.team] || prev.color : prev.color,
+                      }
+                    : prev
+                );
+              }}
+              style={{ width: '140px', padding: '0.3rem 0.42rem', fontSize: '0.75rem' }}
+            >
+              <option value="">No role (Custom)</option>
+              {state.script.roles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {reminderModalState.mode === 'create' && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} role="radiogroup" aria-label="Reminder color">
+              {REMINDER_COLOR_OPTIONS.map((opt) => {
+                const selected = reminderModalState.color === opt.hex;
+                return (
+                  <button
+                    key={opt.hex}
+                    type="button"
+                    aria-label={opt.name}
+                    title={opt.name}
+                    onClick={() =>
+                      setReminderModalState((prev) =>
+                        prev && prev.mode === 'create' ? { ...prev, color: opt.hex } : prev
+                      )
+                    }
+                    style={{
+                      width: 16,
+                      height: 16,
+                      borderRadius: '999px',
+                      background: opt.hex,
+                      border: selected ? '2px solid #fff6e6' : '1px solid rgba(255, 246, 230, 0.35)',
+                      boxShadow: selected ? `0 0 8px ${opt.hex}` : 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="grim-custom-reminder-save"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              const label = reminderModalState.draft.trim();
+              if (!label) return;
+              if (reminderModalState.mode === 'create') {
+                const linkedRole = reminderModalState.roleId
+                  ? roleMap.get(reminderModalState.roleId)
+                  : undefined;
+                const tpl: QuickReminderTemplate = {
+                  label,
+                  color: reminderModalState.color || (linkedRole ? TEAM_COLORS[linkedRole.team] : '#b88428'),
+                  iconKey: linkedRole?.iconKey || 'feather',
+                  roleId: linkedRole?.id,
+                  isCustom: true,
+                };
+                onQuickAddReminder?.(reminderModalState.seatId, tpl);
+                onSaveQuickCustomReminder?.(tpl);
+              } else {
+                onQuickEditReminder?.(
+                  reminderModalState.seatId,
+                  reminderModalState.reminderId,
+                  label
+                );
+              }
+              setReminderModalState(null);
+            }}
+          >
+            {reminderModalState.mode === 'create' ? 'Add' : 'Save'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setReminderModalState(null)}
+          >
+            Cancel
+          </button>
+        </div>
       )}
 
       {/* Floating cursor pill while dragging a seat */}

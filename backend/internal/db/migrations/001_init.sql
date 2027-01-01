@@ -57,6 +57,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS nameplate_style TEXT NOT NULL DEFAULT
 ALTER TABLE users ADD COLUMN IF NOT EXISTS table_visibility JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS keybinds JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS compact_script_drawer BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_script_seeded BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_users_verification_token
     ON users (email_verification_token)
@@ -140,3 +141,16 @@ CREATE TABLE IF NOT EXISTS user_avatars (
 
 CREATE INDEX IF NOT EXISTS idx_user_avatars_user
     ON user_avatars (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_custom_characters (
+    id TEXT PRIMARY KEY,
+    owner_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    team TEXT NOT NULL DEFAULT 'citizen',
+    role_json JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_custom_characters_owner
+    ON user_custom_characters (owner_user_id, updated_at DESC);

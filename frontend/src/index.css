@@ -454,6 +454,97 @@ button {
   }
 }
 
+@keyframes wtBannerIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wtBannerOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+@keyframes wtBannerInBottom {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wtFanPop {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wt-banner-enter {
+  animation: wtBannerIn 0.24s var(--ease-spring) both;
+}
+
+.wt-banner-exit {
+  animation: wtBannerOut 0.18s ease-in both;
+  pointer-events: none;
+}
+
+.wt-banner-enter-bottom {
+  animation: wtBannerInBottom 0.24s var(--ease-spring) both;
+}
+
+.wt-fan-pop {
+  animation: wtFanPop 0.16s var(--ease-spring) both;
+}
+
+@keyframes wtCenteredPop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.wt-centered-pop {
+  animation: wtCenteredPop 0.16s var(--ease-spring) both;
+}
+
+@keyframes wtBottomBarPop {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+.wt-bottom-bar-pop {
+  animation: wtBottomBarPop 0.2s var(--ease-spring) both;
+}
+
 @keyframes seatPopIn {
   from {
     opacity: 0;
@@ -760,6 +851,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 0.12rem;
+  animation: wtBannerIn 0.16s var(--ease-spring) both;
 }
 
 .nav-menu-label {
@@ -988,12 +1080,62 @@ button {
   transition: left 0.5s var(--ease-spring), top 0.5s var(--ease-spring);
 }
 
+.wt-seat:hover {
+  z-index: 32 !important;
+}
+
 .wt-seat-btn {
   transition: transform 0.18s var(--ease-bounce), opacity 0.3s ease, filter 0.3s ease, box-shadow 0.22s ease;
 }
 
 .wt-seat-btn:hover {
-  transform: scale(1.08);
+  transform: scale(1.25);
+  background: #140f0c !important;
+  box-shadow: 0 0 0 2px #140f0c, 0 12px 26px rgba(0, 0, 0, 0.92) !important;
+}
+
+.wt-seat-btn:hover > div {
+  opacity: 1 !important;
+}
+
+.wt-rem-hover {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
+}
+
+.wt-rem-hover:hover {
+  z-index: 80 !important;
+  transform: translate(-50%, -50%) scale(2) !important;
+}
+
+.wt-rem-hover .wt-rem-hover-action {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.75);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.wt-rem-hover:hover .wt-rem-hover-action,
+.wt-rem-hover:has(:focus-visible) .wt-rem-hover-action {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.wt-seat .wt-pod-hover-action,
+.wt-st-avatar-wrap .wt-pod-hover-action {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.75);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.wt-seat:hover .wt-pod-hover-action,
+.wt-seat:has(:focus-visible) .wt-pod-hover-action,
+.wt-st-avatar-wrap:hover .wt-pod-hover-action,
+.wt-st-avatar-wrap:has(:focus-visible) .wt-pod-hover-action {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
 }
 
 .wt-seat-btn:active {
@@ -1184,6 +1326,20 @@ button {
 .wt-nameplate-shimmer-bar {
   background-size: 220% 100% !important;
   animation: nameplateBarShimmer 5.5s ease infinite;
+}
+
+:root[data-disable-nameplate-motion="true"] .wt-nameplate-shimmer-border,
+:root[data-disable-nameplate-motion="true"] .wt-nameplate-shimmer-bar {
+  animation: none !important;
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 .prefs-appearance-layout {

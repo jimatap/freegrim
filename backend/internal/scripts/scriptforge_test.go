@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -233,5 +234,139 @@ func TestScriptForgeHandlers(t *testing.T) {
 	// Sanity check errors.Is for ErrScriptForgeNotConfigured
 	if !errors.Is(ErrScriptForgeNotConfigured, ErrScriptForgeNotConfigured) {
 		t.Fatal("sentinel error mismatch")
+	}
+}
+
+func TestScriptForgeImport(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := NewService(nil)
+
+	var capturedSystem string
+	var capturedUser string
+	var capturedMaxTokens int
+
+	h := NewHandler(svc, ScriptForgeConfig{
+		APIKey:  "or-import-key",
+		Model:   "anthropic/claude-haiku-5.5",
+		BaseURL: "https://openrouter.example.test/api/v1",
+	})
+	h.forge.client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(req.Body)
+			var orReq openRouterRequest
+			_ = json.Unmarshal(body, &orReq)
+			capturedMaxTokens = orReq.MaxTokens
+			if len(orReq.Messages) >= 2 {
+				capturedSystem = orReq.Messages[0].Content
+				capturedUser = orReq.Messages[1].Content
+			}
+
+			parlorResp := `{
+				"reply": "Converted External Night into ParlorSpec v0.3 with 2 roles.",
+				"script": {
+					"parlorspec": "0.3.0",
+					"meta": {
+						"id": "external-night",
+						"name": "External Night",
+						"difficulty": "intermediate",
+						"description": "Converted from external script."
+					},
+					"x-grimcircle": { "accentColor": "#24629c" },
+					"roles": [
+						{
+							"id": "watch_owl",
+							"name": "Watch Owl",
+							"team": "townsfolk",
+							"ability": "Learn a clue each night.",
+							"night": { "first": { "order": 12, "reminder": "Show clue." } },
+							"x-grimcircle": { "iconKey": "owl" }
+						},
+						{
+							"id": "shadow_lord",
+							"name": "Shadow Lord",
+							"team": "demon",
+							"ability": "Each night*, choose a player: they die.",
+							"night": { "other": { "order": 30, "reminder": "Mark slain." } },
+							"x-grimcircle": { "iconKey": "wolf" }
+						}
+					]
+				}
+			}`
+			envelope, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"content": parlorResp}},
+				},
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewReader(envelope)),
+				Request:    req,
+			}, nil
+		}),
+	}
+
+	makeRouter := func(claims *auth.Claims) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			if claims != nil {
+				c.Set(auth.ContextClaimsKey, claims)
+			}
+			c.Next()
+		})
+		r.POST("/api/scripts/forge-import", h.ScriptForgeImport)
+		return r
+	}
+
+	// Unauthenticated -> 401
+	{
+		r := makeRouter(nil)
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/scripts/forge-import", strings.NewReader(`{"source":"[{\"id\":\"_meta\"}]"}`))
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauthenticated forge-import, got %d", w.Code)
+		}
+	}
+
+	// Empty source -> 400
+	{
+		r := makeRouter(&auth.Claims{UserID: "sub-import-1", Role: "storyteller"})
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/scripts/forge-import", strings.NewReader(`{"source":"   "}`))
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for empty source, got %d", w.Code)
+		}
+	}
+
+	// Valid external script conversion -> 200 with ParlorSpec-parsed Script and normalized teams
+	{
+		r := makeRouter(&auth.Claims{UserID: "sub-import-1", Role: "storyteller"})
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/scripts/forge-import", strings.NewReader(`{"filename":"external.json","source":"[{\"id\":\"watch_owl\"},{\"id\":\"shadow_lord\"}]","notes":"Keep names"}`))
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 for forge-import, got %d: %s", w.Code, w.Body.String())
+		}
+		var out ScriptForgeResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("failed to decode forge-import response: %v", err)
+		}
+		if out.Script == nil || out.Script.Name != "External Night" || len(out.Script.Roles) != 2 {
+			t.Fatalf("unexpected converted script: %+v", out.Script)
+		}
+		if out.Script.Roles[0].Team != "citizen" || out.Script.Roles[0].IconKey != "owl" {
+			t.Fatalf("expected townsfolk->citizen and owl icon, got %+v", out.Script.Roles[0])
+		}
+		if out.Script.Roles[1].Team != "fiend" || out.Script.Roles[1].OtherNight != 30 {
+			t.Fatalf("expected demon->fiend and otherNight=30, got %+v", out.Script.Roles[1])
+		}
+		if capturedMaxTokens != forgeImportMaxTokens {
+			t.Fatalf("expected maxTokens=%d, got %d", forgeImportMaxTokens, capturedMaxTokens)
+		}
+		if !strings.Contains(capturedSystem, "ParlorSpec v0.3") || !strings.Contains(capturedUser, "external.json") || !strings.Contains(capturedUser, "Keep names") {
+			t.Fatalf("expected import prompts to include ParlorSpec v0.3, filename, and notes")
+		}
 	}
 }

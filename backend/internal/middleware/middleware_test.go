@@ -115,3 +115,26 @@ func TestSecurityHeadersUmamiCSP(t *testing.T) {
 		t.Fatalf("expected self-hosted Umami CSP to omit Umami Cloud gateways, got %q", selfHostedCSP)
 	}
 }
+
+func TestSecurityHeadersLiveKitCloudCSP(t *testing.T) {
+	cloudCSP := buildCSP(SecurityHeadersConfig{
+		LiveKitURL: "wss://grimcircle-h4dsudbu.livekit.cloud",
+	})
+	for _, expected := range []string{
+		"wss://grimcircle-h4dsudbu.livekit.cloud",
+		"https://grimcircle-h4dsudbu.livekit.cloud",
+		"https://*.livekit.cloud",
+		"wss://*.livekit.cloud",
+	} {
+		if !strings.Contains(cloudCSP, expected) {
+			t.Fatalf("expected %q in LiveKit Cloud CSP, got %q", expected, cloudCSP)
+		}
+	}
+
+	selfHostedCSP := buildCSP(SecurityHeadersConfig{
+		LiveKitURL: "wss://voice.example.com",
+	})
+	if strings.Contains(selfHostedCSP, "livekit.cloud") {
+		t.Fatalf("expected self-hosted LiveKit CSP to omit livekit.cloud wildcards, got %q", selfHostedCSP)
+	}
+}

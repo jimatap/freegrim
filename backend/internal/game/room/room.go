@@ -50,6 +50,7 @@ type Room struct {
 	State             *State
 	clients           map[*Client]bool
 	privateRoomAccess map[string]map[string]bool
+	knockVerified     map[string]bool
 	lastActivity      time.Time
 	onSave            func(*State)
 	onRecordResult        func([]GameStatRecord)
@@ -71,6 +72,7 @@ func NewRoom(state *State, onSave func(*State)) *Room {
 		State:             state,
 		clients:           make(map[*Client]bool),
 		privateRoomAccess: make(map[string]map[string]bool),
+		knockVerified:     make(map[string]bool),
 		lastActivity:      time.Now(),
 		onSave:            onSave,
 	}
@@ -91,6 +93,99 @@ func (r *Room) SetLastActivity(t time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lastActivity = t
+}
+
+func (r *Room) hasSpectatorLocked(userID string) bool {
+	if userID == "" {
+		return false
+	}
+	for _, sp := range r.State.Spectators {
+		if sp != nil && sp.ID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) isKnockVerifiedLocked(userID string) bool {
+	if r.State.SecretKnock == "" {
+		return true
+	}
+	if userID == "" {
+		return false
+	}
+	if r.knockVerified != nil && r.knockVerified[userID] {
+		return true
+	}
+	if p := r.findPlayer(userID); p != nil && !p.IsEmpty {
+		return true
+	}
+	return false
+}
+
+// SecretKnockScope returns the normalized Secret Knock scope ("players" or "all", or "" when disabled).
+func (r *Room) SecretKnockScope() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.State.SecretKnock == "" {
+		return ""
+	}
+	return NormalizeSecretKnockScope(r.State.SecretKnockScope)
+}
+
+// VerifySecretKnock reports whether the caller is allowed to enter the room without mutating state.
+func (r *Room) VerifySecretKnock(userID string, isStoryteller, isSpectator bool, knock string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.State.SecretKnock == "" || isStoryteller {
+		return true
+	}
+	if r.isKnockVerifiedLocked(userID) {
+		return true
+	}
+	scope := NormalizeSecretKnockScope(r.State.SecretKnockScope)
+	if isSpectator && scope == "players" {
+		return true
+	}
+	if isSpectator && userID != "" && r.hasSpectatorLocked(userID) {
+		return true
+	}
+	cleaned := strings.TrimSpace(knock)
+	return cleaned != "" && strings.EqualFold(cleaned, r.State.SecretKnock)
+}
+
+// CheckAndRecordSecretKnock validates the Secret Knock for a connecting client and records
+// verification so refreshes and seat claims work seamlessly.
+func (r *Room) CheckAndRecordSecretKnock(userID string, isStoryteller, isSpectator bool, knock string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.State.SecretKnock == "" || isStoryteller {
+		if userID != "" {
+			if r.knockVerified == nil {
+				r.knockVerified = make(map[string]bool)
+			}
+			r.knockVerified[userID] = true
+		}
+		return true
+	}
+	if r.isKnockVerifiedLocked(userID) {
+		return true
+	}
+	cleaned := strings.TrimSpace(knock)
+	if cleaned != "" && strings.EqualFold(cleaned, r.State.SecretKnock) {
+		if userID != "" {
+			if r.knockVerified == nil {
+				r.knockVerified = make(map[string]bool)
+			}
+			r.knockVerified[userID] = true
+		}
+		return true
+	}
+	scope := NormalizeSecretKnockScope(r.State.SecretKnockScope)
+	if isSpectator && (scope == "players" || (userID != "" && r.hasSpectatorLocked(userID))) {
+		return true
+	}
+	return false
 }
 
 // SnapshotFor returns a thread-safe state view for the given viewer.
@@ -420,12 +515,18 @@ func (r *Room) RemoveClient(c *Client) {
 			break
 		}
 	}
-	if c.IsSpectator && len(r.State.Spectators) > 0 {
+	if !stillConnected && c.IsSpectator && len(r.State.Spectators) > 0 {
 		next := make([]*Spectator, 0, len(r.State.Spectators))
 		for _, sp := range r.State.Spectators {
-			if sp.ID != c.ID {
-				next = append(next, sp)
+			if sp.ID == c.ID {
+				// Keep spectator record across page refreshes if they have Grim access/state or spoiled-chat opt-in.
+				if sp.GrimApproved || sp.GrimSeen || sp.GrimRequested || sp.SpoiledChatOptIn {
+					sp.Connected = false
+					next = append(next, sp)
+				}
+				continue
 			}
+			next = append(next, sp)
 		}
 		r.State.Spectators = next
 	}
@@ -499,24 +600,33 @@ func (r *Room) updateHostConnectedLocked() {
 			if cl.Name != "" {
 				r.State.HostName = cl.Name
 			}
+			r.State.HostPronouns = cl.Pronouns
 			r.State.HostAvatarURL = cl.AvatarURL
 			r.State.HostSpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
+			r.State.HostNameplateTheme = normalizeNameplateTheme(cl.NameplateTheme)
+			r.State.HostNameplateStyle = normalizeNameplateStyle(cl.NameplateStyle)
 			r.State.HostSupporterTier = cl.SupporterTier
 		} else if ch := r.State.FindCoHost(cl.ID); ch != nil {
 			coConnected[ch.ID] = true
 			if cl.Name != "" {
 				ch.Name = cl.Name
 			}
+			ch.Pronouns = cl.Pronouns
 			ch.AvatarURL = cl.AvatarURL
 			ch.SpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
+			ch.NameplateTheme = normalizeNameplateTheme(cl.NameplateTheme)
+			ch.NameplateStyle = normalizeNameplateStyle(cl.NameplateStyle)
 			ch.SupporterTier = cl.SupporterTier
 		} else if cl.IsStoryteller && r.State.HostUserID == "" {
 			hostConnected = true
 			if cl.Name != "" {
 				r.State.HostName = cl.Name
 			}
+			r.State.HostPronouns = cl.Pronouns
 			r.State.HostAvatarURL = cl.AvatarURL
 			r.State.HostSpeakingColor = normalizeSpeakingColor(cl.SpeakingColor)
+			r.State.HostNameplateTheme = normalizeNameplateTheme(cl.NameplateTheme)
+			r.State.HostNameplateStyle = normalizeNameplateStyle(cl.NameplateStyle)
 			r.State.HostSupporterTier = cl.SupporterTier
 		}
 	}
@@ -587,8 +697,20 @@ func (r *Room) ApplyUserProfileUpdate(userID, displayName, pronouns, pointerStyl
 			r.State.HostAvatarURL = cleanAvatar
 			dirty = true
 		}
+		if r.State.HostPronouns != cleanPronouns {
+			r.State.HostPronouns = cleanPronouns
+			dirty = true
+		}
 		if r.State.HostSpeakingColor != cleanSpeaking {
 			r.State.HostSpeakingColor = cleanSpeaking
+			dirty = true
+		}
+		if r.State.HostNameplateTheme != cleanNPTheme {
+			r.State.HostNameplateTheme = cleanNPTheme
+			dirty = true
+		}
+		if r.State.HostNameplateStyle != cleanNPStyle {
+			r.State.HostNameplateStyle = cleanNPStyle
 			dirty = true
 		}
 		if r.State.HostSupporterTier != cleanSupporter {
@@ -602,12 +724,24 @@ func (r *Room) ApplyUserProfileUpdate(userID, displayName, pronouns, pointerStyl
 			ch.Name = name
 			dirty = true
 		}
+		if ch.Pronouns != cleanPronouns {
+			ch.Pronouns = cleanPronouns
+			dirty = true
+		}
 		if ch.AvatarURL != cleanAvatar {
 			ch.AvatarURL = cleanAvatar
 			dirty = true
 		}
 		if ch.SpeakingColor != cleanSpeaking {
 			ch.SpeakingColor = cleanSpeaking
+			dirty = true
+		}
+		if ch.NameplateTheme != cleanNPTheme {
+			ch.NameplateTheme = cleanNPTheme
+			dirty = true
+		}
+		if ch.NameplateStyle != cleanNPStyle {
+			ch.NameplateStyle = cleanNPStyle
 			dirty = true
 		}
 		if ch.SupporterTier != cleanSupporter {

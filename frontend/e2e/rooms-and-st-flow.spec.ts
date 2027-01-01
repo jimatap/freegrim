@@ -89,6 +89,11 @@ test('Text-chat rooms (no LiveKit), in-universe room names, private invite dropd
       .first()
       .getByRole('button', { name: /^Invite$/i })
       .click();
+    // Sender stays in Town Square until the invitee accepts
+    await expect(playerPage.locator('section[aria-label="Room Video Grid"]')).toHaveCount(0);
+    const acceptInviteBtn = stPage.getByRole('button', { name: /^(Join|Accept)/i }).first();
+    await expect(acceptInviteBtn).toBeVisible();
+    await acceptInviteBtn.click();
     await expect(
       playerPage
         .locator('section[aria-label="Room Video Grid"]')

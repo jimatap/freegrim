@@ -6,6 +6,8 @@ import { ViewAsBanner } from './components/ViewAsBanner';
 import { AppConfigProvider, useAppConfig } from './config/appConfig';
 import { applyTableTheme, resolveEffectiveTheme } from './themes';
 import { applyTokenArtStyle, getTokenArtStyle } from './tokenArt';
+import { applyMotionPreferences } from './avatarMotion';
+import { extractAndStripSecretKnockFromUrl } from './utils/secretKnock';
 import type { UserSession, ViewAsMode } from './types/game';
 
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
@@ -149,6 +151,7 @@ const AppContent: React.FC = () => {
   const [activeGame, setActiveGame] = useState<ActiveGame | null>(() => {
     const urlCode = parseGameCodeFromUrl();
     if (!urlCode) return null;
+    extractAndStripSecretKnockFromUrl(urlCode);
     const saved = loadRoomSession(urlCode);
     const coToken = parseCoHostTokenFromUrl();
     if (saved && coToken && !saved.coHostToken) {
@@ -181,6 +184,7 @@ const AppContent: React.FC = () => {
 
   // Apply the user's active Table & Token theme (enforces Parchment & Wax for non-supporters).
   useEffect(() => {
+    applyMotionPreferences();
     applyTableTheme(resolveEffectiveTheme(user));
     if (user && !user.isGuest && user.tokenArtStyle) {
       applyTokenArtStyle(user.tokenArtStyle);

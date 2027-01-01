@@ -30,13 +30,24 @@ import {
 } from '../themes';
 import { DEFAULT_TOKEN_ART_STYLE, TOKEN_ART_STYLES } from '../tokenArt';
 import {
+  getWhisperTrailDisplayMode,
   getWhisperTrailStyle,
+  saveWhisperTrailDisplayMode,
   saveWhisperTrailStyle,
+  WHISPER_TRAIL_DISPLAY_OPTIONS,
   WHISPER_TRAIL_STYLES,
+  type WhisperTrailDisplayMode,
   type WhisperTrailStyle,
 } from '../whisperTrail';
 import { api } from '../api/client';
-import { getDisableGifAnimations, saveDisableGifAnimations } from '../avatarMotion';
+import {
+  getDisableNameplateAnimations,
+  getRawDisableGifAnimations,
+  getReduceUiAnimations,
+  saveDisableGifAnimations,
+  saveDisableNameplateAnimations,
+  saveReduceUiAnimations,
+} from '../avatarMotion';
 import { BASE_AVATARS, isBaseAvatarUrl } from '../baseAvatars';
 import { AvatarImage } from './AvatarImage';
 import { getInitials } from '../utils/initials';
@@ -51,6 +62,7 @@ export interface UserPreferencesValues {
   tableTheme: TableThemeId;
   tokenArtStyle: TokenArtStyle;
   whisperTrailStyle?: WhisperTrailStyle;
+  whisperTrailDisplayMode?: WhisperTrailDisplayMode;
   avatarUrl: string;
   waxSealColor: WaxSealColorId;
   speakingColor: SpeakingColorId;
@@ -195,8 +207,17 @@ export const UserPreferencesModal: React.FC<Props> = ({
   const [whisperTrailStyle, setWhisperTrailStyle] = useState<WhisperTrailStyle>(() =>
     initialValues.whisperTrailStyle || getWhisperTrailStyle()
   );
+  const [whisperTrailDisplayMode, setWhisperTrailDisplayMode] = useState<WhisperTrailDisplayMode>(() =>
+    initialValues.whisperTrailDisplayMode || getWhisperTrailDisplayMode()
+  );
   const [disableGifAnimations, setDisableGifAnimations] = useState<boolean>(() =>
-    getDisableGifAnimations()
+    getRawDisableGifAnimations()
+  );
+  const [disableNameplateAnimations, setDisableNameplateAnimations] = useState<boolean>(() =>
+    getDisableNameplateAnimations()
+  );
+  const [reduceUiAnimations, setReduceUiAnimations] = useState<boolean>(() =>
+    getReduceUiAnimations()
   );
   const [avatarUrl, setAvatarUrl] = useState<string>(() => {
     const val = (initialValues.avatarUrl || '').trim();
@@ -252,7 +273,12 @@ export const UserPreferencesModal: React.FC<Props> = ({
     setTableTheme(hasPro ? initialValues.tableTheme || DEFAULT_TABLE_THEME : DEFAULT_TABLE_THEME);
     setTokenArtStyle(initialValues.tokenArtStyle || DEFAULT_TOKEN_ART_STYLE);
     setWhisperTrailStyle(initialValues.whisperTrailStyle || getWhisperTrailStyle());
-    setDisableGifAnimations(getDisableGifAnimations());
+    setWhisperTrailDisplayMode(
+      initialValues.whisperTrailDisplayMode || getWhisperTrailDisplayMode()
+    );
+    setDisableGifAnimations(getRawDisableGifAnimations());
+    setDisableNameplateAnimations(getDisableNameplateAnimations());
+    setReduceUiAnimations(getReduceUiAnimations());
     setAvatarUrl(
       initialValues.avatarUrl && (hasPro || isBaseAvatarUrl(initialValues.avatarUrl))
         ? initialValues.avatarUrl
@@ -397,7 +423,10 @@ function dataUrlToBlob(dataUrl: string): Blob {
     }
     const resolvedPtt = pttKey && pttKey !== 'Space' ? pttKey : 'KeyV';
     saveWhisperTrailStyle(whisperTrailStyle);
+    saveWhisperTrailDisplayMode(whisperTrailDisplayMode);
     saveDisableGifAnimations(disableGifAnimations);
+    saveDisableNameplateAnimations(disableNameplateAnimations);
+    saveReduceUiAnimations(reduceUiAnimations);
     void onSave({
       displayName: trimmedName,
       pronouns: pronouns.trim(),
@@ -407,6 +436,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
       tableTheme: hasPro ? tableTheme : DEFAULT_TABLE_THEME,
       tokenArtStyle,
       whisperTrailStyle,
+      whisperTrailDisplayMode,
       avatarUrl: hasPro || isBaseAvatarUrl(avatarUrl) ? avatarUrl : '',
       waxSealColor: hasPro ? waxSealColor : DEFAULT_WAX_SEAL_COLOR,
       speakingColor: hasPro ? speakingColor : DEFAULT_SPEAKING_COLOR,
@@ -833,6 +863,122 @@ function dataUrlToBlob(dataUrl: string): Blob {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setDisableGifAnimations(opt.disabled)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: '0.16rem',
+                    padding: '0.48rem 0.6rem',
+                    borderRadius: '8px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                    color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                    transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                  }}
+                >
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '0.63rem', color: 'var(--text-muted)', lineHeight: 1.25 }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Pride & Heritage Outline Animations */}
+        <div style={{ marginTop: '0.2rem' }}>
+          <div
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.07em',
+              color: 'var(--text-muted)',
+              marginBottom: '0.4rem',
+            }}
+          >
+            Pride &amp; Heritage Outline Animations
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.45rem' }}>
+            {([
+              {
+                disabled: false,
+                label: 'Shimmering',
+                desc: 'Gentle animated gradient on Pride & Heritage outlines',
+              },
+              {
+                disabled: true,
+                label: 'Static Colors',
+                desc: 'Keep Pride & Heritage colors without shimmer motion',
+              },
+            ] as const).map((opt) => {
+              const active = disableNameplateAnimations === opt.disabled;
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`nameplate-motion-${opt.disabled ? 'static' : 'shimmer'}`}
+                  onClick={() => setDisableNameplateAnimations(opt.disabled)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: '0.16rem',
+                    padding: '0.48rem 0.6rem',
+                    borderRadius: '8px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                    color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                    transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                  }}
+                >
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '0.63rem', color: 'var(--text-muted)', lineHeight: 1.25 }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Reduced Motion (All UI Animations) */}
+        <div style={{ marginTop: '0.2rem' }}>
+          <div
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.07em',
+              color: 'var(--text-muted)',
+              marginBottom: '0.4rem',
+            }}
+          >
+            Interface Motion &amp; Transitions
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.45rem' }}>
+            {([
+              {
+                disabled: false,
+                label: 'Standard Motion',
+                desc: 'Smooth fades, pops, and hover transitions',
+              },
+              {
+                disabled: true,
+                label: 'Reduced Motion',
+                desc: 'Turn off UI animations, outline shimmer, and GIF motion',
+              },
+            ] as const).map((opt) => {
+              const active = reduceUiAnimations === opt.disabled;
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`ui-motion-${opt.disabled ? 'reduced' : 'standard'}`}
+                  onClick={() => setReduceUiAnimations(opt.disabled)}
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -1473,6 +1619,32 @@ function dataUrlToBlob(dataUrl: string): Blob {
               Free
             </span>
           </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem', marginBottom: '0.45rem' }}>
+            {WHISPER_TRAIL_DISPLAY_OPTIONS.map((opt) => {
+              const active = whisperTrailDisplayMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`whisper-trail-display-${opt.id}`}
+                  onClick={() => setWhisperTrailDisplayMode(opt.id)}
+                  style={{
+                    padding: '0.45rem 0.5rem',
+                    borderRadius: '7px',
+                    textAlign: 'center',
+                    cursor: 'pointer',
+                    border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                    background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                    color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                  }}
+                >
+                  <div style={{ fontSize: '0.76rem', fontWeight: 600 }}>{opt.label}</div>
+                  <div style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.38rem' }}>
             {WHISPER_TRAIL_STYLES.map((opt) => {
               const active = whisperTrailStyle === opt.id;
@@ -1499,7 +1671,9 @@ function dataUrlToBlob(dataUrl: string): Blob {
             })}
           </div>
           <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginTop: '0.32rem', lineHeight: 1.35 }}>
-            Animates between two neighbors whenever they exchange a whisper. Longer whispers travel larger (capped).
+            {whisperTrailDisplayMode === 'smoke'
+              ? 'Shows all neighbor whispers on your screen as subtle Whisper Smoke. Your chosen trail above is still used when others view your whispers.'
+              : 'Displays each player\'s chosen whisper trail across the circle. Longer whispers travel larger (capped).'}
           </div>
         </div>
           </div>

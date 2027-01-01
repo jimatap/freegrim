@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import type { ReminderToken, Role } from '../types/game';
 import { TEAM_COLORS } from './RoleIcon';
-import { resolveReminderDescription, resolveReminderIcon } from './ReminderTokenBadge';
+import { ReminderArtwork, resolveReminderDescription } from './ReminderTokenBadge';
 
 interface ReminderTooltipProps {
   token: Pick<ReminderToken, 'label' | 'color' | 'iconKey' | 'roleId'>;
@@ -150,7 +150,7 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
 
   const accent = token.color || (role ? TEAM_COLORS[role.team] : '#b88428') || '#b88428';
   const badgeColor = role ? TEAM_COLORS[role.team] || accent : accent;
-  const Icon = resolveReminderIcon(token.iconKey || role?.iconKey, token.label);
+  const artIconKey = token.iconKey || role?.iconKey;
 
   const bodyText =
     description?.trim() ||
@@ -223,21 +223,21 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.48rem', minWidth: 0 }}>
                 <span
-                  className="wt-parchment-disc"
                   style={{
                     position: 'relative',
-                    width: 28,
-                    height: 28,
+                    width: 30,
+                    height: 30,
                     borderRadius: '999px',
+                    background: `radial-gradient(circle at 35% 30%, ${accent}e6, #18110e)`,
                     border: `2px ${isPrivateNote ? 'dashed' : 'solid'} ${accent}`,
                     boxShadow: `inset 0 0 7px ${accent}55, 0 2px 5px rgba(0, 0, 0, 0.6)`,
                     display: 'grid',
                     placeItems: 'center',
-                    color: accent,
+                    color: '#fff6e6',
                     flexShrink: 0,
                   }}
                 >
-                  <Icon size={14} strokeWidth={2.35} />
+                  <ReminderArtwork iconKey={artIconKey} label={token.label} size={20} tintColor="#fff6e6" />
                 </span>
                 <div style={{ minWidth: 0 }}>
                   <div

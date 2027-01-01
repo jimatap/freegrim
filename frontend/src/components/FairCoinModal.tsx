@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Coins, Dices, RotateCw, Sparkles, X } from 'lucide-react';
+import { Coins, Dices, FileText, Hand, RotateCw, Scissors, Sparkles, X } from 'lucide-react';
 import { useTokenArtStyle } from '../tokenArt';
 import type { TableLot } from '../types/game';
 
 const PRESET_DICE = [4, 6, 8, 10, 12, 20] as const;
+const RPS_OUTCOMES = ['Rock', 'Paper', 'Scissors'] as const;
 
 /**
  * Play a brief synthesized coin-ring or dice-rattle sound via Web Audio API.
  */
-export function playFairLotSound(kind: 'coin' | 'die'): void {
+export function playFairLotSound(kind: 'coin' | 'die' | 'rps'): void {
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -64,11 +65,11 @@ export function playFairLotSound(kind: 'coin' | 'die'): void {
 interface PickerProps {
   open: boolean;
   onClose: () => void;
-  onCast: (kind: 'coin' | 'die', sides: number, label: string) => void;
+  onCast: (kind: 'coin' | 'die' | 'rps', sides: number, label: string) => void;
 }
 
 export const FairCoinPickerModal: React.FC<PickerProps> = ({ open, onClose, onCast }) => {
-  const [kind, setKind] = useState<'coin' | 'die'>('coin');
+  const [kind, setKind] = useState<'coin' | 'die' | 'rps'>('coin');
   const [sides, setSides] = useState<number>(6);
   const [customSides, setCustomSides] = useState<string>('');
   const [label, setLabel] = useState<string>('');
@@ -88,9 +89,11 @@ export const FairCoinPickerModal: React.FC<PickerProps> = ({ open, onClose, onCa
   const effectiveSides =
     kind === 'coin'
       ? 2
-      : customSides.trim() !== '' && Number.isFinite(parsedCustom) && parsedCustom >= 2 && parsedCustom <= 100
-        ? Math.floor(parsedCustom)
-        : sides;
+      : kind === 'rps'
+        ? 3
+        : customSides.trim() !== '' && Number.isFinite(parsedCustom) && parsedCustom >= 2 && parsedCustom <= 100
+          ? Math.floor(parsedCustom)
+          : sides;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,22 +152,31 @@ export const FairCoinPickerModal: React.FC<PickerProps> = ({ open, onClose, onCa
         </p>
 
         {/* Mode toggle */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.4rem' }}>
           <button
             type="button"
             className={`btn ${kind === 'coin' ? 'btn-primary' : ''}`}
-            style={{ justifyContent: 'center', gap: '0.4rem' }}
+            style={{ justifyContent: 'center', gap: '0.32rem', fontSize: '0.78rem', padding: '0.45rem 0.4rem' }}
             onClick={() => setKind('coin')}
           >
-            <Coins size={15} /> Coin Flip
+            <Coins size={14} /> Coin Flip
           </button>
           <button
             type="button"
             className={`btn ${kind === 'die' ? 'btn-primary' : ''}`}
-            style={{ justifyContent: 'center', gap: '0.4rem' }}
+            style={{ justifyContent: 'center', gap: '0.32rem', fontSize: '0.78rem', padding: '0.45rem 0.4rem' }}
             onClick={() => setKind('die')}
           >
-            <Dices size={15} /> Die Roll
+            <Dices size={14} /> Die Roll
+          </button>
+          <button
+            type="button"
+            data-testid="fair-coin-mode-rps"
+            className={`btn ${kind === 'rps' ? 'btn-primary' : ''}`}
+            style={{ justifyContent: 'center', gap: '0.32rem', fontSize: '0.78rem', padding: '0.45rem 0.4rem' }}
+            onClick={() => setKind('rps')}
+          >
+            <Scissors size={14} /> R-P-S
           </button>
         </div>
 
@@ -228,7 +240,13 @@ export const FairCoinPickerModal: React.FC<PickerProps> = ({ open, onClose, onCa
             type="text"
             className="input"
             maxLength={60}
-            placeholder={kind === 'coin' ? 'e.g. Tiebreak: Heads = Alice, Tails = Bob' : 'e.g. Random seat or rule tiebreak'}
+            placeholder={
+              kind === 'coin'
+                ? 'e.g. Tiebreak: Heads = Alice, Tails = Bob'
+                : kind === 'rps'
+                ? 'e.g. Rock-Paper-Scissors tiebreak'
+                : 'e.g. Random seat or rule tiebreak'
+            }
             value={label}
             onChange={(e) => setLabel(e.target.value)}
           />
@@ -239,8 +257,12 @@ export const FairCoinPickerModal: React.FC<PickerProps> = ({ open, onClose, onCa
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" style={{ gap: '0.4rem' }}>
-            {kind === 'coin' ? <Coins size={15} /> : <Dices size={15} />}
-            {kind === 'coin' ? 'Flip Coin for All' : `Roll d${effectiveSides} for All`}
+            {kind === 'coin' ? <Coins size={15} /> : kind === 'rps' ? <Scissors size={15} /> : <Dices size={15} />}
+            {kind === 'coin'
+              ? 'Flip Coin for All'
+              : kind === 'rps'
+              ? 'Throw R-P-S for All'
+              : `Roll d${effectiveSides} for All`}
           </button>
         </div>
       </form>
@@ -252,7 +274,7 @@ interface OverlayProps {
   lot: TableLot | null;
   isStoryteller: boolean;
   onClose: () => void;
-  onRecast: (kind: 'coin' | 'die', sides: number, label: string) => void;
+  onRecast: (kind: 'coin' | 'die' | 'rps', sides: number, label: string) => void;
   onOpenPicker: () => void;
   onClearForTable: () => void;
 }
@@ -272,9 +294,9 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
   useEffect(() => {
     if (!lot) return;
     setRolling(true);
-    const maxSides = lot.kind === 'die' ? Math.max(2, lot.sides || 6) : 2;
+    const maxSides = lot.kind === 'die' ? Math.max(2, lot.sides || 6) : lot.kind === 'rps' ? 3 : 2;
     let tick: number | undefined;
-    if (lot.kind === 'die') {
+    if (lot.kind === 'die' || lot.kind === 'rps') {
       tick = window.setInterval(() => {
         setPreviewNumber(Math.floor(Math.random() * maxSides) + 1);
       }, 70);
@@ -301,8 +323,12 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
   if (!lot) return null;
 
   const isCoin = lot.kind === 'coin';
+  const isRps = lot.kind === 'rps';
   const isHeads = isCoin && lot.result === 1;
-  const sides = lot.sides || (isCoin ? 2 : 6);
+  const sides = lot.sides || (isCoin ? 2 : isRps ? 3 : 6);
+  const displayRpsOutcome = rolling
+    ? RPS_OUTCOMES[(previewNumber - 1) % 3]
+    : lot.outcome || RPS_OUTCOMES[Math.max(0, Math.min(2, (lot.result || 1) - 1))];
 
   return (
     <div
@@ -361,7 +387,7 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
             }}
           >
             <Sparkles size={13} />
-            Fair Coin · {isCoin ? 'Coin Flip' : `d${sides} Roll`}
+            Fair Coin · {isCoin ? 'Coin Flip' : isRps ? 'Rock-Paper-Scissors' : `d${sides} Roll`}
           </span>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close">
             <X size={13} />
@@ -478,7 +504,44 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
                     HEADS
                   </span>
                 </>
+              ) : isRps ? (
+            <div
+              key={lot.id}
+              data-testid="fair-coin-rps-medallion"
+              style={{
+                width: '106px',
+                height: '106px',
+                borderRadius: '999px',
+                background: 'radial-gradient(circle at 32% 28%, #f5e6c5 0%, #c89b56 58%, #6d4a1b 100%)',
+                border: '3px solid #f7dc9b',
+                boxShadow:
+                  'inset 0 2px 6px rgba(255, 248, 224, 0.55), inset 0 -4px 10px rgba(0, 0, 0, 0.45), 0 10px 24px rgba(0, 0, 0, 0.55)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.2rem',
+                animation: rolling
+                  ? 'fairDieTumble 850ms cubic-bezier(0.25, 0.75, 0.35, 1) forwards'
+                  : 'fairLotSettle 360ms ease-out forwards',
+                color: '#2b1b0a',
+              }}
+            >
+              {displayRpsOutcome === 'Rock' ? (
+                <Hand size={36} strokeWidth={2.3} />
+              ) : displayRpsOutcome === 'Paper' ? (
+                <FileText size={36} strokeWidth={2.3} />
               ) : (
+                <Scissors size={36} strokeWidth={2.3} />
+              )}
+              <span
+                className="display-title"
+                style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase' }}
+              >
+                {displayRpsOutcome}
+              </span>
+            </div>
+          ) : (
                 <>
                   <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
                     <path
@@ -495,6 +558,43 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
                   </span>
                 </>
               )}
+            </div>
+          ) : isRps ? (
+            <div
+              key={lot.id}
+              data-testid="fair-coin-rps-medallion"
+              style={{
+                width: '106px',
+                height: '106px',
+                borderRadius: '999px',
+                background: 'radial-gradient(circle at 32% 28%, #f5e6c5 0%, #c89b56 58%, #6d4a1b 100%)',
+                border: '3px solid #f7dc9b',
+                boxShadow:
+                  'inset 0 2px 6px rgba(255, 248, 224, 0.55), inset 0 -4px 10px rgba(0, 0, 0, 0.45), 0 10px 24px rgba(0, 0, 0, 0.55)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.2rem',
+                animation: rolling
+                  ? 'fairDieTumble 850ms cubic-bezier(0.25, 0.75, 0.35, 1) forwards'
+                  : 'fairLotSettle 360ms ease-out forwards',
+                color: '#2b1b0a',
+              }}
+            >
+              {displayRpsOutcome === 'Rock' ? (
+                <Hand size={36} strokeWidth={2.3} />
+              ) : displayRpsOutcome === 'Paper' ? (
+                <FileText size={36} strokeWidth={2.3} />
+              ) : (
+                <Scissors size={36} strokeWidth={2.3} />
+              )}
+              <span
+                className="display-title"
+                style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase' }}
+              >
+                {displayRpsOutcome}
+              </span>
             </div>
           ) : (
             <div
@@ -556,7 +656,15 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
             minHeight: '1.7rem',
           }}
         >
-          {rolling ? (isCoin ? 'Flipping...' : 'Rolling...') : isCoin ? lot.outcome : `Rolled ${lot.outcome}`}
+          {rolling
+            ? isCoin
+              ? 'Flipping...'
+              : isRps
+              ? 'Throwing...'
+              : 'Rolling...'
+            : isCoin || isRps
+            ? lot.outcome
+            : `Rolled ${lot.outcome}`}
         </div>
 
         <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
@@ -585,7 +693,7 @@ export const FairCoinOverlay: React.FC<OverlayProps> = ({
                 style={{ gap: '0.3rem' }}
                 onClick={() => onRecast(lot.kind, sides, lot.label || '')}
               >
-                <RotateCw size={12} /> {isCoin ? 'Flip Again' : `Roll d${sides} Again`}
+                <RotateCw size={12} /> {isCoin ? 'Flip Again' : isRps ? 'Throw Again' : `Roll d${sides} Again`}
               </button>
               <button
                 type="button"

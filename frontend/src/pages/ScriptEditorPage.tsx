@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BookOpen,
   Check,
   Copy,
   Download,
@@ -23,6 +24,12 @@ import {
 } from 'lucide-react';
 import { MAX_SCRIPT_BYTES, api } from '../api/client';
 import { parseScriptJson, toParlorSpec } from '../utils/parlorspec';
+import {
+  deleteCustomCharacterFromLibrary,
+  findLibraryMatch,
+  loadCustomCharacters,
+  saveCustomCharacterToLibrary,
+} from '../utils/customCharacters';
 import { ConfirmModal, type ConfirmConfig } from '../components/ConfirmModal';
 import { HelpTip } from '../components/HelpTip';
 import {
@@ -156,8 +163,8 @@ function createStarterScript(): Script {
   return {
     id: 'midnight_vigil',
     name: 'Midnight Vigil',
-    author: '',
-    difficulty: 'Custom',
+    author: 'GrimCircle',
+    difficulty: 'Beginner',
     description: 'A custom GrimCircle tale forged by candlelight.',
     accentColor: '#8a2323',
     roles: [
@@ -292,6 +299,109 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
   const [error, setError] = useState('');
   const [confirmDialog, setConfirmDialog] = useState<ConfirmConfig | null>(null);
 
+  // Reusable Custom Characters Library state
+  const [rosterPaneTab, setRosterPaneTab] = useState<'script' | 'custom'>('script');
+  const [customLibrary, setCustomLibrary] = useState<Role[]>([]);
+  const [customLibSearch, setCustomLibSearch] = useState('');
+  const [customLibTeamFilter, setCustomLibTeamFilter] = useState<'all' | TeamType>('all');
+  const [pendingLibraryOverwrite, setPendingLibraryOverwrite] = useState<Role | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadCustomCharacters(user).then((list) => {
+      if (!cancelled) setCustomLibrary(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const filteredCustomLibrary = useMemo(() => {
+    const q = customLibSearch.trim().toLowerCase();
+    return customLibrary.filter((c) => {
+      if (customLibTeamFilter !== 'all' && c.team !== customLibTeamFilter) return false;
+      if (q && !c.name.toLowerCase().includes(q) && !c.ability.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [customLibrary, customLibSearch, customLibTeamFilter]);
+
+  const executeSaveRoleToCustomLibrary = async (overwrite: boolean, targetId?: string) => {
+    if (!selectedRole || !selectedRole.name.trim()) {
+      setError('Give the role a name before saving it to your Custom Characters library.');
+      return;
+    }
+    try {
+      const { saved, library: nextLib } = await saveCustomCharacterToLibrary(selectedRole, user, {
+        overwrite,
+        targetId,
+      });
+      setCustomLibrary(nextLib);
+      setPendingLibraryOverwrite(null);
+      setError('');
+      setNotice(
+        overwrite
+          ? `Overwrote "${saved.name}" in your Custom Characters library.`
+          : `Saved "${saved.name}" as a new character in your Custom Characters library.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save custom character.');
+    }
+  };
+
+  const handleSaveRoleToCustomLibrary = () => {
+    if (!selectedRole || !selectedRole.name.trim()) {
+      setError('Give the role a name before saving it to your Custom Characters library.');
+      return;
+    }
+    const existing = findLibraryMatch(customLibrary, selectedRole);
+    if (existing) {
+      setPendingLibraryOverwrite(existing);
+      return;
+    }
+    void executeSaveRoleToCustomLibrary(false);
+  };
+
+  const handleAddCustomCharacterToScript = (char: Role) => {
+    const existingIds = new Set(script.roles.map((r) => r.id));
+    let nextId = char.id;
+    if (existingIds.has(nextId)) {
+      let n = 2;
+      while (existingIds.has(`${char.id}_${n}`)) n++;
+      nextId = `${char.id}_${n}`;
+    }
+    const copy: Role = {
+      ...char,
+      id: nextId,
+      reminders: [...(char.reminders || [])],
+    };
+    setScript((prev) => ({
+      ...prev,
+      roles: [...prev.roles, copy],
+    }));
+    setSelectedIdx(script.roles.length);
+    setPendingLibraryOverwrite(null);
+    setNotice(`Added "${char.name}" from your Custom Characters library to this script.`);
+  };
+
+  const handleDeleteCustomCharacter = (char: Role) => {
+    setConfirmDialog({
+      title: 'Delete Custom Character',
+      message: `Remove "${char.name}" from your saved Custom Characters library? Scripts that already include it will not be affected.`,
+      confirmLabel: 'Delete',
+      tone: 'danger',
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          const nextLib = await deleteCustomCharacterFromLibrary(char.id, user);
+          setCustomLibrary(nextLib);
+          setNotice(`Removed "${char.name}" from your Custom Characters library.`);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to delete custom character.');
+        }
+      },
+    });
+  };
+
   // Script Forge state
   const [aiStatus, setAiStatus] = useState<{ configured: boolean; model: string; allowed: boolean }>({
     configured: false,
@@ -303,6 +413,18 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
   const [aiBusy, setAiBusy] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<Script | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Script Forge import-from-another-platform modal state
+  const [showForgeImportModal, setShowForgeImportModal] = useState(false);
+  const [forgeImportSource, setForgeImportSource] = useState('');
+  const [forgeImportFilename, setForgeImportFilename] = useState('');
+  const [forgeImportNotes, setForgeImportNotes] = useState('');
+  const [forgeImportBusy, setForgeImportBusy] = useState(false);
+  const [forgeImportError, setForgeImportError] = useState('');
+  const [pendingUnparsedImport, setPendingUnparsedImport] = useState<{
+    source: string;
+    filename: string;
+  } | null>(null);
 
   const isSubscriber = Boolean(user?.hasPro || aiStatus.allowed);
 
@@ -743,16 +865,25 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
     if (!file) return;
     setError('');
     setNotice('');
+    setPendingUnparsedImport(null);
     if (file.size > MAX_SCRIPT_BYTES) {
       setError('Script file exceeds maximum allowed size of 512 KB.');
       return;
     }
     try {
       const raw = await file.text();
-      const parsed = JSON.parse(raw) as unknown;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw) as unknown;
+      } catch {
+        setPendingUnparsedImport({ source: raw, filename: file.name });
+        setError('Could not parse file as valid ParlorSpec JSON.');
+        return;
+      }
       const imported = parseScriptJson(parsed, new Set(Object.keys(TOKEN_ICON_MAP)));
       if (!imported) {
-        setError('Invalid script JSON: must be a valid ParlorSpec v0.3/v0.2 or legacy GrimCircle script with at least one role.');
+        setPendingUnparsedImport({ source: raw, filename: file.name });
+        setError('This file is not in ParlorSpec v0.3/v0.2 format.');
         return;
       }
       setScript(imported);
@@ -760,7 +891,121 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
       setShowLoadMenu(false);
       setNotice(`Imported "${imported.name}" (${imported.roles.length} roles).`);
     } catch {
-      setError('Could not parse file as valid JSON.');
+      setError('Could not read the selected file.');
+    }
+  };
+
+  const openForgeImportModal = (prefill?: { source: string; filename?: string }) => {
+    setShowLoadMenu(false);
+    setForgeImportError('');
+    if (prefill) {
+      setForgeImportSource(prefill.source);
+      setForgeImportFilename(prefill.filename || '');
+    }
+    setShowForgeImportModal(true);
+  };
+
+  const handleForgeImportFileSelect = async (file?: File) => {
+    if (!file) return;
+    setForgeImportError('');
+    if (file.size > MAX_SCRIPT_BYTES) {
+      setForgeImportError('Script file exceeds maximum allowed size of 512 KB.');
+      return;
+    }
+    try {
+      const text = await file.text();
+      setForgeImportSource(text);
+      setForgeImportFilename(file.name);
+    } catch {
+      setForgeImportError('Could not read the selected file.');
+    }
+  };
+
+  const handleForgeImportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const source = forgeImportSource.trim();
+    if (!source || forgeImportBusy) return;
+    setForgeImportError('');
+    setError('');
+    setNotice('');
+    setPendingUnparsedImport(null);
+
+    if (new Blob([source]).size > MAX_SCRIPT_BYTES) {
+      setForgeImportError('Script content exceeds maximum allowed size of 512 KB.');
+      return;
+    }
+
+    setForgeImportBusy(true);
+    try {
+      const res = await api.scriptForgeImport({
+        source,
+        filename: forgeImportFilename.trim() || undefined,
+        notes: forgeImportNotes.trim() || undefined,
+      });
+
+      const userTurn: ChatTurn = {
+        id: `u_import_${Date.now()}`,
+        role: 'user',
+        content: forgeImportFilename.trim()
+          ? `Import "${forgeImportFilename.trim()}" from another platform into ParlorSpec.`
+          : 'Import script from another platform into ParlorSpec.',
+      };
+      const assistantTurnId = `a_import_${Date.now()}`;
+      const assistantTurn: ChatTurn = {
+        id: assistantTurnId,
+        role: 'assistant',
+        content: res.reply,
+        proposedScript: res.script,
+      };
+      setChatTurns((prev) => [...prev, userTurn, assistantTurn]);
+
+      if (!res.script) {
+        setForgeImportError(
+          res.reply || 'Script Forge could not build a ParlorSpec script from this input.'
+        );
+        return;
+      }
+
+      const converted = res.script;
+      setShowForgeImportModal(false);
+      setForgeImportSource('');
+      setForgeImportFilename('');
+      setForgeImportNotes('');
+
+      const hasCurrentScript = script.roles.length > 0 || script.name.trim() !== '';
+      if (hasCurrentScript) {
+        const currentLabel = script.name.trim() || 'Untitled Script';
+        setConfirmDialog({
+          title: 'Replace Current Script?',
+          message: `Script Forge built "${converted.name}" (${converted.roles.length} roles) in ParlorSpec format. Loading it will clear "${currentLabel}" from the editor. Unsaved changes will be lost.`,
+          confirmLabel: 'Clear & Load Script',
+          cancelLabel: 'Keep Current Script',
+          tone: 'danger',
+          onConfirm: () => {
+            setUndoSnapshot(script);
+            setScript(converted);
+            setSelectedIdx(0);
+            setChatTurns((prev) =>
+              prev.map((t) => (t.id === assistantTurnId ? { ...t, applied: true } : t))
+            );
+            setNotice(`Loaded "${converted.name}" (${converted.roles.length} roles) into the editor.`);
+          },
+        });
+      } else {
+        setUndoSnapshot(null);
+        setScript(converted);
+        setSelectedIdx(0);
+        setChatTurns((prev) =>
+          prev.map((t) => (t.id === assistantTurnId ? { ...t, applied: true } : t))
+        );
+        setNotice(`Loaded "${converted.name}" (${converted.roles.length} roles) into the editor.`);
+      }
+    } catch (err) {
+      setForgeImportError(
+        err instanceof Error ? err.message : 'Script Forge could not convert this script.'
+      );
+    } finally {
+      setForgeImportBusy(false);
     }
   };
 
@@ -1014,6 +1259,17 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                     }}
                   />
                 </label>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ justifyContent: 'space-between' }}
+                  onClick={() => openForgeImportModal()}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Sparkles size={13} color="#c49852" /> Import from Another Platform
+                  </span>
+                  <SupporterBadge tier="inner_circle" locked={!isSubscriber} compact />
+                </button>
                 {user && !user.isGuest && (
                   <button
                     type="button"
@@ -1169,12 +1425,38 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: '0.6rem',
+            flexWrap: 'wrap',
           }}
         >
           <span>{error}</span>
-          <button type="button" onClick={() => setError('')} style={{ background: 'transparent', border: 'none', color: 'inherit' }}>
-            <X size={14} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            {pendingUnparsedImport && isSubscriber && aiStatus.configured && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ fontSize: '0.74rem', padding: '0.24rem 0.55rem' }}
+                onClick={() => {
+                  const pending = pendingUnparsedImport;
+                  setError('');
+                  setPendingUnparsedImport(null);
+                  openForgeImportModal(pending);
+                }}
+              >
+                <Sparkles size={12} /> Convert with Script Forge
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setPendingUnparsedImport(null);
+              }}
+              style={{ background: 'transparent', border: 'none', color: 'inherit' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1432,6 +1714,57 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
             overflowY: 'auto',
           }}
         >
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '0.3rem',
+              padding: '0.2rem',
+              borderRadius: '8px',
+              background: 'rgba(0,0,0,0.28)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setRosterPaneTab('script')}
+              style={{
+                padding: '0.32rem 0.4rem',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: rosterPaneTab === 'script' ? 'rgba(196, 152, 82, 0.22)' : 'transparent',
+                color: rosterPaneTab === 'script' ? '#f2dfb8' : 'var(--text-muted)',
+              }}
+            >
+              Script ({script.roles.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRosterPaneTab('custom')}
+              style={{
+                padding: '0.32rem 0.4rem',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: rosterPaneTab === 'custom' ? 'rgba(196, 152, 82, 0.22)' : 'transparent',
+                color: rosterPaneTab === 'custom' ? '#f2dfb8' : 'var(--text-muted)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.25rem',
+              }}
+            >
+              <BookOpen size={11} /> Custom ({customLibrary.length})
+            </button>
+          </div>
+
+          {rosterPaneTab === 'script' ? (
+            <>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 className="display-title" style={{ margin: 0, fontSize: '0.96rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
               Roles ({script.roles.length})
@@ -1568,6 +1901,124 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               </div>
             );
           })}
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+                <h2 className="display-title" style={{ margin: 0, fontSize: '0.92rem' }}>
+                  Custom Characters
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: '0.68rem', padding: '0.22rem 0.45rem', borderColor: 'var(--border-brass)', color: '#e6c580' }}
+                  onClick={handleSaveRoleToCustomLibrary}
+                  title="Save the currently selected role into your Custom Characters library"
+                >
+                  <Plus size={12} /> Save Current
+                </button>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                Characters saved from in-game edits or here. Click + Add to drop any into this script.
+              </p>
+              <input
+                className="input"
+                style={{ fontSize: '0.75rem', padding: '0.32rem 0.5rem' }}
+                placeholder="Search custom characters..."
+                value={customLibSearch}
+                onChange={(e) => setCustomLibSearch(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setCustomLibTeamFilter('all')}
+                  className="badge"
+                  style={{
+                    cursor: 'pointer',
+                    fontSize: '0.64rem',
+                    background: customLibTeamFilter === 'all' ? 'rgba(196, 152, 82, 0.25)' : 'transparent',
+                    color: customLibTeamFilter === 'all' ? '#f2dfb8' : 'var(--text-muted)',
+                  }}
+                >
+                  All
+                </button>
+                {TEAMS.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setCustomLibTeamFilter(t)}
+                    className="badge"
+                    style={{
+                      cursor: 'pointer',
+                      fontSize: '0.64rem',
+                      borderColor: customLibTeamFilter === t ? TEAM_COLORS[t] : undefined,
+                      background: customLibTeamFilter === t ? `${TEAM_COLORS[t]}25` : 'transparent',
+                      color: customLibTeamFilter === t ? TEAM_COLORS[t] : 'var(--text-muted)',
+                    }}
+                  >
+                    {TEAM_LABELS[t]}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                {filteredCustomLibrary.length === 0 ? (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', padding: '0.75rem 0.4rem', textAlign: 'center' }}>
+                    {customLibrary.length === 0
+                      ? 'No saved custom characters yet. Save any role from the editor or from an in-game session.'
+                      : 'No custom characters match your filter.'}
+                  </div>
+                ) : (
+                  filteredCustomLibrary.map((char) => (
+                    <div
+                      key={char.id}
+                      style={{
+                        padding: '0.45rem 0.5rem',
+                        borderRadius: '8px',
+                        background: 'rgba(212, 195, 160, 0.04)',
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.35rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <RoleIcon role={char} size={18} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: '0.79rem', fontWeight: 700, color: '#f2e6cf', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {char.name}
+                          </div>
+                          <div style={{ fontSize: '0.65rem', color: TEAM_COLORS[char.team] }}>
+                            {TEAM_LABELS[char.team]}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomCharacter(char)}
+                          title={`Delete ${char.name} from library`}
+                          style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.15rem' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                      {char.ability && (
+                        <div style={{ fontSize: '0.71rem', color: 'var(--text-secondary)', lineHeight: 1.3 }}>
+                          {char.ability}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ fontSize: '0.69rem', padding: '0.24rem 0.5rem', justifyContent: 'center' }}
+                        onClick={() => handleAddCustomCharacterToScript(char)}
+                      >
+                        <Plus size={12} /> Add to Script
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* CENTER COLUMN: Role Inspector & Engraved Icon Picker */}
@@ -1624,6 +2075,15 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   <button
                     type="button"
                     className="btn btn-sm"
+                    style={{ borderColor: 'var(--border-brass)', color: '#e6c580' }}
+                    onClick={handleSaveRoleToCustomLibrary}
+                    title="Save this character to your reusable Custom Characters library"
+                  >
+                    <BookOpen size={13} /> Save to Library
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
                     onClick={() => duplicateRole(selectedIdx)}
                     title="Duplicate role"
                   >
@@ -1640,6 +2100,51 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
                   </button>
                 </div>
               </div>
+
+              {pendingLibraryOverwrite && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: '8px',
+                    background: 'rgba(196, 152, 82, 0.14)',
+                    border: '1px solid rgba(196, 152, 82, 0.45)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <span>
+                    <strong>&ldquo;{pendingLibraryOverwrite.name}&rdquo;</strong> is already in your Custom Characters library. Overwrite it or save as a new character?
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setPendingLibraryOverwrite(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ borderColor: 'var(--border-brass)', color: '#e6c580' }}
+                      onClick={() => void executeSaveRoleToCustomLibrary(false)}
+                    >
+                      Save as New
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void executeSaveRoleToCustomLibrary(true, pendingLibraryOverwrite.id)}
+                    >
+                      Overwrite Existing
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Inline Undo Banner for Library Role Reuse */}
               {roleUndoSnapshot && roleUndoSnapshot.idx === selectedIdx && (
@@ -2521,15 +3026,28 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
               <HelpTip
                 label="Script Forge"
                 title="Script Forge"
-                text="An AI co-designer that can invent roles, balance night orders, and refine your script. Proposals preview before you click Apply, with one-click Undo."
+                text="A script-building co-designer that can draft roles, balance night orders, and refine your script. Proposals preview before you click Apply, with one-click Undo."
               />
               <SupporterBadge tier="inner_circle" locked={!isSubscriber} />
             </div>
-            {undoSnapshot && (
-              <button type="button" className="btn btn-sm" style={{ fontSize: '0.7rem' }} onClick={handleUndoAiApply}>
-                <RotateCcw size={12} /> Undo Apply
-              </button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              {isSubscriber && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: '0.7rem' }}
+                  onClick={() => openForgeImportModal()}
+                  title="Import a script from another platform and build a ParlorSpec script"
+                >
+                  <Upload size={12} /> Import Script
+                </button>
+              )}
+              {undoSnapshot && (
+                <button type="button" className="btn btn-sm" style={{ fontSize: '0.7rem' }} onClick={handleUndoAiApply}>
+                  <RotateCcw size={12} /> Undo Apply
+                </button>
+              )}
+            </div>
           </div>
 
           {!isSubscriber ? (
@@ -2773,6 +3291,199 @@ export const ScriptEditorPage: React.FC<Props> = ({ user, initialScriptId, onBac
           )}
         </aside>
       </div>
+
+      {showForgeImportModal && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 70 }}
+          onClick={() => {
+            if (!forgeImportBusy) setShowForgeImportModal(false);
+          }}
+        >
+          <div
+            className="modal-panel"
+            style={{
+              maxWidth: '580px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.85rem',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Sparkles size={17} color="#c49852" />
+                  <h2 className="display-title" style={{ margin: 0, fontSize: '1.22rem', color: '#f2e6cf' }}>
+                    Import from Another Platform
+                  </h2>
+                </div>
+                <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Upload or paste a script from another platform. Script Forge will attempt to build a ParlorSpec v0.3 compatible script and load it into the editor.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={forgeImportBusy}
+                onClick={() => setShowForgeImportModal(false)}
+                aria-label="Close import modal"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {!isSubscriber ? (
+              <div
+                style={{
+                  padding: '1rem',
+                  borderRadius: '8px',
+                  background: 'rgba(16, 12, 10, 0.6)',
+                  border: '1px dashed var(--border-brass)',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '0.65rem',
+                }}
+              >
+                <Lock size={20} color="#c49852" />
+                <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  Script Forge conversion is included with the <strong>Supporter ($4/mo)</strong> Patreon membership.
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setShowForgeImportModal(false);
+                    if ((!user || user.isGuest) && onOpenSignIn) {
+                      onOpenSignIn('login');
+                    } else {
+                      onBack();
+                    }
+                  }}
+                >
+                  {user && !user.isGuest ? 'Upgrade on Lobby via Patreon' : 'Sign In'}
+                </button>
+              </div>
+            ) : !aiStatus.configured ? (
+              <div
+                style={{
+                  fontSize: '0.82rem',
+                  color: '#e6cfa3',
+                  padding: '0.75rem',
+                  borderRadius: '8px',
+                  background: 'var(--accent-brass-dim)',
+                  border: '1px solid var(--border-brass)',
+                }}
+              >
+                Script Forge is not configured on this server yet.
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => void handleForgeImportSubmit(e)}
+                style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
+              >
+                {forgeImportError && (
+                  <div
+                    style={{
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: '7px',
+                      background: 'var(--accent-wax-dim)',
+                      border: '1px solid var(--border-wax)',
+                      color: '#f2b8ad',
+                      fontSize: '0.8rem',
+                      lineHeight: 1.4,
+                      whiteSpace: 'pre-wrap',
+                    }}
+                  >
+                    {forgeImportError}
+                  </div>
+                )}
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.5rem',
+                    border: '1px dashed var(--border-brass)',
+                    borderRadius: '8px',
+                    padding: '0.75rem',
+                    background: 'var(--accent-brass-dim)',
+                    cursor: forgeImportBusy ? 'not-allowed' : 'pointer',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <Upload size={15} color="#c49852" />
+                  <span>
+                    {forgeImportFilename
+                      ? `Loaded file: ${forgeImportFilename} (click to replace)`
+                      : 'Choose a script file (.json, .txt, .yaml, .md)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".json,.txt,.yaml,.yml,.md,.csv,application/json,text/plain"
+                    disabled={forgeImportBusy}
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      void handleForgeImportFileSelect(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.28rem' }}>
+                    Script Content (JSON, role list, or notes)
+                  </label>
+                  <textarea
+                    className="input"
+                    rows={8}
+                    placeholder="Paste script JSON or a list of roles from another platform..."
+                    value={forgeImportSource}
+                    onChange={(e) => setForgeImportSource(e.target.value)}
+                    disabled={forgeImportBusy}
+                    style={{ fontFamily: 'monospace', fontSize: '0.76rem', resize: 'vertical' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '0.28rem' }}>
+                    Optional Conversion Notes
+                  </label>
+                  <input
+                    className="input"
+                    placeholder="e.g. Keep original role names, mark as Intermediate difficulty..."
+                    value={forgeImportNotes}
+                    onChange={(e) => setForgeImportNotes(e.target.value)}
+                    disabled={forgeImportBusy}
+                    style={{ fontSize: '0.8rem' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.15rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={forgeImportBusy}
+                    onClick={() => setShowForgeImportModal(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={forgeImportBusy || !forgeImportSource.trim()}
+                  >
+                    <Sparkles size={13} /> {forgeImportBusy ? 'Building ParlorSpec Script...' : 'Build ParlorSpec Script'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       <ConfirmModal config={confirmDialog} onClose={() => setConfirmDialog(null)} />
     </div>

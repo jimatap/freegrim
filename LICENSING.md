@@ -12,13 +12,14 @@ See [LICENSE](./LICENSE) for the full license text.
 
 Under Section 13 of the GNU AGPLv3, if you modify this software and run it on a server where users interact with it over a network, you must prominently offer those users a free, standard way to obtain the Corresponding Source of your modified version. You can configure the in-app source link via the `SOURCE_URL` environment variable.
 
-## 2. Token & Pointer Artwork (CC BY-SA 4.0)
+## 2. Token, Pointer & Avatar Artwork (CC BY-SA 4.0)
 
 All `.webp` artwork files in the following directories are Copyright (c) 2026 Artist Point LLC and licensed under the **Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)**:
 
-- `frontend/public/tokens/painted/*.webp`
-- `frontend/public/tokens/woodcut/*.webp`
-- `frontend/public/pointers/*.webp`
+- `frontend/public/images/tokens/painted/*.webp`
+- `frontend/public/images/tokens/woodcut/*.webp`
+- `frontend/public/images/pointers/*.webp`
+- `frontend/public/images/avatars/*.webp`
 
 Under CC BY-SA 4.0, you may copy, redistribute, remix, transform, and build upon these image files for any purpose, provided you give appropriate credit to **Artist Point LLC**, indicate if changes were made, and distribute any adaptations under the same **CC BY-SA 4.0** license.
 

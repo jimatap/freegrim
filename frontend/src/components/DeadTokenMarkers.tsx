@@ -70,40 +70,73 @@ export const GravestoneMarker: React.FC<GravestoneMarkerProps> = ({ tokenDiamete
 interface DeadVoteBadgeProps {
   hasGhostVote: boolean;
   compact?: boolean;
+  onClick?: (e: React.MouseEvent) => void;
 }
 
 /**
  * Dead vote indicator on the bottom-right of a dead player's token.
  * Shows crimson red with a skull while available, turning black once spent.
+ * When `onClick` is provided (Storyteller), clicking toggles the ghost vote directly.
  */
-export const DeadVoteBadge: React.FC<DeadVoteBadgeProps> = ({ hasGhostVote, compact = false }) => {
-  const size = compact ? 20 : 22;
+export const DeadVoteBadge: React.FC<DeadVoteBadgeProps> = ({
+  hasGhostVote,
+  compact = false,
+  onClick,
+}) => {
+  const size = compact ? 20 : 23;
   const iconSize = compact ? 11 : 12;
+  const title = onClick
+    ? hasGhostVote
+      ? 'Ghost vote available (click to toggle)'
+      : 'Ghost vote spent (click to restore)'
+    : hasGhostVote
+      ? 'Ghost vote available'
+      : 'Ghost vote spent';
+
+  const sharedStyle: React.CSSProperties = {
+    position: 'absolute',
+    bottom: -3,
+    right: -3,
+    width: size,
+    height: size,
+    padding: 0,
+    borderRadius: '999px',
+    background: hasGhostVote
+      ? 'radial-gradient(circle at 35% 30%, #d93632 0%, #a31818 68%, #6e0d0d 100%)'
+      : '#110e0e',
+    border: `1.5px solid ${hasGhostVote ? '#f4c6bc' : '#4a403d'}`,
+    display: 'grid',
+    placeItems: 'center',
+    color: hasGhostVote ? '#fff5f2' : '#736864',
+    boxShadow: hasGhostVote
+      ? '0 0 8px rgba(217, 54, 50, 0.55), 0 2px 6px rgba(0, 0, 0, 0.75)'
+      : '0 2px 5px rgba(0, 0, 0, 0.7)',
+    transition: 'transform 140ms ease, background 220ms ease, border-color 220ms ease, color 220ms ease, box-shadow 220ms ease',
+    cursor: onClick ? 'pointer' : 'default',
+    zIndex: 10,
+  };
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        data-testid="ghost-vote-toggle-btn"
+        aria-label={title}
+        title={title}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick(e);
+        }}
+        style={sharedStyle}
+      >
+        <Skull size={iconSize} strokeWidth={2.2} />
+      </button>
+    );
+  }
 
   return (
-    <div
-      style={{
-        position: 'absolute',
-        bottom: -3,
-        right: -3,
-        width: size,
-        height: size,
-        borderRadius: '999px',
-        background: hasGhostVote
-          ? 'radial-gradient(circle at 35% 30%, #d93632 0%, #a31818 68%, #6e0d0d 100%)'
-          : '#110e0e',
-        border: `1.5px solid ${hasGhostVote ? '#f4c6bc' : '#3c3432'}`,
-        display: 'grid',
-        placeItems: 'center',
-        color: hasGhostVote ? '#fff5f2' : '#5e5552',
-        boxShadow: hasGhostVote
-          ? '0 0 8px rgba(217, 54, 50, 0.55), 0 2px 6px rgba(0, 0, 0, 0.75)'
-          : '0 2px 5px rgba(0, 0, 0, 0.7)',
-        transition: 'background 220ms ease, border-color 220ms ease, color 220ms ease, box-shadow 220ms ease',
-        zIndex: 8,
-      }}
-      title={hasGhostVote ? 'Ghost vote available' : 'Ghost vote spent'}
-    >
+    <div style={sharedStyle} title={title}>
       <Skull size={iconSize} strokeWidth={2.2} />
     </div>
   );

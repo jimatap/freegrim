@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Player, WhisperPulse } from '../types/game';
-import type { WhisperTrailStyle } from '../whisperTrail';
+import {
+  DEFAULT_WHISPER_TRAIL_DISPLAY_MODE,
+  normalizeWhisperTrailStyle,
+  type WhisperTrailDisplayMode,
+  type WhisperTrailStyle,
+} from '../whisperTrail';
 
 interface Props {
   pulses?: WhisperPulse[];
   players: Player[];
   podOrbitPct: number;
   style: WhisperTrailStyle;
+  displayMode?: WhisperTrailDisplayMode;
 }
 
 interface ActiveFlight {
@@ -14,6 +20,7 @@ interface ActiveFlight {
   fromSeatId: string;
   toSeatId: string;
   scale: number;
+  style: WhisperTrailStyle;
 }
 
 const FLIGHT_DURATION_MS = 1450;
@@ -23,6 +30,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
   players,
   podOrbitPct,
   style,
+  displayMode = DEFAULT_WHISPER_TRAIL_DISPLAY_MODE,
 }) => {
   const initializedRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
@@ -39,13 +47,6 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
       return;
     }
 
-    if (style === 'off') {
-      for (const p of list) {
-        seenIdsRef.current.add(p.id);
-      }
-      return;
-    }
-
     const fresh: ActiveFlight[] = [];
     for (const p of list) {
       if (seenIdsRef.current.has(p.id)) continue;
@@ -56,6 +57,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
         fromSeatId: p.fromSeatId,
         toSeatId: p.toSeatId,
         scale: clampedScale,
+        style: normalizeWhisperTrailStyle(p.style || style),
       });
     }
 
@@ -86,7 +88,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
     return map;
   }, [players]);
 
-  if (style === 'off' || activeFlights.length === 0 || players.length < 2) {
+  if (activeFlights.length === 0 || players.length < 2) {
     return null;
   }
 
@@ -96,7 +98,8 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
     <svg
       aria-hidden="true"
       data-testid="whisper-trail-overlay"
-      data-whisper-style={style}
+      data-whisper-style={displayMode === 'smoke' ? 'smoke_ribbon' : style}
+      data-whisper-display-mode={displayMode}
       viewBox="0 0 100 100"
       style={{
         position: 'absolute',
@@ -150,8 +153,10 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
         const pathId = `wt-wp-${flight.id}`;
         const d = `M ${x1.toFixed(2)} ${y1.toFixed(2)} Q ${cx.toFixed(2)} ${cy.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}`;
         const s = flight.scale;
+        const effectiveStyle: WhisperTrailStyle =
+          displayMode === 'smoke' ? 'smoke_ribbon' : flight.style;
 
-        if (style === 'ember') {
+        if (effectiveStyle === 'ember') {
           const r = 1.65 * s;
           return (
             <g key={flight.id} data-testid="whisper-trail-flight" data-scale={s.toFixed(2)}>
@@ -186,7 +191,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
           );
         }
 
-        if (style === 'wax_note') {
+        if (effectiveStyle === 'wax_note') {
           const w = 3.2 * s;
           const h = 2.2 * s;
           return (
@@ -229,7 +234,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
           );
         }
 
-        if (style === 'smoke_ribbon') {
+        if (effectiveStyle === 'smoke_ribbon') {
           return (
             <g key={flight.id} data-testid="whisper-trail-flight" data-scale={s.toFixed(2)}>
               <path
@@ -263,7 +268,7 @@ export const WhisperTrailOverlay: React.FC<Props> = ({
           );
         }
 
-        if (style === 'ink_raven') {
+        if (effectiveStyle === 'ink_raven') {
           const birdScale = 0.24 * s;
           return (
             <g key={flight.id} data-testid="whisper-trail-flight" data-scale={s.toFixed(2)}>

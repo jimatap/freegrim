@@ -280,6 +280,7 @@ func (r *Room) clearShadowStateLocked(keepScript bool) {
 	r.State.Shadow.DayNumber = 0
 	r.State.Shadow.GrimRevealed = false
 	r.State.Shadow.Winner = ""
+	r.State.Shadow.OnTheBlock = nil
 	r.State.Shadow.VoteHistory = []VoteRecord{}
 	r.State.Shadow.Bluffs = []string{}
 	r.State.Shadow.NightMasks = nil
@@ -295,7 +296,7 @@ func (r *Room) clearShadowStateLocked(keepScript bool) {
 			Reminders:    []ReminderToken{},
 		}
 	}
-	if !r.State.HasRolesDealt() {
+	if !r.State.IsSeatApprovalRequired() {
 		r.State.SeatMoveRequests = nil
 	}
 }
@@ -311,6 +312,7 @@ func (r *Room) clearHearthOnlyLocked() {
 	r.State.DayNumber = 0
 	r.State.GrimRevealed = false
 	r.State.Winner = ""
+	r.State.OnTheBlock = nil
 	r.State.VoteHistory = []VoteRecord{}
 	r.State.Bluffs = []string{}
 	r.State.NightCompletedSteps = nil
@@ -335,13 +337,15 @@ func (r *Room) clearHearthOnlyLocked() {
 		p.RoleRevealed = false
 		p.Alignment = ""
 		p.IsDead = false
+		p.DiedPhase = ""
+		p.DiedDay = 0
 		p.HasGhostVote = true
 		p.HandRaised = false
 		p.IsDeparted = false
 		p.IsSilentWitness = false
 		p.Reminders = []ReminderToken{}
 	}
-	if !r.State.HasRolesDealt() {
+	if !r.State.IsSeatApprovalRequired() {
 		r.State.SeatMoveRequests = nil
 	}
 }
@@ -512,6 +516,8 @@ func (r *Room) dealRandomRolesShadowLocked() {
 				ps.Alignment = ""
 			}
 			ps.IsDead = false
+			ps.DiedPhase = ""
+			ps.DiedDay = 0
 			ps.HasGhostVote = true
 			ps.Reminders = []ReminderToken{}
 		}
@@ -564,6 +570,8 @@ func (r *Room) dealCustomBagShadowLocked(assignments map[string]string, poolRole
 		ps.RoleRevealed = false
 		ps.Alignment = ""
 		ps.IsDead = false
+		ps.DiedPhase = ""
+		ps.DiedDay = 0
 		ps.HasGhostVote = true
 		ps.Reminders = []ReminderToken{}
 		ps.RoleID = ""

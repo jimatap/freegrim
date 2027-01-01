@@ -22,6 +22,12 @@ import {
 } from '../components/AuthModals';
 import { applyTokenArtStyle, getTokenArtStyle } from '../tokenArt';
 import { resolveKeybinds, saveLocalKeybinds } from '../keybinds';
+import {
+  extractAndStripSecretKnockFromUrl,
+  generateRandomSecretKnock,
+  getStoredSecretKnock,
+  saveStoredSecretKnock,
+} from '../utils/secretKnock';
 import type { PointerPreference, PointerStyle, Script, ScriptSummary, UserSession, ViewAsMode } from '../types/game';
 
 interface Props {
@@ -83,6 +89,49 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
   const [authModal, setAuthModal] = useState<'login' | 'register' | null>(initialAuthModal);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmConfig | null>(null);
   const [showPreferencesModal, setShowPreferencesModal] = useState(false);
+  const [createSecretKnock, setCreateSecretKnock] = useState('');
+  const [createSecretKnockScope, setCreateSecretKnockScope] = useState<'all' | 'players'>('all');
+  const [joinSecretKnock, setJoinSecretKnock] = useState(() =>
+    initialJoinCode
+      ? extractAndStripSecretKnockFromUrl(initialJoinCode) || getStoredSecretKnock(initialJoinCode)
+      : ''
+  );
+  const [joinKnockError, setJoinKnockError] = useState('');
+  const [joinRoomKnockInfo, setJoinRoomKnockInfo] = useState<{
+    hasSecretKnock: boolean;
+    scope: 'all' | 'players' | '';
+    knockValid: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const trimmed = joinCode.trim().toUpperCase();
+    if (trimmed.length !== 6) {
+      setJoinRoomKnockInfo(null);
+      setJoinKnockError('');
+      return;
+    }
+    let cancelled = false;
+    const stored = joinSecretKnock.trim() || getStoredSecretKnock(trimmed);
+    const timer = window.setTimeout(() => {
+      api
+        .getGame(trimmed, stored, false)
+        .then((res) => {
+          if (cancelled) return;
+          setJoinRoomKnockInfo({
+            hasSecretKnock: Boolean(res.hasSecretKnock),
+            scope: res.secretKnockScope || '',
+            knockValid: res.knockValid !== false,
+          });
+        })
+        .catch(() => {
+          if (!cancelled) setJoinRoomKnockInfo(null);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [joinCode, joinSecretKnock]);
 
   useEffect(() => {
     if (initialAuthModal) {
@@ -384,12 +433,18 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
     setBusy(true);
     try {
       const hostName = user?.displayName || guestName.trim() || 'Storyteller';
+      const cleanedKnock = createSecretKnock.trim();
       const res = await api.createGame({
         name: gameName.trim() || undefined,
         scriptId: selectedScript || undefined,
         script: uploadedScript || undefined,
         hostName,
+        secretKnock: cleanedKnock || undefined,
+        secretKnockScope: cleanedKnock ? createSecretKnockScope : undefined,
       });
+      if (cleanedKnock) {
+        saveStoredSecretKnock(res.code, cleanedKnock);
+      }
       onEnterGame(res.code, hostName, true, res.hostId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create game');
@@ -411,8 +466,28 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
       return;
     }
     setBusy(true);
+    setJoinKnockError('');
     try {
-      await api.getGame(code);
+      const effectiveKnock = joinSecretKnock.trim() || getStoredSecretKnock(code);
+      const gameInfo = await api.getGame(code, effectiveKnock, asSpectator);
+      setJoinRoomKnockInfo({
+        hasSecretKnock: Boolean(gameInfo.hasSecretKnock),
+        scope: gameInfo.secretKnockScope || '',
+        knockValid: gameInfo.knockValid !== false,
+      });
+      if (gameInfo.hasSecretKnock && gameInfo.knockValid === false) {
+        const msg = effectiveKnock
+          ? 'That Secret Knock did not match. Please check with the Storyteller.'
+          : gameInfo.secretKnockScope === 'players'
+          ? 'This table requires a Secret Knock to join as a player (or watch as a spectator below).'
+          : 'This table requires a Secret Knock from the Storyteller to enter.';
+        setJoinKnockError(msg);
+        setError(msg);
+        return;
+      }
+      if (effectiveKnock) {
+        saveStoredSecretKnock(code, effectiveKnock);
+      }
       const useCoHostToken =
         initialCoHostToken && code === initialJoinCode.trim().toUpperCase()
           ? initialCoHostToken
@@ -1164,6 +1239,77 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                 )}
               </div>
 
+              {/* Secret Knock (Streaming Protection) */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.45rem',
+                  padding: '0.7rem 0.8rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'rgba(16, 12, 10, 0.45)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                  <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                    Secret Knock (optional)
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem' }}
+                    onClick={() => setCreateSecretKnock(generateRandomSecretKnock())}
+                  >
+                    Generate
+                  </button>
+                </div>
+                <input
+                  className="input"
+                  data-testid="create-secret-knock-input"
+                  maxLength={40}
+                  placeholder="Optional passcode for streaming (e.g. candle42)"
+                  value={createSecretKnock}
+                  onChange={(e) => setCreateSecretKnock(e.target.value)}
+                />
+                {createSecretKnock.trim() && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', marginTop: '0.1rem' }}>
+                    {(
+                      [
+                        { id: 'all', label: 'Players & Spectators', desc: 'Everyone needs the knock' },
+                        { id: 'players', label: 'Players Only', desc: 'Spectators may watch freely' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = createSecretKnockScope === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          data-testid={`create-secret-knock-scope-${opt.id}`}
+                          onClick={() => setCreateSecretKnockScope(opt.id)}
+                          style={{
+                            padding: '0.4rem 0.45rem',
+                            borderRadius: '6px',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            border: `1px solid ${active ? 'var(--border-brass)' : 'var(--border-subtle)'}`,
+                            background: active ? 'var(--accent-brass-dim)' : 'var(--bg-elevated)',
+                            color: active ? '#f2e6cf' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <div style={{ fontSize: '0.73rem', fontWeight: 600 }}>{opt.label}</div>
+                          <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                  Copy Invite embeds the Secret Knock in a one-click link and strips it from the address bar on load.
+                </div>
+              </div>
+
               <button
                 className="btn btn-primary"
                 disabled={busy || !hasScript}
@@ -1259,6 +1405,66 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
               </div>
             </div>
 
+            {(joinRoomKnockInfo?.hasSecretKnock || joinSecretKnock.trim() || joinKnockError) && (
+              <div
+                data-testid="join-secret-knock-box"
+                style={{
+                  padding: '0.65rem 0.75rem',
+                  borderRadius: '8px',
+                  border: `1px solid ${
+                    joinKnockError
+                      ? 'var(--border-wax)'
+                      : joinRoomKnockInfo?.hasSecretKnock && !joinRoomKnockInfo.knockValid
+                      ? 'var(--border-brass)'
+                      : 'var(--border-subtle)'
+                  }`,
+                  background:
+                    joinRoomKnockInfo?.hasSecretKnock && !joinRoomKnockInfo.knockValid
+                      ? 'rgba(196, 152, 82, 0.1)'
+                      : 'rgba(16, 12, 10, 0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.38rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                  <label style={{ fontSize: '0.78rem', color: '#f2e6cf', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <KeyRound size={13} color="#c49852" />
+                    Secret Knock Required
+                  </label>
+                  {joinRoomKnockInfo?.knockValid && (
+                    <span style={{ fontSize: '0.68rem', color: '#a5c79b', fontWeight: 600 }}>
+                      Verified
+                    </span>
+                  )}
+                </div>
+                <input
+                  className="input"
+                  data-testid="join-secret-knock-input"
+                  type="password"
+                  maxLength={40}
+                  required={Boolean(joinRoomKnockInfo?.hasSecretKnock && !joinRoomKnockInfo.knockValid && joinRoomKnockInfo.scope !== 'players')}
+                  placeholder="Enter the Storyteller's Secret Knock..."
+                  value={joinSecretKnock}
+                  onChange={(e) => {
+                    setJoinSecretKnock(e.target.value);
+                    if (joinKnockError) setJoinKnockError('');
+                  }}
+                />
+                {joinKnockError ? (
+                  <div style={{ fontSize: '0.73rem', color: '#f08a80', lineHeight: 1.35 }}>
+                    {joinKnockError}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                    {joinRoomKnockInfo?.scope === 'players'
+                      ? 'Required to join as a player. Spectators can watch without a Secret Knock.'
+                      : 'Enter the Secret Knock from your Storyteller, or open their direct invite link.'}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
               Everyone enters as a spectator with no account required. Claim a seat at the table to play, or watch from the sidelines.
             </div>
@@ -1276,6 +1482,17 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
                 </>
               )}
             </button>
+            {joinRoomKnockInfo?.hasSecretKnock && joinRoomKnockInfo.scope === 'players' && !joinRoomKnockInfo.knockValid && (
+              <button
+                type="button"
+                className="btn"
+                data-testid="join-as-spectator-btn"
+                disabled={busy}
+                onClick={() => void joinRoom(true)}
+              >
+                <Eye size={15} /> Watch as Spectator
+              </button>
+            )}
           </div>
         </form>
       </div>

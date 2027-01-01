@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Hourglass, Pause, Play, Plus, Skull, Timer, X } from 'lucide-react';
+import { Bell, Eye, EyeOff, Hourglass, Pause, Play, Plus, Skull, Timer, X } from 'lucide-react';
 import type { OpenGraveReveal, Role, TableTimer } from '../types/game';
 import { RoleIcon } from './RoleIcon';
 
@@ -13,10 +13,11 @@ function formatClock(ms: number): string {
 interface TimerBannerProps {
   timer: TableTimer;
   isStoryteller: boolean;
-  topOffsetRem?: number;
+  rightOffset?: string;
   onPause: () => void;
   onResume: () => void;
   onAddSeconds: (seconds: number) => void;
+  onTogglePublic?: () => void;
   onClear: () => void;
   onExpired?: (timer: TableTimer) => void;
 }
@@ -24,10 +25,11 @@ interface TimerBannerProps {
 export const TableTimerBanner: React.FC<TimerBannerProps> = ({
   timer,
   isStoryteller,
-  topOffsetRem = 0.4,
+  rightOffset = '0.85rem',
   onPause,
   onResume,
   onAddSeconds,
+  onTogglePublic,
   onClear,
   onExpired,
 }) => {
@@ -68,7 +70,9 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
       ? 'Dusk Called: Nominations Open'
       : timer.kind === 'recess'
         ? 'Recess Complete'
-        : 'Debate Time Up';
+        : timer.kind === 'private'
+          ? 'Time Up'
+          : 'Debate Time Up';
 
   const borderColor =
     isExpired || isUrgent
@@ -89,14 +93,15 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
 
   return (
     <div
-      className="card"
+      data-testid="table-timer-banner"
+      className="card wt-banner-enter-bottom"
       style={{
         position: 'absolute',
-        top: `${topOffsetRem}rem`,
-        left: '50%',
-        transform: 'translateX(-50%)',
+        bottom: '0.85rem',
+        right: rightOffset,
+        transition: 'right 0.28s var(--ease-spring)',
         zIndex: 29,
-        padding: '0.42rem 0.85rem',
+        padding: '0.48rem 0.8rem',
         borderRadius: '14px',
         borderColor,
         background,
@@ -104,8 +109,8 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
         display: 'flex',
         flexDirection: 'column',
         gap: '0.32rem',
-        minWidth: '235px',
-        maxWidth: '92%',
+        minWidth: '220px',
+        maxWidth: 'min(290px, calc(100% - 1.7rem))',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -120,8 +125,25 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
             color: isExpired || isUrgent ? '#ffd8d4' : '#f3dfba',
           }}
         >
-          {timer.label || (timer.kind === 'recess' ? 'Table Recess' : timer.kind === 'debate' ? 'Debate Timer' : 'Swift Dusk')}
+          {timer.label ||
+            (timer.kind === 'recess'
+              ? 'Table Recess'
+              : timer.kind === 'debate'
+                ? 'Debate Timer'
+                : timer.kind === 'private'
+                  ? 'Private Timer'
+                  : 'Swift Dusk')}
         </span>
+
+        {isStoryteller && timer.isPrivate && (
+          <span
+            className="badge"
+            style={{ fontSize: '0.58rem', padding: '0.04rem 0.34rem', color: '#cbb9e8', borderColor: 'rgba(164, 132, 196, 0.55)' }}
+            title="Only Storytellers can see this timer"
+          >
+            Private
+          </span>
+        )}
 
         <span
           className="display-title"
@@ -167,12 +189,34 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
             >
               <Plus size={10} /> {timer.kind === 'debate' ? '30s' : '1m'}
             </button>
+            {onTogglePublic && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="table-timer-visibility-toggle"
+                style={{
+                  padding: '0.12rem 0.38rem',
+                  fontSize: '0.63rem',
+                  gap: '0.16rem',
+                  color: timer.isPrivate ? '#cbb9e8' : '#a5c79b',
+                }}
+                onClick={onTogglePublic}
+                title={
+                  timer.isPrivate
+                    ? 'Make this timer visible to everyone at the table'
+                    : 'Make this timer private (Storytellers only)'
+                }
+              >
+                {timer.isPrivate ? <Eye size={10} /> : <EyeOff size={10} />}
+                {timer.isPrivate ? 'Public' : 'Private'}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"
               style={{ padding: '0.12rem 0.34rem', fontSize: '0.66rem', color: '#f2b4ab' }}
               onClick={onClear}
-              title="End timer for everyone"
+              title={timer.isPrivate ? 'End private timer' : 'End timer for everyone'}
             >
               <X size={11} />
             </button>
@@ -209,9 +253,9 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
 };
 
 interface TimerPickerModalProps {
-  kind: 'dusk' | 'recess' | 'debate' | null;
+  kind: 'dusk' | 'recess' | 'debate' | 'private' | null;
   onClose: () => void;
-  onStart: (kind: 'dusk' | 'recess' | 'debate', durationSec: number, label: string) => void;
+  onStart: (kind: 'dusk' | 'recess' | 'debate' | 'private', durationSec: number, label: string) => void;
 }
 
 export const TableTimerPickerModal: React.FC<TimerPickerModalProps> = ({ kind, onClose, onStart }) => {
@@ -229,6 +273,10 @@ export const TableTimerPickerModal: React.FC<TimerPickerModalProps> = ({ kind, o
       setMinutes('5');
       setSeconds('0');
       setLabel('Table Recess');
+    } else if (kind === 'private') {
+      setMinutes('5');
+      setSeconds('0');
+      setLabel('Private Timer');
     } else {
       setMinutes('5');
       setSeconds('0');

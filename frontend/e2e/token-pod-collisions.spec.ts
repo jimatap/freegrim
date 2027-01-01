@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   E2E_SCRIPT,
+  addEmptySeats,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
   signInAsAdmin,
@@ -66,6 +67,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
       const roomCode = (
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
+      await addEmptySeats(stPage, playerRoster.length);
 
       // Join 8 real players with names and pronouns
       for (const entry of playerRoster) {
@@ -323,8 +325,8 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
       await stPage.waitForTimeout(150);
       const stOverlay = stPage.getByTestId('st-corner-overlay');
       const mythsOverlay = stPage.getByTestId('myths-corner-overlay');
-      expect(await stOverlay.evaluate((el) => window.getComputedStyle(el).zIndex)).toBe('2');
-      expect(await mythsOverlay.evaluate((el) => window.getComputedStyle(el).zIndex)).toBe('2');
+      expect(await stOverlay.evaluate((el) => window.getComputedStyle(el).zIndex)).toBe('25');
+      expect(await mythsOverlay.evaluate((el) => window.getComputedStyle(el).zIndex)).toBe('25');
       await mythsOverlay.hover({ force: true });
       expect(await mythsOverlay.evaluate((el) => window.getComputedStyle(el).zIndex)).toBe('35');
     } finally {
@@ -374,6 +376,7 @@ test.describe('Town Circle Token Attributes & Player Pod Collision Check', () =>
       const roomCode = (
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
+      await addEmptySeats(stPage, roster15.length);
 
       // Join 15 real players via API guest + WS or fast parallel contexts (batch of 5)
       for (let i = 0; i < roster15.length; i += 5) {

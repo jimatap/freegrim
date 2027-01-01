@@ -9,7 +9,7 @@ interface Props {
   onOpenContact?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 28, 2026';
+const EFFECTIVE_DATE = 'December 31, 2026';
 
 export const LegalPage: React.FC<Props> = ({ doc, onBack, onNavigate, onOpenContact }) => {
   const { appName } = useAppConfig();
@@ -138,9 +138,16 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
     <Section title="1. Information We Collect">
       <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
         <li>
-          <strong>Account &amp; Profile Information:</strong> When you create an account, we store your email address,
-          your chosen display name, optional pronouns, and (if you register with a password) a salted cryptographic
-          password hash. You are never required to use your real name as your display name.
+          <strong>Account, Profile &amp; Preferences:</strong> When you create an account, we store your email address,
+          your chosen display name, optional pronouns, saved preferences (table theme, token art style, nameplate
+          outline, motion settings, and keyboard shortcuts), optional personal game statistics (win/loss records by
+          alignment and role), and (if you register with a password) a salted cryptographic password hash. You are
+          never required to use your real name as your display name.
+        </li>
+        <li>
+          <strong>Custom Portraits:</strong> Supporters may upload a custom static or animated GIF portrait (up to
+          3 MB). Uploaded portraits are stored in our database and served to participants at tables you join until you
+          replace or remove them.
         </li>
         <li>
           <strong>Third-Party Sign-In (OAuth):</strong> If you sign in with Discord, Google, Patreon, Twitch, or Apple,
@@ -153,18 +160,30 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
           current supporter tier, and OAuth access token solely to verify and sync your {appName} supporter perks.
         </li>
         <li>
-          <strong>Game &amp; Script Content:</strong> We store custom JSON scripts you upload to your account and
-          active game room state (display names, optional pronouns, seating, votes, night notices, and in-game whisper
-          or spectator chat messages) so tables can run in real time.
+          <strong>Game, Script &amp; Chat Content:</strong> We store custom JSON scripts and reusable custom characters
+          you save to your account, as well as active game room state (display names, optional pronouns, seating,
+          Hearth &amp; Shadow dual-script sessions, votes, night notices, room text chat, whispers, Unspoiled and
+          Spoiled Spectator Box messages, and optional Secret Knock room passphrases) so tables can run in real time.
         </li>
         <li>
-          <strong>Voice &amp; Video:</strong> Real-time audio and video streams are routed through LiveKit during
-          active game sessions. {appName} does <strong>not</strong> record or store your voice or video.
+          <strong>Voice, Video &amp; On-Device Camera Effects:</strong> Real-time audio and video streams are routed
+          through our configured WebRTC media infrastructure (LiveKit and/or Cloudflare Realtime SFU) during active
+          game sessions. {appName} does <strong>not</strong> record or store your voice or video. Idle voice and video
+          sessions automatically disconnect after 30 minutes of table inactivity, and Town Square cameras pause
+          automatically during Night. Optional camera effects (Auto-Frame Face and Background Blur) run entirely on
+          your device in the browser; your camera frames are never sent to external model hosts.
+        </li>
+        <li>
+          <strong>AI Script Forge (Optional):</strong> If you choose to use Script Forge (an optional Supporter
+          script-drafting assistant), the prompts and script drafts you submit in Script Forge are sent to OpenRouter
+          and its configured upstream AI model provider to generate script suggestions.
         </li>
         <li>
           <strong>Browser Storage:</strong> We use local browser storage (<code>localStorage</code>) to keep you signed
-          in, remember your pronouns preference, and let you rejoin an active table. We do not use third-party
-          advertising cookies or cross-site tracking pixels.
+          in, remember your display name, pronouns, appearance, motion, and keybind preferences, store your private
+          in-game Notebook entries, private role guesses, undocked floating panel layouts, and let you rejoin active
+          tables (including the Secret Knock for rooms you have joined). We do not use third-party advertising cookies
+          or cross-site tracking pixels.
         </li>
         <li>
           <strong>Usage Analytics:</strong> We use Umami Cloud, a privacy-focused, cookieless web analytics service, to
@@ -177,9 +196,11 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
 
     <Section title="2. How We Use Your Information">
       <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        <li>Authenticate your account and maintain active game sessions.</li>
+        <li>Authenticate your account, preserve your preferences, and maintain active game sessions.</li>
+        <li>Route real-time voice, video, and room chat during games.</li>
         <li>Send transactional emails (email verification, admin invitations, and one-time passwordless sign-in links).</li>
         <li>Sync Patreon supporter tiers and unlock associated features.</li>
+        <li>Fulfill optional Script Forge drafting requests when you use that feature.</li>
         <li>Understand aggregate traffic and feature usage so we can improve performance and reliability.</li>
         <li>Maintain security, prevent abuse, and troubleshoot technical issues.</li>
       </ul>
@@ -194,19 +215,22 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
         We share only the minimum data necessary with infrastructure providers that power {appName}:
       </p>
       <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-        <li><strong>Cloud Hosting &amp; Database:</strong> Hosts the application server and PostgreSQL database.</li>
+        <li><strong>Cloud Hosting &amp; Database:</strong> Hosts the application server, PostgreSQL database, and uploaded custom portraits.</li>
         <li><strong>Resend:</strong> Delivers transactional verification, invite, and magic sign-in emails.</li>
-        <li><strong>LiveKit:</strong> Routes real-time WebRTC voice and video during game sessions.</li>
+        <li><strong>LiveKit &amp; Cloudflare Realtime SFU:</strong> Routes real-time WebRTC voice and video during active game sessions.</li>
+        <li><strong>OpenRouter:</strong> Processes optional AI Script Forge prompts and script drafts when you use Script Forge.</li>
         <li><strong>Umami Cloud:</strong> Provides cookieless, privacy-focused aggregate website analytics (no cookies or cross-site tracking).</li>
         <li><strong>OAuth Providers:</strong> Discord, Google, Patreon, Twitch, or Apple (only when you choose to sign in or link an account with them).</li>
+        <li><strong>On-Device Vision Model Hosts:</strong> Static WebAssembly and model files for optional Auto-Frame Face and Background Blur may be downloaded by your browser from public CDNs (Google, jsDelivr, Kaggle) only when you enable those camera effects; no video frames are uploaded.</li>
       </ul>
     </Section>
 
     <Section title="4. Data Retention &amp; Your Choices">
       <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-        <li><strong>Edit Profile:</strong> You can update your display name and pronouns at any time from the home page.</li>
+        <li><strong>Edit Profile &amp; Portraits:</strong> You can update your display name, pronouns, preferences, and motion settings, or remove a custom portrait at any time in Preferences.</li>
         <li><strong>Unlink Patreon:</strong> You can disconnect Patreon from your account at any time, which removes your stored Patreon token and link.</li>
-        <li><strong>Delete Scripts:</strong> You can delete any saved script from your library at any time.</li>
+        <li><strong>Delete Scripts &amp; Custom Characters:</strong> You can delete any saved script or custom character from your library at any time.</li>
+        <li><strong>Local Browser Data:</strong> You can clear your private Notebook entries, local role guesses, and saved panel layouts at any time by clearing site storage in your browser.</li>
         <li>
           <strong>Account Deletion:</strong> You may request permanent deletion of your account and associated data at
           any time through our <ContactLink onOpenContact={onOpenContact} />.
@@ -254,23 +278,32 @@ const TermsContent: React.FC<{ appName: string; onOpenContact?: () => void }> = 
       </p>
       <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
         <li>Harass, threaten, impersonate outside of gameplay, or direct hate speech at other players.</li>
-        <li>Share illegal, explicit, or harmful content in chat, voice, video, or uploaded scripts.</li>
-        <li>Attempt to disrupt, scrape, reverse-engineer, or gain unauthorized access to {appName} or other users&apos; tables.</li>
+        <li>Share illegal, explicit, or harmful content in chat, whispers, Spectator Box, voice, video, uploaded portraits, or uploaded scripts.</li>
+        <li>Attempt to disrupt, scrape, reverse-engineer, bypass room Secret Knocks, or gain unauthorized access to {appName} or other users&apos; tables.</li>
       </ul>
       <p style={{ margin: '0.5rem 0 0' }}>
-        We reserve the right to suspend or terminate accounts that violate these rules.
+        We reserve the right to remove offending content and suspend or terminate accounts that violate these rules.
       </p>
     </Section>
 
-    <Section title="3. User-Uploaded Scripts &amp; Content">
+    <Section title="3. User-Uploaded Scripts, Portraits &amp; Content">
       <p style={{ margin: 0 }}>
-        Storytellers may upload custom JSON game scripts. You retain ownership of any original content you upload, and
-        you grant {appName} a limited, non-exclusive license to store and display that script to participants in
-        tables you host. You represent that you have the right to upload and share any script or content you submit.
+        Users may upload custom JSON game scripts, reusable custom characters, and custom static or animated GIF
+        portraits. You retain ownership of any original content you upload, and you grant {appName} a limited,
+        non-exclusive license to store and display that content to participants in tables you host or join. You
+        represent that you have the right to upload and share any script, portrait, or other content you submit.
       </p>
     </Section>
 
-    <Section title="4. Supporter Tiers &amp; Patreon">
+    <Section title="4. AI-Assisted Script Forge">
+      <p style={{ margin: 0 }}>
+        Optional Script Forge suggestions are generated by third-party AI models for creative convenience. {appName}{' '}
+        does not guarantee the accuracy, balance, or originality of AI-generated output, and you are responsible for
+        reviewing any generated scripts or characters before hosting or sharing them.
+      </p>
+    </Section>
+
+    <Section title="5. Supporter Tiers &amp; Patreon">
       <p style={{ margin: 0 }}>
         Optional paid supporter memberships (such as Supporter hosting &amp; cosmetic access) are billed and managed
         through Patreon and are subject to Patreon&apos;s terms and billing policies. Cancellations and refund requests
@@ -279,14 +312,14 @@ const TermsContent: React.FC<{ appName: string; onOpenContact?: () => void }> = 
       </p>
     </Section>
 
-    <Section title="5. Intellectual Property">
+    <Section title="6. Intellectual Property">
       <p style={{ margin: 0 }}>
         {appName} is an independent virtual tabletop tool and is not affiliated with, endorsed by, or sponsored by any
         third-party board game publisher. All trademarks belong to their respective owners.
       </p>
     </Section>
 
-    <Section title="6. Disclaimer &amp; Limitation of Liability">
+    <Section title="7. Disclaimer &amp; Limitation of Liability">
       <p style={{ margin: 0 }}>
         {appName} is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without warranties of any kind,
         express or implied. We do not guarantee uninterrupted uptime or that game state will never be lost. To the
@@ -295,7 +328,7 @@ const TermsContent: React.FC<{ appName: string; onOpenContact?: () => void }> = 
       </p>
     </Section>
 
-    <Section title="7. Changes &amp; Contact">
+    <Section title="8. Changes &amp; Contact">
       <p style={{ margin: 0 }}>
         We may update these Terms from time to time. Continued use of {appName} after updates take effect means you
         accept the revised Terms. For questions, feedback, or bug reports, use our{' '}

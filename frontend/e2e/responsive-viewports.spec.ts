@@ -62,8 +62,8 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
           );
           expect(overflow, `Horizontal overflow at ${vp.name}`).toBeLessThanOrEqual(4);
 
-          // 2. Day 1 pill must sit cleanly above the script name with zero vertical overlap
-          const dayPill = p1Page.getByText(/^Day \d+$/).first();
+          // 2. Pregame / Day pill must sit cleanly above the script name with zero vertical overlap
+          const dayPill = p1Page.getByText(/^(Pregame|Day \d+)$/).first();
           const scriptTitle = p1Page.getByText(E2E_SCRIPT.name, { exact: true }).first();
           await expect(dayPill).toBeVisible();
           await expect(scriptTitle).toBeVisible();

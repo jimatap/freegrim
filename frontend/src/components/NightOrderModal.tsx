@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Moon,
   Send,
+  Skull,
   Sparkles,
   Sun,
   X,
@@ -16,6 +17,7 @@ import {
 import type { GameSlot, Jinx, NightAction, NoticePromptKind, Player, PlayerNotice, Role } from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
+import { EvilTeamIntroPanel } from './EvilTeamIntroPanel';
 import { GrimMinimizedPill, GrimPeekButton, useGrimPeek } from './GrimPeekControls';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
 import { RoleTooltip } from './RoleTooltip';
@@ -71,10 +73,12 @@ interface Props {
   roles: Role[];
   jinxes?: Jinx[];
   players: Player[];
+  bluffs?: string[];
   notices?: PlayerNotice[];
   nightCompletedSteps?: Record<string, string>;
   dayNumber: number;
   isStoryteller: boolean;
+  canSeeGrim?: boolean;
   onClose: () => void;
   onToggleNightStepCompleted?: (roleId: string, night: number, completed: boolean) => void;
   onSendNotice?: (payload: {
@@ -100,10 +104,12 @@ export const NightOrderModal: React.FC<Props> = ({
   roles,
   jinxes = [],
   players,
+  bluffs = [],
   notices = [],
   nightCompletedSteps,
   dayNumber,
   isStoryteller,
+  canSeeGrim = isStoryteller,
   onClose,
   onToggleNightStepCompleted,
   onSendNotice,
@@ -166,11 +172,11 @@ export const NightOrderModal: React.FC<Props> = ({
       .filter((r) => (tab === 'first' ? r.firstNight > 0 : r.otherNight > 0))
       .sort((a, b) => (tab === 'first' ? a.firstNight - b.firstNight : a.otherNight - b.otherNight));
 
-    if (isStoryteller && inPlayOnly && inPlayRoleIds.size > 0) {
+    if (canSeeGrim && inPlayOnly && inPlayRoleIds.size > 0) {
       return base.filter((r) => inPlayRoleIds.has(r.id));
     }
     return base;
-  }, [roles, tab, isStoryteller, inPlayOnly, inPlayRoleIds]);
+  }, [roles, tab, canSeeGrim, inPlayOnly, inPlayRoleIds]);
 
   const activeRole = list[Math.min(stepIdx, Math.max(list.length - 1, 0))] || null;
   const activeAction: NightAction | undefined = activeRole
@@ -535,7 +541,7 @@ export const NightOrderModal: React.FC<Props> = ({
             >
               Other Nights
             </button>
-            {isStoryteller && inPlayRoleIds.size > 0 && (
+            {canSeeGrim && inPlayRoleIds.size > 0 && (
               <button
                 type="button"
                 className={`btn btn-sm ${inPlayOnly ? 'btn-primary' : ''}`}
@@ -556,14 +562,28 @@ export const NightOrderModal: React.FC<Props> = ({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', ...grimPeek.contentStyle }}>
+        {isStoryteller && tab === 'first' && (
+          <EvilTeamIntroPanel
+            players={players}
+            roles={roles}
+            bluffs={bluffs}
+            notices={notices}
+            onSendNotice={onSendNotice}
+          />
+        )}
         {list.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', padding: '1rem 0' }}>
             No roles wake up on this night{inPlayOnly && isStoryteller ? ' among roles currently in play' : ''}.
           </div>
         ) : !isStoryteller ? (
-          /* Read-only Night Order reference for Players & Spectators */
+          /* Read-only Night Order reference for Players & Spectators (Grim-approved spectators see holders & Dead status) */
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            {list.map((r) => (
+            {list.map((r) => {
+              const holders = canSeeGrim
+                ? players.filter((p) => p.roleId === r.id || p.perceivedRoleId === r.id)
+                : [];
+              const allHoldersDead = holders.length > 0 && holders.every((h) => h.isDead);
+              return (
               <div
                 key={r.id}
                 style={{
@@ -573,21 +593,58 @@ export const NightOrderModal: React.FC<Props> = ({
                   padding: '0.65rem 0.75rem',
                   borderRadius: '8px',
                   background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-subtle)',
+                  border: `1px solid ${
+                    canSeeGrim && holders.length > 0
+                      ? allHoldersDead
+                        ? 'rgba(186, 76, 72, 0.35)'
+                        : 'var(--border-brass)'
+                      : 'var(--border-subtle)'
+                  }`,
+                  opacity: canSeeGrim && (allHoldersDead || (!inPlayOnly && inPlayRoleIds.size > 0 && holders.length === 0)) ? 0.65 : 1,
                 }}
               >
                 <span className="badge" style={{ minWidth: '2rem', justifyContent: 'center' }}>
                   {tab === 'first' ? r.firstNight : r.otherNight}
                 </span>
-                <RoleTooltip role={r} showStorytellerMeta={isStoryteller}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help' }}>
+                <RoleTooltip role={r} showStorytellerMeta={canSeeGrim}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help', filter: allHoldersDead ? 'grayscale(0.7)' : undefined }}>
                     <RoleIcon role={r} size={20} />
                   </span>
                 </RoleTooltip>
-                <div>
-                  <RoleTooltip role={r} showStorytellerMeta={isStoryteller}>
-                    <div style={{ fontWeight: 600, fontSize: '0.9rem', cursor: 'help' }}>{r.name}</div>
-                  </RoleTooltip>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <RoleTooltip role={r} showStorytellerMeta={canSeeGrim}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: '0.9rem',
+                          cursor: 'help',
+                          textDecoration: allHoldersDead ? 'line-through' : undefined,
+                          color: allHoldersDead ? 'var(--text-muted)' : undefined,
+                        }}
+                      >
+                        {r.name}
+                      </div>
+                    </RoleTooltip>
+                    {canSeeGrim && holders.length > 0 && (
+                      <span
+                        className="badge"
+                        style={{
+                          fontSize: '0.64rem',
+                          padding: '0.06rem 0.4rem',
+                          color: allHoldersDead ? '#f2b4ab' : '#f3d89c',
+                          background: allHoldersDead ? 'rgba(153, 38, 38, 0.25)' : 'var(--accent-brass-dim)',
+                          borderColor: allHoldersDead ? 'rgba(196, 74, 69, 0.5)' : 'var(--border-brass)',
+                        }}
+                      >
+                        {allHoldersDead && <Skull size={10} />}
+                        {holders.map((h) => (h.isDead ? `${h.name} (Dead)` : h.name)).join(', ')}
+                      </span>
+                    )}
+                    {canSeeGrim && !inPlayOnly && inPlayRoleIds.size > 0 && holders.length === 0 && (
+                      <span style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>Not in play</span>
+                    )}
+                  </div>
                   <div className="serif-body" style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
                     {tab === 'first' ? r.firstNightReminder : r.otherNightReminder}
                   </div>
@@ -615,7 +672,8 @@ export const NightOrderModal: React.FC<Props> = ({
                     })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           /* Storyteller 3-Column Guided Night Sheet: [Steps] | [Composer] | [Live Player Preview] */
@@ -627,6 +685,7 @@ export const NightOrderModal: React.FC<Props> = ({
                 const done = isRoleCompleted(r.id);
                 const doneBy = completedByLabel(r.id);
                 const holders = players.filter((p) => p.roleId === r.id || p.perceivedRoleId === r.id);
+                const allHoldersDead = holders.length > 0 && holders.every((h) => h.isDead);
                 const holderIds = new Set(holders.map((h) => h.id));
                 const stepNotices = noticesThisNight.filter(
                   (n) => n.roleId === r.id || holderIds.has(n.targetId)
@@ -639,7 +698,7 @@ export const NightOrderModal: React.FC<Props> = ({
                     key={r.id}
                     type="button"
                     onClick={() => setStepIdx(i)}
-                    title={done && doneBy ? `Completed by ${doneBy}` : undefined}
+                    title={done && doneBy ? `Completed by ${doneBy}` : allHoldersDead ? 'Holder is dead' : undefined}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -653,9 +712,11 @@ export const NightOrderModal: React.FC<Props> = ({
                           ? 'var(--border-brass)'
                           : hasReply
                           ? 'rgba(126, 200, 126, 0.55)'
+                          : allHoldersDead
+                          ? 'rgba(186, 76, 72, 0.32)'
                           : 'var(--border-subtle)'
                       }`,
-                      opacity: done && !isActive ? 0.72 : 1,
+                      opacity: (done || allHoldersDead) && !isActive ? 0.66 : 1,
                       cursor: 'pointer',
                     }}
                   >
@@ -668,23 +729,49 @@ export const NightOrderModal: React.FC<Props> = ({
                         placeItems: 'center',
                         fontSize: '0.68rem',
                         fontWeight: 700,
-                        background: done ? '#4d7344' : 'rgba(212, 195, 160, 0.12)',
-                        color: done ? '#f5efe2' : '#b9aa92',
+                        background: done ? '#4d7344' : allHoldersDead ? 'rgba(153, 38, 38, 0.32)' : 'rgba(212, 195, 160, 0.12)',
+                        color: done ? '#f5efe2' : allHoldersDead ? '#f2b4ab' : '#b9aa92',
                         flexShrink: 0,
                       }}
                     >
-                      {done ? <Check size={11} /> : i + 1}
+                      {done ? <Check size={11} /> : allHoldersDead ? <Skull size={10} /> : i + 1}
                     </span>
                     <RoleTooltip role={r} showStorytellerMeta>
-                      <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', filter: allHoldersDead ? 'grayscale(0.75)' : undefined }}>
                         <RoleIcon role={r} diameter={28} />
                       </span>
                     </RoleTooltip>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#efe5d1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <span
+                          style={{
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
+                            color: allHoldersDead ? 'var(--text-muted)' : '#efe5d1',
+                            textDecoration: allHoldersDead ? 'line-through' : undefined,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
                           {r.name}
                         </span>
+                        {allHoldersDead && (
+                          <span
+                            style={{
+                              fontSize: '0.56rem',
+                              fontWeight: 700,
+                              padding: '0.03rem 0.28rem',
+                              borderRadius: '999px',
+                              background: 'rgba(153, 38, 38, 0.3)',
+                              border: '1px solid rgba(196, 74, 69, 0.5)',
+                              color: '#f2b4ab',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Dead
+                          </span>
+                        )}
                         {hasReply ? (
                           <span
                             style={{
@@ -737,7 +824,8 @@ export const NightOrderModal: React.FC<Props> = ({
                               .map((h) => {
                                 const disguised = h.perceivedRoleId === r.id && h.roleId !== r.id;
                                 const trueRole = disguised && h.roleId ? roleMap.get(h.roleId)?.name : '';
-                                return disguised && trueRole ? `${h.name} (${trueRole})` : h.name;
+                                const base = disguised && trueRole ? `${h.name} (${trueRole})` : h.name;
+                                return h.isDead ? `${base} [Dead]` : base;
                               })
                               .join(', ')
                           : 'Not in play'}
@@ -1152,30 +1240,44 @@ export const NightOrderModal: React.FC<Props> = ({
                             Point to Player(s) (optional):
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
-                            {players.map((p) => {
-                              const picked = pickedPlayerIds.includes(p.id);
-                              return (
-                                <button
-                                  key={p.id}
-                                  type="button"
-                                  className="badge"
-                                  style={{
-                                    cursor: 'pointer',
-                                    textTransform: 'none',
-                                    background: picked ? 'var(--accent-brass-dim)' : undefined,
-                                    borderColor: picked ? 'var(--border-brass)' : undefined,
-                                    color: picked ? '#efe5d1' : undefined,
-                                  }}
-                                  onClick={() =>
-                                    setPickedPlayerIds((prev) =>
-                                      prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
-                                    )
-                                  }
-                                >
-                                  {p.name}
-                                </button>
-                              );
-                            })}
+                            {players
+                              .filter((p) => !p.isEmpty)
+                              .map((p) => {
+                                const picked = pickedPlayerIds.includes(p.id);
+                                const seatRole = p.roleId ? roleMap.get(p.roleId) : undefined;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    className="badge"
+                                    style={{
+                                      cursor: 'pointer',
+                                      textTransform: 'none',
+                                      background: picked ? 'var(--accent-brass-dim)' : undefined,
+                                      borderColor: picked ? 'var(--border-brass)' : undefined,
+                                      color: picked ? '#efe5d1' : undefined,
+                                    }}
+                                    onClick={() =>
+                                      setPickedPlayerIds((prev) =>
+                                        prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                                      )
+                                    }
+                                  >
+                                    <span>{p.name}</span>
+                                    {seatRole && (
+                                      <span
+                                        style={{
+                                          color: TEAM_COLORS[seatRole.team] || 'var(--text-secondary)',
+                                          marginLeft: '0.22rem',
+                                          fontWeight: 600,
+                                        }}
+                                      >
+                                        ({seatRole.name})
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
                           </div>
                         </div>
                       </>

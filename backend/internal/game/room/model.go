@@ -1,6 +1,7 @@
 package room
 
 import (
+	"strings"
 	"time"
 
 	"freegrim/backend/internal/scripts"
@@ -29,6 +30,8 @@ type Player struct {
 	IsEmpty         bool            `json:"isEmpty,omitempty"`
 	IsStoryteller   bool            `json:"isStoryteller"`
 	IsDead          bool            `json:"isDead"`
+	DiedPhase       string          `json:"diedPhase,omitempty"` // "day" | "night" (Grim viewers only)
+	DiedDay         int             `json:"diedDay,omitempty"`
 	HasGhostVote    bool            `json:"hasGhostVote"`
 	RoleID          string          `json:"roleId,omitempty"`
 	PerceivedRoleID string          `json:"perceivedRoleId,omitempty"`
@@ -36,6 +39,7 @@ type Player struct {
 	Alignment       string          `json:"alignment,omitempty"` // "good" | "evil" (used for variable-alignment Wanderers)
 	HandRaised      bool            `json:"handRaised"`
 	Connected       bool            `json:"connected"`
+	IsBRB           bool            `json:"isBrb,omitempty"`
 	IsDeparted      bool            `json:"isDeparted,omitempty"`
 	IsSilentWitness bool            `json:"isSilentWitness,omitempty"`
 	Reminders       []ReminderToken `json:"reminders"`
@@ -60,24 +64,28 @@ type WhisperPulse struct {
 	FromSeatID string  `json:"fromSeatId"`
 	ToSeatID   string  `json:"toSeatId"`
 	Scale      float64 `json:"scale"`
+	Style      string  `json:"style,omitempty"`
 	Timestamp  int64   `json:"timestamp"`
 }
 
 type Spectator struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Connected     bool   `json:"connected"`
-	GrimRequested bool   `json:"grimRequested,omitempty"`
-	GrimApproved  bool   `json:"grimApproved,omitempty"`
-	GrimSeen      bool   `json:"grimSeen,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Connected        bool   `json:"connected"`
+	GrimRequested    bool   `json:"grimRequested,omitempty"`
+	GrimApproved     bool   `json:"grimApproved,omitempty"`
+	GrimSeen         bool   `json:"grimSeen,omitempty"`
+	SpoiledChatOptIn bool   `json:"spoiledChatOptIn,omitempty"`
 }
 
 type SpectatorMessage struct {
-	ID         string `json:"id"`
-	SenderID   string `json:"senderId"`
-	SenderName string `json:"senderName"`
-	Body       string `json:"body"`
-	Timestamp  int64  `json:"timestamp"`
+	ID              string `json:"id"`
+	SenderID        string `json:"senderId"`
+	SenderName      string `json:"senderName"`
+	Body            string `json:"body"`
+	Channel         string `json:"channel,omitempty"` // "unspoiled" | "spoiled" (default "spoiled")
+	SenderUnspoiled bool   `json:"senderUnspoiled,omitempty"`
+	Timestamp       int64  `json:"timestamp"`
 }
 
 type RoomChatMessage struct {
@@ -126,12 +134,22 @@ type PlayerNotice struct {
 	Timestamp   int64                 `json:"timestamp"`
 }
 
+type ExecutionBlock struct {
+	Day        int    `json:"day"`
+	PlayerID   string `json:"playerId,omitempty"`
+	PlayerName string `json:"playerName,omitempty"`
+	Votes      int    `json:"votes"`
+	Tied       bool   `json:"tied,omitempty"`
+}
+
 type Nomination struct {
 	GameSlot      string          `json:"gameSlot,omitempty"` // "" | "hearth" | "shadow"
 	NominatorID   string          `json:"nominatorId"`
 	NomineeID     string          `json:"nomineeId"`
 	Nominator     string          `json:"nominator"`
 	Nominee       string          `json:"nominee"`
+	IsExile       bool            `json:"isExile,omitempty"`
+	IsSecret      bool            `json:"isSecret,omitempty"`
 	Votes         map[string]bool `json:"votes"`
 	Counted       map[string]bool `json:"counted,omitempty"`
 	CountedSeats  int             `json:"countedSeats,omitempty"`
@@ -139,6 +157,7 @@ type Nomination struct {
 	Locked        bool            `json:"locked"`
 	Active        bool            `json:"active"`
 	Threshold     int             `json:"threshold"`
+	TieThreshold  int             `json:"tieThreshold,omitempty"`
 	VoteStatus    string          `json:"voteStatus,omitempty"`    // "ready" | "running" | "paused" | "locked"
 	VoteStepMs    int64           `json:"voteStepMs,omitempty"`    // ms per seat for this nomination
 	VoteTotalMs   int64           `json:"voteTotalMs,omitempty"`   // total sweep duration in ms
@@ -152,6 +171,8 @@ type VoteRecord struct {
 	Nominee   string   `json:"nominee"`
 	Votes     int      `json:"votes"`
 	Voters    []string `json:"voters"`
+	IsExile   bool     `json:"isExile,omitempty"`
+	IsSecret  bool     `json:"isSecret,omitempty"`
 }
 
 type StorytellerPing struct {
@@ -186,6 +207,7 @@ type SeatMoveRequest struct {
 	RequesterID   string `json:"requesterId"`
 	RequesterName string `json:"requesterName"`
 	FromSeat      int    `json:"fromSeat"`
+	FromSpectator bool   `json:"fromSpectator,omitempty"`
 	TargetSeatID  string `json:"targetSeatId"`
 	TargetSeat    int    `json:"targetSeat"`
 	Timestamp     int64  `json:"timestamp"`
@@ -195,12 +217,15 @@ type SeatMoveRequest struct {
 const MaxCoHosts = 3
 
 type CoStoryteller struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	AvatarURL     string `json:"avatarUrl,omitempty"`
-	SpeakingColor string `json:"speakingColor,omitempty"`
-	SupporterTier string `json:"supporterTier,omitempty"`
-	Connected     bool   `json:"connected"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Pronouns       string `json:"pronouns,omitempty"`
+	AvatarURL      string `json:"avatarUrl,omitempty"`
+	SpeakingColor  string `json:"speakingColor,omitempty"`
+	NameplateTheme string `json:"nameplateTheme,omitempty"`
+	NameplateStyle string `json:"nameplateStyle,omitempty"`
+	SupporterTier  string `json:"supporterTier,omitempty"`
+	Connected      bool   `json:"connected"`
 }
 
 type NightMask struct {
@@ -210,10 +235,10 @@ type NightMask struct {
 
 type TableLot struct {
 	ID         string `json:"id"`
-	Kind       string `json:"kind"`            // "coin" | "die"
-	Sides      int    `json:"sides,omitempty"` // 2 for coin, 2..100 for die
-	Result     int    `json:"result"`          // 1..Sides (1 = Heads, 2 = Tails for coin)
-	Outcome    string `json:"outcome"`         // "Heads" | "Tails" | numeric string
+	Kind       string `json:"kind"`            // "coin" | "die" | "rps"
+	Sides      int    `json:"sides,omitempty"` // 2 for coin, 3 for rps, 2..100 for die
+	Result     int    `json:"result"`          // 1..Sides (1=Heads/2=Tails, 1=Rock/2=Paper/3=Scissors)
+	Outcome    string `json:"outcome"`         // "Heads" | "Tails" | "Rock" | "Paper" | "Scissors" | numeric string
 	Label      string `json:"label,omitempty"`
 	RollerName string `json:"rollerName"`
 	Timestamp  int64  `json:"timestamp"`
@@ -221,12 +246,13 @@ type TableLot struct {
 
 type TableTimer struct {
 	ID          string `json:"id"`
-	Kind        string `json:"kind"` // "dusk" | "recess" | "debate"
+	Kind        string `json:"kind"` // "dusk" | "recess" | "debate" | "private"
 	Label       string `json:"label,omitempty"`
 	DurationMs  int64  `json:"durationMs"`
 	RemainingMs int64  `json:"remainingMs"`
 	StartedAt   int64  `json:"startedAt,omitempty"`
 	Paused      bool   `json:"paused"`
+	IsPrivate   bool   `json:"isPrivate,omitempty"`
 	CreatedBy   string `json:"createdBy,omitempty"`
 }
 
@@ -247,6 +273,7 @@ type TableVisibility struct {
 	ShowNightOrder           bool `json:"showNightOrder"`
 	AllowNightWhispers       bool `json:"allowNightWhispers"`
 	BlockSpoiledSeatClaim    bool `json:"blockSpoiledSeatClaim"`
+	AllowPlayerBluffs        bool `json:"allowPlayerBluffs"`
 }
 
 func DefaultTableVisibility() TableVisibility {
@@ -257,11 +284,14 @@ func DefaultTableVisibility() TableVisibility {
 		ShowNightOrder:           true,
 		AllowNightWhispers:       true,
 		BlockSpoiledSeatClaim:    true,
+		AllowPlayerBluffs:        true,
 	}
 }
 
 type PlayerGameState struct {
 	IsDead          bool            `json:"isDead"`
+	DiedPhase       string          `json:"diedPhase,omitempty"`
+	DiedDay         int             `json:"diedDay,omitempty"`
 	HasGhostVote    bool            `json:"hasGhostVote"`
 	RoleID          string          `json:"roleId,omitempty"`
 	PerceivedRoleID string          `json:"perceivedRoleId,omitempty"`
@@ -277,11 +307,14 @@ type ShadowGameState struct {
 	DayNumber           int                         `json:"dayNumber"`
 	Players             map[string]*PlayerGameState `json:"players"`
 	VoteHistory         []VoteRecord                `json:"voteHistory"`
+	OnTheBlock          *ExecutionBlock             `json:"onTheBlock,omitempty"`
 	Bluffs              []string                    `json:"bluffs"`
 	GrimRevealed        bool                        `json:"grimRevealed,omitempty"`
 	Winner              string                      `json:"winner,omitempty"`
 	ActiveMyths         []string                    `json:"activeMyths,omitempty"`
 	CustomWanderers     []scripts.Role              `json:"customWanderers,omitempty"`
+	EditedBaseRoles     map[string]scripts.Role     `json:"editedBaseRoles,omitempty"`
+	CustomRoleIDs       []string                    `json:"customRoleIds,omitempty"`
 	OpenGraveReveal     *OpenGraveReveal            `json:"openGraveReveal,omitempty"`
 	NightMasks          map[string]NightMask        `json:"nightMasks,omitempty"`
 	NightCompletedSteps map[string]string           `json:"nightCompletedSteps,omitempty"`
@@ -293,14 +326,20 @@ type State struct {
 	Name                string               `json:"name"`
 	HostUserID          string               `json:"hostUserId"`
 	HostName            string               `json:"hostName"`
+	HostPronouns        string               `json:"hostPronouns,omitempty"`
 	HostAvatarURL       string               `json:"hostAvatarUrl,omitempty"`
 	HostSpeakingColor   string               `json:"hostSpeakingColor,omitempty"`
+	HostNameplateTheme  string               `json:"hostNameplateTheme,omitempty"`
+	HostNameplateStyle  string               `json:"hostNameplateStyle,omitempty"`
 	HostSupporterTier   string               `json:"hostSupporterTier,omitempty"`
 	HostConnected       bool                 `json:"hostConnected"`
 	HostVacant          bool                 `json:"hostVacant,omitempty"`
 	CoHost              *CoStoryteller       `json:"coHost,omitempty"`
 	CoHosts             []*CoStoryteller     `json:"coHosts,omitempty"`
 	CoHostInviteToken   string               `json:"coHostInviteToken,omitempty"`
+	SecretKnock         string               `json:"secretKnock,omitempty"`
+	SecretKnockScope    string               `json:"secretKnockScope,omitempty"` // "" | "players" | "all"
+	HasSecretKnock      bool                 `json:"hasSecretKnock,omitempty"`
 	Script              scripts.Script       `json:"script"`
 	Phase               string               `json:"phase"` // "day" | "night"
 	DayNumber           int                  `json:"dayNumber"`
@@ -314,21 +353,26 @@ type State struct {
 	VoiceInvites        []VoiceInvite        `json:"voiceInvites,omitempty"`
 	VoicePresence       map[string]string    `json:"voicePresence,omitempty"`
 	VoiceJoinRequests   []VoiceJoinRequest   `json:"voiceJoinRequests,omitempty"`
+	VoiceProvider       string               `json:"voiceProvider,omitempty"` // "" | "livekit" (Lantern) | "cloudflare" (Cloudveil)
 	RoomChat            []RoomChatMessage    `json:"roomChat,omitempty"`
-	SeatMoveRequests    []SeatMoveRequest    `json:"seatMoveRequests,omitempty"`
-	RolesDealt          bool                 `json:"rolesDealt,omitempty"`
-	Nomination          *Nomination          `json:"nomination,omitempty"`
-	VoteHistory         []VoteRecord         `json:"voteHistory"`
+	SeatMoveRequests     []SeatMoveRequest    `json:"seatMoveRequests,omitempty"`
+	RolesDealt           bool                 `json:"rolesDealt,omitempty"`
+	SeatApprovalRequired bool                 `json:"seatApprovalRequired,omitempty"`
+	Nomination           *Nomination          `json:"nomination,omitempty"`
+	OnTheBlock           *ExecutionBlock      `json:"onTheBlock,omitempty"`
+	VoteHistory          []VoteRecord         `json:"voteHistory"`
 	Bluffs              []string             `json:"bluffs"`
 	BannedIDs           []string             `json:"bannedIds,omitempty"`
 	GrimRevealed        bool                 `json:"grimRevealed,omitempty"`
 	Winner              string               `json:"winner,omitempty"`       // "" | "good" | "evil"
 	PointerStyle        string               `json:"pointerStyle,omitempty"` // "clock_hand" | "axe" | "dagger"
 	VoteStepMs          int64                `json:"voteStepMs,omitempty"`   // default ms per seat for voting sweep timer
-	ActiveMyths         []string             `json:"activeMyths,omitempty"`
-	CustomMyths         []scripts.Role       `json:"customMyths,omitempty"`
-	CustomWanderers     []scripts.Role       `json:"customWanderers,omitempty"`
-	LastLot             *TableLot            `json:"lastLot,omitempty"`
+	ActiveMyths         []string                `json:"activeMyths,omitempty"`
+	CustomMyths         []scripts.Role          `json:"customMyths,omitempty"`
+	CustomWanderers     []scripts.Role          `json:"customWanderers,omitempty"`
+	EditedBaseRoles     map[string]scripts.Role `json:"editedBaseRoles,omitempty"`
+	CustomRoleIDs       []string                `json:"customRoleIds,omitempty"`
+	LastLot             *TableLot               `json:"lastLot,omitempty"`
 	TableTimer          *TableTimer          `json:"tableTimer,omitempty"`
 	WhisperCurfewActive bool                 `json:"whisperCurfewActive,omitempty"`
 	OpenGraveReveal     *OpenGraveReveal     `json:"openGraveReveal,omitempty"`
@@ -342,6 +386,23 @@ type State struct {
 	Shadow              *ShadowGameState     `json:"shadow,omitempty"`
 }
 
+// NormalizeSecretKnock trims and caps a Secret Knock passcode (max 40 chars).
+func NormalizeSecretKnock(raw string) string {
+	cleaned := strings.TrimSpace(raw)
+	if len(cleaned) > 40 {
+		cleaned = cleaned[:40]
+	}
+	return cleaned
+}
+
+// NormalizeSecretKnockScope normalizes the scope for a Secret Knock ("players" or "all").
+func NormalizeSecretKnockScope(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "players") {
+		return "players"
+	}
+	return "all"
+}
+
 func (s *State) EffectiveVisibility() TableVisibility {
 	if s.Visibility == nil {
 		return DefaultTableVisibility()
@@ -349,13 +410,16 @@ func (s *State) EffectiveVisibility() TableVisibility {
 	return *s.Visibility
 }
 
-// HasRolesDealt reports whether any player (in Hearth or active Shadow) has a role token dealt.
-func (s *State) HasRolesDealt() bool {
+func (s *State) hasHearthRolesDealt() bool {
 	for _, p := range s.Players {
 		if p.RoleID != "" || p.PerceivedRoleID != "" {
 			return true
 		}
 	}
+	return false
+}
+
+func (s *State) hasShadowRolesDealt() bool {
 	if s.HearthShadowMode && s.Shadow != nil {
 		for _, ps := range s.Shadow.Players {
 			if ps != nil && (ps.RoleID != "" || ps.PerceivedRoleID != "") {
@@ -364,6 +428,41 @@ func (s *State) HasRolesDealt() bool {
 		}
 	}
 	return false
+}
+
+// HasRolesDealt reports whether any player (in Hearth or active Shadow) has a role token dealt.
+func (s *State) HasRolesDealt() bool {
+	return s.hasHearthRolesDealt() || s.hasShadowRolesDealt()
+}
+
+// IsSeatApprovalRequired reports whether taking or moving to an empty seat requires
+// Storyteller approval: true after a game has started (roles dealt) and before a winner
+// has been declared (or the game has been reset).
+func (s *State) IsSeatApprovalRequired() bool {
+	if s.HearthShadowMode && s.Shadow != nil {
+		hearthActive := s.hasHearthRolesDealt() && s.Winner == ""
+		shadowActive := s.hasShadowRolesDealt() && s.Shadow.Winner == ""
+		return hearthActive || shadowActive
+	}
+	return s.HasRolesDealt() && s.Winner == ""
+}
+
+// IsSpoiledSeatClaimBlocked reports whether a spectator who has already viewed the Grimoire
+// is blocked from claiming a seat. Once the Grimoire is publicly revealed or a winner is
+// declared, spectators are no longer blocked from taking an open seat.
+func (s *State) IsSpoiledSeatClaimBlocked(viewerID string) bool {
+	if !s.EffectiveVisibility().BlockSpoiledSeatClaim || !s.SpectatorHasSeenGrim(viewerID) {
+		return false
+	}
+	if s.HearthShadowMode && s.Shadow != nil {
+		hearthOpen := s.GrimRevealed || s.Winner != ""
+		shadowOpen := s.Shadow.GrimRevealed || s.Shadow.Winner != ""
+		if hearthOpen && shadowOpen {
+			return false
+		}
+		return true
+	}
+	return !s.GrimRevealed && s.Winner == ""
 }
 
 // AllCoHosts returns all Co-Storytellers, falling back to legacy CoHost when CoHosts is empty.
@@ -448,6 +547,20 @@ func (s *State) SpectatorHasSeenGrim(viewerID string) bool {
 	return false
 }
 
+// SpectatorCanSeeSpoiledChat reports whether the spectator can read and write in the Spoiled Spectator Chat
+// (either because the Storyteller approved their Grimoire access or because they opted in).
+func (s *State) SpectatorCanSeeSpoiledChat(viewerID string) bool {
+	if viewerID == "" {
+		return false
+	}
+	for _, sp := range s.Spectators {
+		if sp.ID == viewerID {
+			return sp.GrimApproved || sp.SpoiledChatOptIn
+		}
+	}
+	return false
+}
+
 // ViewFor returns a state snapshot safe to send to the specified viewer.
 // Seated players only see their own RoleID (plus any roles the Storyteller explicitly reveals)
 // and never see Storyteller reminders, bluffs, notices for others, or spectator chat.
@@ -462,9 +575,13 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 
 	cp := *s
 	cp.Visibility = &vis
+	secretVoteActive := s.Nomination != nil && s.Nomination.Active && s.Nomination.IsSecret
 	cp.Players = make([]*Player, len(s.Players))
 	for i, p := range s.Players {
 		pc := *p
+		if secretVoteActive && !canSeeGrim && p.ID != viewerID {
+			pc.HandRaised = false
+		}
 		roleVisible := canSeeGrim || s.GrimRevealed || p.RoleRevealed
 		if !roleVisible {
 			if p.ID != viewerID {
@@ -481,6 +598,8 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		}
 		if !canSeeGrim {
 			pc.Reminders = nil
+			pc.DiedPhase = ""
+			pc.DiedDay = 0
 			// Hide Storyteller night kills, resurrections, and ghost-vote changes until Dawn when enabled.
 			if vis.HideNightDeathsUntilDawn && s.Phase == "night" && s.NightMasks != nil {
 				if mask, ok := s.NightMasks[p.ID]; ok {
@@ -498,11 +617,16 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 	if !canSeeGrim {
 		if !vis.ShowVoteHistory {
 			cp.VoteHistory = []VoteRecord{}
-		} else if !vis.ShowVoterNames && len(s.VoteHistory) > 0 {
+		} else if len(s.VoteHistory) > 0 {
 			masked := make([]VoteRecord, len(s.VoteHistory))
 			for i, v := range s.VoteHistory {
 				vc := v
-				vc.Voters = []string{}
+				if vc.IsSecret {
+					vc.Votes = 0
+					vc.Voters = []string{}
+				} else if !vis.ShowVoterNames {
+					vc.Voters = []string{}
+				}
 				masked[i] = vc
 			}
 			cp.VoteHistory = masked
@@ -564,13 +688,29 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		copy(customWanderers, s.CustomWanderers)
 		cp.CustomWanderers = customWanderers
 	}
+	if len(s.EditedBaseRoles) > 0 {
+		edited := make(map[string]scripts.Role, len(s.EditedBaseRoles))
+		for k, v := range s.EditedBaseRoles {
+			edited[k] = v
+		}
+		cp.EditedBaseRoles = edited
+	}
+	if len(s.CustomRoleIDs) > 0 {
+		customIDs := make([]string, len(s.CustomRoleIDs))
+		copy(customIDs, s.CustomRoleIDs)
+		cp.CustomRoleIDs = customIDs
+	}
 	if s.LastLot != nil {
 		lot := *s.LastLot
 		cp.LastLot = &lot
 	}
 	if s.TableTimer != nil {
-		tt := *s.TableTimer
-		cp.TableTimer = &tt
+		if s.TableTimer.IsPrivate && !isStoryteller {
+			cp.TableTimer = nil
+		} else {
+			tt := *s.TableTimer
+			cp.TableTimer = &tt
+		}
 	}
 	if s.OpenGraveReveal != nil {
 		og := *s.OpenGraveReveal
@@ -591,25 +731,60 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		copy(bluffs, s.Bluffs)
 		cp.Bluffs = bluffs
 	}
-	if !canSeeGrim {
+	canSeeSpoiledSpecChat := isStoryteller || (spec && s.SpectatorCanSeeSpoiledChat(viewerID))
+	if !isStoryteller && !spec {
 		cp.SpectatorChat = nil
 	} else if len(s.SpectatorChat) > 0 {
-		chat := make([]SpectatorMessage, len(s.SpectatorChat))
-		copy(chat, s.SpectatorChat)
-		cp.SpectatorChat = chat
+		if canSeeSpoiledSpecChat {
+			chat := make([]SpectatorMessage, len(s.SpectatorChat))
+			copy(chat, s.SpectatorChat)
+			cp.SpectatorChat = chat
+		} else {
+			filtered := make([]SpectatorMessage, 0, len(s.SpectatorChat))
+			for _, m := range s.SpectatorChat {
+				if m.Channel == "unspoiled" {
+					filtered = append(filtered, m)
+				}
+			}
+			if len(filtered) > 0 {
+				cp.SpectatorChat = filtered
+			} else {
+				cp.SpectatorChat = nil
+			}
+		}
 	}
 	if !isStoryteller {
 		cp.BannedIDs = nil
+		cp.SecretKnock = ""
 	} else if len(s.BannedIDs) > 0 {
 		banned := make([]string, len(s.BannedIDs))
 		copy(banned, s.BannedIDs)
 		cp.BannedIDs = banned
 	}
+	cp.HasSecretKnock = s.SecretKnock != ""
+	if s.SecretKnock == "" {
+		cp.SecretKnockScope = ""
+	} else {
+		cp.SecretKnockScope = NormalizeSecretKnockScope(s.SecretKnockScope)
+	}
+	if s.OnTheBlock != nil {
+		ob := *s.OnTheBlock
+		cp.OnTheBlock = &ob
+	}
 	if s.Nomination != nil {
 		nc := *s.Nomination
 		nc.Votes = make(map[string]bool, len(s.Nomination.Votes))
-		for k, v := range s.Nomination.Votes {
-			nc.Votes[k] = v
+		if nc.IsSecret && !canSeeGrim {
+			if viewerID != "" {
+				if v, ok := s.Nomination.Votes[viewerID]; ok {
+					nc.Votes[viewerID] = v
+				}
+			}
+			nc.VoteCount = 0
+		} else {
+			for k, v := range s.Nomination.Votes {
+				nc.Votes[k] = v
+			}
 		}
 		if len(s.Nomination.Counted) > 0 {
 			nc.Counted = make(map[string]bool, len(s.Nomination.Counted))
@@ -739,6 +914,7 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 	}
 	// Expose whether any roles have been dealt (without leaking any secret roles).
 	cp.RolesDealt = s.HasRolesDealt()
+	cp.SeatApprovalRequired = s.IsSeatApprovalRequired()
 	// Filter seat move requests: Storytellers see all pending requests; players see only their own.
 	if len(s.SeatMoveRequests) > 0 {
 		visible := make([]SeatMoveRequest, 0)
@@ -773,6 +949,8 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			}
 			if !canSeeGrim {
 				psc.Reminders = nil
+				psc.DiedPhase = ""
+				psc.DiedDay = 0
 				if vis.HideNightDeathsUntilDawn && s.Phase == "night" && s.Shadow.NightMasks != nil {
 					if mask, ok := s.Shadow.NightMasks[pid]; ok {
 						psc.IsDead = mask.IsDead
@@ -836,6 +1014,22 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			cw := make([]scripts.Role, len(s.Shadow.CustomWanderers))
 			copy(cw, s.Shadow.CustomWanderers)
 			sh.CustomWanderers = cw
+		}
+		if len(s.Shadow.EditedBaseRoles) > 0 {
+			edited := make(map[string]scripts.Role, len(s.Shadow.EditedBaseRoles))
+			for k, v := range s.Shadow.EditedBaseRoles {
+				edited[k] = v
+			}
+			sh.EditedBaseRoles = edited
+		}
+		if len(s.Shadow.CustomRoleIDs) > 0 {
+			customIDs := make([]string, len(s.Shadow.CustomRoleIDs))
+			copy(customIDs, s.Shadow.CustomRoleIDs)
+			sh.CustomRoleIDs = customIDs
+		}
+		if s.Shadow.OnTheBlock != nil {
+			ob := *s.Shadow.OnTheBlock
+			sh.OnTheBlock = &ob
 		}
 		if s.Shadow.OpenGraveReveal != nil {
 			og := *s.Shadow.OpenGraveReveal

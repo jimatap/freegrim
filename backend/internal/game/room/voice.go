@@ -349,6 +349,66 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		r.grantPrivateSubroomLocked(roomID, msg.TargetID)
 		dirty = true
 
+	case "accept_voice_invite":
+		if msg.TargetID == "" || c.ID == "" {
+			return false, true
+		}
+		var matched *VoiceInvite
+		for i := range r.State.VoiceInvites {
+			inv := &r.State.VoiceInvites[i]
+			if inv.ID == msg.TargetID && inv.TargetID == c.ID {
+				cp := *inv
+				matched = &cp
+				break
+			}
+		}
+		if matched == nil {
+			return false, true
+		}
+		senderAlreadyInRoom := r.State.VoicePresence != nil && r.State.VoicePresence[matched.SenderID] == matched.RoomID
+		next := make([]VoiceInvite, 0, len(r.State.VoiceInvites))
+		for _, inv := range r.State.VoiceInvites {
+			if inv.ID == matched.ID {
+				continue
+			}
+			// If the sender was waiting in Town Square and pinged multiple people,
+			// only pull the first person to accept into the room and cancel all other pending invites from that sender.
+			if !senderAlreadyInRoom && inv.SenderID == matched.SenderID {
+				continue
+			}
+			next = append(next, inv)
+		}
+		r.State.VoiceInvites = next
+		r.grantPrivateSubroomLocked(matched.RoomID, matched.SenderID)
+		r.grantPrivateSubroomLocked(matched.RoomID, c.ID)
+		if r.State.VoicePresence == nil {
+			r.State.VoicePresence = make(map[string]string)
+		}
+		if !c.IsSpectator {
+			r.State.VoicePresence[c.ID] = matched.RoomID
+		}
+		if !senderAlreadyInRoom {
+			r.State.VoicePresence[matched.SenderID] = matched.RoomID
+		}
+		r.prunePrivateRoomAccessLocked()
+
+		payload, _ := json.Marshal(map[string]any{
+			"type":       "voice_invite_accepted",
+			"roomId":     matched.RoomID,
+			"roomLabel":  matched.RoomLabel,
+			"senderId":   matched.SenderID,
+			"accepterId": c.ID,
+		})
+		for cl := range r.clients {
+			if cl.ID == c.ID || (!senderAlreadyInRoom && cl.ID == matched.SenderID) {
+				select {
+				case cl.Send <- payload:
+				default:
+				}
+			}
+		}
+		dirty = true
+
 	case "dismiss_voice_invite":
 		if msg.TargetID == "" {
 			return false, true
@@ -636,6 +696,29 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		r.State.VoiceJoinRequests = nil
 		dirty = true
 
+	case "set_voice_provider":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		provider := strings.ToLower(strings.TrimSpace(msg.VoiceProvider))
+		if provider != "cloudflare" {
+			provider = "livekit"
+		}
+		current := strings.ToLower(strings.TrimSpace(r.State.VoiceProvider))
+		if current == "" {
+			current = "livekit"
+		}
+		if current == provider {
+			return false, true
+		}
+		r.State.VoiceProvider = provider
+		r.broadcastEventLocked(map[string]any{
+			"type":     "voice_provider_changed",
+			"provider": provider,
+			"by":       r.displayNameForLocked(c.ID, c.Name),
+		})
+		dirty = true
+
 	case "extend_voice_session":
 		r.lastActivity = time.Now()
 		r.voiceIdleWarned = false
@@ -709,4 +792,15 @@ func defaultVoiceRoomLabel(id string) string {
 	default:
 		return "Private Room"
 	}
+}
+
+// BroadcastCFVoiceUpdate notifies connected clients in the room that Cloudveil peer tracks changed.
+// Clients currently in that subroom will re-fetch the authorized peer list via /api/voice/cf/peers.
+func (r *Room) BroadcastCFVoiceUpdate(subroom string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	r.broadcastEventLocked(map[string]any{
+		"type":   "cf_voice_update",
+		"roomId": subroom,
+	})
 }
