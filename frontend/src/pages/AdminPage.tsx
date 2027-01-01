@@ -5,6 +5,7 @@ import {
   Cpu,
   Database,
   Headphones,
+  KeyRound,
   RefreshCw,
   Server,
   Shield,
@@ -24,6 +25,7 @@ interface Props {
   viewAsBusy?: boolean;
   onBack: () => void;
   onOpenJoin: () => void;
+  onOpenSignIn?: () => void;
   onOpenFeatures: () => void;
   onOpenScriptEditor: () => void;
   onOpenBuildingScripts: () => void;
@@ -54,6 +56,7 @@ export const AdminPage: React.FC<Props> = ({
   viewAsBusy = false,
   onBack,
   onOpenJoin,
+  onOpenSignIn,
   onOpenFeatures,
   onOpenScriptEditor,
   onOpenBuildingScripts,
@@ -161,6 +164,11 @@ export const AdminPage: React.FC<Props> = ({
               </button>
             </>
           )}
+          {(!user || user.isGuest) && onOpenSignIn && (
+            <button type="button" className="btn btn-sm" onClick={onOpenSignIn}>
+              <KeyRound size={13} /> Sign In
+            </button>
+          )}
           <SiteMenu
             user={user}
             onUserChange={onUserChange}
@@ -168,6 +176,7 @@ export const AdminPage: React.FC<Props> = ({
             viewAsBusy={viewAsBusy}
             patreonCampaignUrl={appConfig.patreonCampaignUrl}
             onOpenJoin={onOpenJoin}
+            onOpenSignIn={onOpenSignIn}
             onOpenFeatures={onOpenFeatures}
             onOpenScriptEditor={onOpenScriptEditor}
             onOpenBuildingScripts={onOpenBuildingScripts}
@@ -201,9 +210,16 @@ export const AdminPage: React.FC<Props> = ({
                 ? 'Exit Admin Preview mode in the top banner to access the Admin Console.'
                 : 'Sign in with an administrator account to view usage telemetry and manage users.'}
             </p>
-            <button type="button" className="btn btn-primary" onClick={onBack}>
-              Return to {appConfig.appName}
-            </button>
+            <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+              {!user?.viewAs && (!user || user.isGuest) && onOpenSignIn && (
+                <button type="button" className="btn btn-primary" onClick={onOpenSignIn}>
+                  <KeyRound size={14} /> Sign In
+                </button>
+              )}
+              <button type="button" className={`btn ${!user?.viewAs && (!user || user.isGuest) && onOpenSignIn ? '' : 'btn-primary'}`} onClick={onBack}>
+                Return to {appConfig.appName}
+              </button>
+            </div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>

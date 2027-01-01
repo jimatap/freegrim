@@ -34,18 +34,21 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
 
-      // Add open seats so the Town Circle has 6 seats around the ring
+      // Add open seats so the Town Circle has 6 seats around the ring (stepper keeps the Table menu open)
+      await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
+      const addSeatBtn = stPage.locator('header .nav-popover').getByRole('button', { name: /^Add open seat$/i });
       for (let i = 0; i < 5; i++) {
-        await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
-        await stPage.locator('header .nav-popover').getByRole('button', { name: /Add Open Seat/i }).click();
+        await addSeatBtn.click();
       }
+      await stPage.keyboard.press('Escape');
 
       // Join as a real player in seat 1
       await p1Page.goto('/join');
       await p1Page.getByPlaceholder('K7M9QP').fill(roomCode);
-      await p1Page.getByPlaceholder('e.g. Clara').fill('Clara');
+      await p1Page.getByPlaceholder(/Clara/i).fill('Clara');
       await p1Page.getByRole('button', { name: /Join Table/i }).click();
       await expect(p1Page.getByText('Responsive Circle Table')).toBeVisible();
+      await p1Page.getByTestId('take-seat-btn').click();
       await expect(p1Page.getByTestId('player-pod').first()).toBeVisible();
 
       for (const vp of VIEWPORTS) {
@@ -59,8 +62,8 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
           );
           expect(overflow, `Horizontal overflow at ${vp.name}`).toBeLessThanOrEqual(4);
 
-          // 2. Day 1 pill must sit cleanly above the script name with zero vertical overlap
-          const dayPill = p1Page.getByText(/^Day \d+$/).first();
+          // 2. Pregame / Day pill must sit cleanly above the script name with zero vertical overlap
+          const dayPill = p1Page.getByText(/^(Pregame|Day \d+)$/).first();
           const scriptTitle = p1Page.getByText(E2E_SCRIPT.name, { exact: true }).first();
           await expect(dayPill).toBeVisible();
           await expect(scriptTitle).toBeVisible();
@@ -96,12 +99,14 @@ test.describe('Responsive Layout (1280px Desktop & iPad Viewports)', () => {
             ).toBeLessThanOrEqual(vp.width + 4);
           }
 
-          // 5. Bottom control bar (Cam Off + Raise Hand) remains visible inside viewport
-          const camBtn = p1Page.getByRole('button', { name: /Cam Off/i });
+          // 5. Bottom control bar (Cam Off / Chat + Raise Hand) remains visible inside viewport
+          const dockBtn = p1Page
+            .locator('button[title*="Town Square chat"], button:has-text("Cam Off")')
+            .first();
           const handBtn = p1Page.getByRole('button', { name: /Raise Hand/i }).last();
-          await expect(camBtn).toBeVisible();
+          await expect(dockBtn).toBeVisible();
           await expect(handBtn).toBeVisible();
-          const camBox = await camBtn.boundingBox();
+          const camBox = await dockBtn.boundingBox();
           expect(camBox).not.toBeNull();
           expect(camBox!.y + camBox!.height, `Bottom bar clipped at ${vp.name}`).toBeLessThanOrEqual(
             vp.height + 2

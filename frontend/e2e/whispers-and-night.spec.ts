@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  addEmptySeats,
   clickStorytellerMenu,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
@@ -35,14 +36,16 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       const roomCode = (
         await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
       ).trim();
+      await addEmptySeats(stPage, 3);
 
       // 2. Three players join: Alice, Bram, Cora
       const joinPlayer = async (page: typeof p1Page, name: string) => {
         await page.goto('/join');
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
-        await page.getByPlaceholder('e.g. Clara').fill(name);
+        await page.getByPlaceholder(/Clara/i).fill(name);
         await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Night Watch Table')).toBeVisible();
+        await page.getByTestId('take-seat-btn').click();
       };
 
       await joinPlayer(p1Page, 'Alice');
@@ -99,10 +102,10 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       await p1Page.locator('.modal-backdrop').click({ position: { x: 10, y: 10 } });
       await expect(p1Page.locator('.modal-panel')).toBeHidden();
 
-      // 5. Transition Night 1 -> Dawn (Day 2)
+      // 5. Transition Night 1 -> Dawn (Day 1)
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
-      await expect(stPage.getByText('Day 2', { exact: true })).toBeVisible();
-      await expect(p1Page.getByText('Day 2', { exact: true })).toBeVisible();
+      await expect(stPage.getByText('Day 1', { exact: true })).toBeVisible();
+      await expect(p1Page.getByText('Day 1', { exact: true })).toBeVisible();
 
       // 6. Public Chat & Neighbor Whisper privacy
       // Open drawer & Chat tab on Alice, Bram, Cora, and Storyteller
@@ -127,33 +130,40 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
 
       // Alice sends a public message -> everyone sees it
       const pubMsg = 'Good morning town, ready to discuss?';
-      await p1Page.getByPlaceholder(/Message everyone at the table/i).fill(pubMsg);
-      await p1Page.getByPlaceholder(/Message everyone at the table/i).press('Enter');
+      await p1Page.getByPlaceholder(/Typing to Everyone/i).fill(pubMsg);
+      await p1Page.getByPlaceholder(/Typing to Everyone/i).press('Enter');
 
       await expect(p1Page.getByText(pubMsg)).toBeVisible();
       await expect(p2Page.getByText(pubMsg)).toBeVisible();
       await expect(p3Page.getByText(pubMsg)).toBeVisible();
       await expect(stPage.getByText(pubMsg)).toBeVisible();
 
-      // Alice whispers privately to her neighbor Bram
-      await p1Page.locator('button[title^="Whisper"][title*="Bram"]').click();
+      // Alice whispers privately to her neighbor Bram (on the Whispers sub-tab)
+      await p1Page.getByTestId('chat-tab-private').click();
+      await p1Page.locator('aside').last().locator('button[title^="Whisper"][title*="Bram"]').click();
       const whisperMsg = 'Psst Bram, I trust you completely.';
       const whisperInput = p1Page.getByPlaceholder(/Whisper privately to Bram/i);
       await expect(whisperInput).toBeVisible();
       await whisperInput.fill(whisperMsg);
       await whisperInput.press('Enter');
 
+      // Cora sees the animated whisper trail between Alice and Bram, while NEVER seeing the message text
+      await expect(p3Page.getByTestId('whisper-trail-flight').first()).toBeVisible();
+
       // Alice sees it in her whisper channel
       await expect(p1Page.getByText(whisperMsg)).toBeVisible();
 
       // Bram opens Alice's neighbor whisper channel and sees the private whisper
-      await p2Page.locator('button[title^="Whisper"][title*="Alice"]').click();
+      await p2Page.getByTestId('chat-tab-private').click();
+      await p2Page.locator('aside').last().locator('button[title^="Whisper"][title*="Alice"]').click();
       await expect(p2Page.getByText(whisperMsg)).toBeVisible();
 
-      // Storyteller sees the private thread preview under Neighbor Whispers
-      await expect(stPage.getByText(whisperMsg)).toBeVisible();
+      // Storyteller sees the private thread preview under Private DMs & Whispers
+      await stPage.getByTestId('chat-tab-private').click();
+      await expect(stPage.getByText(whisperMsg).first()).toBeVisible();
 
       // Cora MUST NOT see Alice <-> Bram's private whisper anywhere
+      await p3Page.getByTestId('chat-tab-private').click();
       await expect(p3Page.getByText(whisperMsg)).toHaveCount(0);
 
       // 7. Storyteller Seat Modal: Grimoire Peek, Mark Dead / Revive, and Kick & Ban
@@ -165,8 +175,26 @@ test.describe('Night Cycle, Private Notices, Whispers & Moderation', () => {
       await seatModal.getByRole('button', { name: /Grimoire Peek/i }).click();
       await expect(p1Page.locator('.modal-panel').getByText(/Grimoire Peek/i)).toBeVisible();
       await p1Page.locator('.modal-backdrop').click({ position: { x: 10, y: 10 } });
-      await stPage.keyboard.press('Escape');
+
+      // Whisper shortcut from StorytellerSeatModal closes the modal and opens Alice's DM thread
+      await seatModal.getByTestId('st-seat-whisper-btn').click();
       await expect(seatModal).toBeHidden();
+      const stDmInput = stPage.getByPlaceholder(/Direct message Alice/i);
+      await expect(stDmInput).toBeVisible();
+      const stDmMsg = 'Quick private note from the Storyteller.';
+      await stDmInput.fill(stDmMsg);
+      await stDmInput.press('Enter');
+      await expect(stPage.getByText(stDmMsg, { exact: true })).toBeVisible();
+      await p1Page.getByRole('button', { name: /DM Storyteller/i }).click();
+      await expect(p1Page.getByText(stDmMsg)).toBeVisible();
+      await expect(p2Page.getByText(stDmMsg)).toHaveCount(0);
+      await expect(p3Page.getByText(stDmMsg)).toHaveCount(0);
+
+      // Storyteller clears the whisper message immediately via the upper-right X button (no confirmation)
+      await expect(p1Page.getByTestId('delete-whisper-btn')).toHaveCount(0);
+      await stPage.getByTestId('delete-whisper-btn').first().click();
+      await expect(stPage.getByText(stDmMsg)).toHaveCount(0);
+      await expect(p1Page.getByText(stDmMsg)).toHaveCount(0);
 
       // Inspect Cora -> Mark Dead -> Revive
       await stPage.getByRole('button', { name: /\bCora\b/ }).first().click();

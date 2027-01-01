@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clickStorytellerMenu, forbidNativeDialogs, signInAsAdmin } from './helpers';
+import { addEmptySeats, clickStorytellerMenu, forbidNativeDialogs, signInAsAdmin } from './helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(__dirname, 'fixtures', 'game-types');
@@ -35,11 +35,14 @@ async function loadFixture(filename: string): Promise<{ raw: string; parsed: Scr
 async function uploadFixtureAndOpenTable(
   stPage: Page,
   fixtureFile: string,
-  tableName: string
+  tableName: string,
+  seatCount = 5
 ): Promise<{ roomCode: string; script: ScriptFixture }> {
   const { raw, parsed } = await loadFixture(fixtureFile);
 
-  const existing = stPage.getByRole('button', { name: new RegExp(parsed.name.replace(/[()]/g, '\\$&')) });
+  const existing = stPage
+    .getByRole('button', { name: new RegExp(parsed.name.replace(/[()]/g, '\\$&')) })
+    .first();
   if (await existing.isVisible().catch(() => false)) {
     await existing.click();
   } else {
@@ -61,15 +64,17 @@ async function uploadFixtureAndOpenTable(
     await stPage.locator('header').getByTitle(/Copy direct invite link/i).innerText()
   ).trim();
   expect(roomCode).toMatch(/^[A-Z0-9]{4,8}$/);
+  await addEmptySeats(stPage, seatCount);
   return { roomCode, script: parsed };
 }
 
 async function joinPlayer(page: Page, roomCode: string, tableName: string, playerName: string): Promise<void> {
   await page.goto('/join');
   await page.getByPlaceholder('K7M9QP').fill(roomCode);
-  await page.getByPlaceholder('e.g. Clara').fill(playerName);
+  await page.getByPlaceholder(/Clara/i).fill(playerName);
   await page.getByRole('button', { name: /Join Table/i }).click();
   await expect(page.getByText(tableName)).toBeVisible();
+  await page.getByTestId('take-seat-btn').click();
 }
 
 async function closeSeatModal(stPage: Page): Promise<void> {
@@ -197,7 +202,8 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       const { roomCode, script } = await uploadFixtureAndOpenTable(
         stPage,
         'classic_deduction.json',
-        tableName
+        tableName,
+        4
       );
       scriptName = script.name;
 
@@ -302,9 +308,9 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       // While still Night 1, Bram does NOT see Alice as dead (masked until Dawn)
       await expect(p2Page.getByText('4 living · 4 seated')).toBeVisible();
 
-      // 6. Dawn (Day 2): Alice's death is now revealed to players with Ghost Vote available
+      // 6. Dawn (Day 1): Alice's death is now revealed to players with Ghost Vote available
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
-      await expect(p2Page.getByText('Day 2', { exact: true })).toBeVisible();
+      await expect(p2Page.getByText('Day 1', { exact: true })).toBeVisible();
       await expect(p2Page.getByText('3 living · 4 seated')).toBeVisible();
 
       // 7. Nomination & Dead/Ghost Vote by Alice
@@ -319,28 +325,22 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await stPage.locator('.wt-vote-clock').getByRole('button', { name: /Lock Vote/i }).click();
       await stPage.locator('.wt-vote-clock').getByRole('button', { name: /Close/i }).click();
 
-      // 8. Declare Winner (without auto-revealing whole grim) -> Instant Single-Seat Token Reveal (no ConfirmModal)
+      // 8. Declare Winner (Blank Canvas mode) -> Instant 1-Click Single-Seat Token Reveal (no ConfirmModal)
       await clickStorytellerMenu(stPage, 'Game', /Declare Winner/i);
       const winModal = stPage.locator('.modal-panel');
-      const revealAllCheckbox = winModal.locator('input[type="checkbox"]');
-      if (await revealAllCheckbox.isChecked()) {
-        await revealAllCheckbox.uncheck();
-      }
+      await winModal.getByRole('radio', { name: /Blank Canvas/i }).click();
       await winModal.getByRole('button', { name: /Good Wins/i }).click();
       await expect(winModal).toBeHidden();
 
-      await stPage.getByRole('button', { name: /\bDorian\b/ }).first().click();
-      await expect(seatModal1).toBeVisible();
-      await seatModal1.getByRole('button', { name: /Reveal Token/i }).click();
-      // Instant reveal: no confirmation dialog should open (only the seat modal itself), and Alice immediately sees Night Spark
-      await expect(stPage.locator('.modal-panel')).toHaveCount(1);
-      await closeSeatModal(stPage);
+      // In Blank Canvas click-to-reveal mode, clicking Dorian's role token immediately reveals it with zero modals
+      await stPage.locator('[data-testid="role-token"][data-seat-index="3"]').click();
+      await expect(stPage.locator('.modal-panel')).toHaveCount(0);
       await expect(p1Page.getByText('Night Spark').first()).toBeVisible();
 
-      // 9. Clear Whole Grimoire resets cleanly back to Day 1
+      // 9. Clear Whole Grimoire resets cleanly back to Day 0
       await clickStorytellerMenu(stPage, 'Game', /Clear Whole Grimoire/i);
       await stPage.locator('.modal-panel').getByRole('button', { name: /^Clear Grimoire$/i }).click();
-      await expect(stPage.getByText('Day 1', { exact: true })).toBeVisible();
+      await expect(stPage.getByText('Pregame', { exact: true })).toBeVisible();
       await expect(p2Page.getByText('4 living · 4 seated')).toBeVisible();
     } finally {
       if (scriptName) await deleteUploadedScript(stPage, scriptName);
@@ -371,7 +371,8 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       const { roomCode, script } = await uploadFixtureAndOpenTable(
         stPage,
         'pack_hunt.json',
-        tableName
+        tableName,
+        4
       );
       scriptName = script.name;
 
@@ -389,10 +390,10 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await assignSeatRole(stPage, 'Cora', 'tm_reef_lead');
       await assignSeatRole(stPage, 'Dorian', 'tm_reef_runner');
 
-      // Disable night whispers via Player Visibility modal (silent night rule)
-      await clickStorytellerMenu(stPage, 'Table', /Player Visibility/i);
+      // Disable night whispers via ST Preferences modal (silent night rule)
+      await clickStorytellerMenu(stPage, 'Table', /ST Preferences|Player Visibility/i);
       const visModal = stPage.locator('.modal-panel');
-      await expect(visModal.getByText(/Player Visibility & Night Info/i)).toBeVisible();
+      await expect(visModal.getByText(/Night Time Information/i)).toBeVisible();
       const nightWhisperToggle = visModal.getByLabel(/Allow Private Whispers at Night/i);
       if (await nightWhisperToggle.isChecked()) {
         await nightWhisperToggle.click();
@@ -406,7 +407,8 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
 
       // Verify player neighbor whispers are paused during Night
       await openScriptDrawer(p1Page, false);
-      await p1Page.getByRole('button', { name: /^Chat/i }).click();
+      await p1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
+      await p1Page.getByTestId('chat-tab-private').click();
       await p1Page.locator('button[title^="Whisper"][title*="Bram"]').click();
       await expect(p1Page.getByText(/paused during Night|whispers are paused/i)).toBeVisible();
 
@@ -456,7 +458,7 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await expect(rightAside.getByText(/Cora/i).first()).toBeVisible();
 
       // Re-enable night whispers so admin profile preference stays clean for other tests
-      await clickStorytellerMenu(stPage, 'Table', /Player Visibility/i);
+      await clickStorytellerMenu(stPage, 'Table', /ST Preferences|Player Visibility/i);
       const visModal2 = stPage.locator('.modal-panel');
       const nightWhisperToggle2 = visModal2.getByLabel(/Allow Private Whispers at Night/i);
       if (!(await nightWhisperToggle2.isChecked())) {
@@ -491,7 +493,8 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       const { roomCode, script } = await uploadFixtureAndOpenTable(
         stPage,
         'one_night_swap.json',
-        tableName
+        tableName,
+        3
       );
       scriptName = script.name;
 
@@ -530,10 +533,12 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await addStatusTokenToSelectedSeat(stPage, 'Shifted');
       await closeSeatModal(stPage);
 
-      // Dawn: single day vote + Declare Winner (auto-reveals Grimoire so all players see the post-swap truth)
+      // Dawn: single day vote + Declare Winner (Reveal All Now so all players see the post-swap truth)
       await stPage.locator('header').getByRole('button', { name: /Dawn/i }).click();
       await clickStorytellerMenu(stPage, 'Game', /Declare Winner/i);
-      await stPage.locator('.modal-panel').getByRole('button', { name: /Good Wins/i }).click();
+      const swapWinModal = stPage.locator('.modal-panel');
+      await swapWinModal.getByRole('radio', { name: /Reveal All Now/i }).click();
+      await swapWinModal.getByRole('button', { name: /Good Wins/i }).click();
       await expect(stPage.locator('header').getByText('Grimoire Revealed')).toBeVisible();
 
       await expect(p1Page.getByText('Night Pruner').first()).toBeVisible();
@@ -649,7 +654,8 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       const { roomCode, script } = await uploadFixtureAndOpenTable(
         stPage,
         'cult_and_factions.json',
-        tableName
+        tableName,
+        4
       );
       scriptName = script.name;
 
@@ -670,8 +676,10 @@ test.describe('Multi-Game-Type Mechanics Coverage (IP-Clean Fixtures)', () => {
       await activateTableModifier(stPage, 'Open Floor');
       await expect(p1Page.getByText('Open Floor').first()).toBeVisible();
 
-      // Mid-game late joiner ("Dorian") arrives and is assigned the Wanderer role
+      // Mid-game late joiner ("Dorian") requests the open seat -> Overseer approves -> assigned Wanderer role
       await joinPlayer(latePage, roomCode, tableName, 'Dorian');
+      await expect(stPage.getByRole('button', { name: /^Approve$/i })).toBeVisible();
+      await stPage.getByRole('button', { name: /^Approve$/i }).click();
       await assignSeatRole(stPage, 'Dorian', 'cf_courier');
       await expect(latePage.getByText('Traveling Courier').first()).toBeVisible();
 

@@ -105,6 +105,7 @@ export interface ReminderToken {
   color: string;
   iconKey?: string;
   roleId?: string;
+  isCustom?: boolean;
 }
 
 export interface Player {
@@ -121,6 +122,8 @@ export interface Player {
   isEmpty?: boolean;
   isStoryteller: boolean;
   isDead: boolean;
+  diedPhase?: 'day' | 'night' | '';
+  diedDay?: number;
   hasGhostVote: boolean;
   roleId?: string;
   perceivedRoleId?: string;
@@ -128,6 +131,7 @@ export interface Player {
   alignment?: 'good' | 'evil';
   handRaised: boolean;
   connected: boolean;
+  isBrb?: boolean;
   isDeparted?: boolean;
   isSilentWitness?: boolean;
   reminders?: ReminderToken[];
@@ -145,11 +149,66 @@ export interface WhisperMessage {
   timestamp: number;
 }
 
+export interface WhisperPulse {
+  id: string;
+  fromSeatId: string;
+  toSeatId: string;
+  scale: number;
+  style?: string;
+  timestamp: number;
+}
+
+export type GameSlot = 'hearth' | 'shadow';
+
+export interface PlayerGameState {
+  isDead: boolean;
+  diedPhase?: 'day' | 'night' | '';
+  diedDay?: number;
+  hasGhostVote: boolean;
+  roleId?: string;
+  perceivedRoleId?: string;
+  roleRevealed?: boolean;
+  alignment?: 'good' | 'evil';
+  isDeparted?: boolean;
+  isSilentWitness?: boolean;
+  reminders?: ReminderToken[];
+}
+
+export interface ExecutionBlock {
+  day: number;
+  playerId?: string;
+  playerName?: string;
+  votes: number;
+  tied?: boolean;
+}
+
+export interface ShadowGameState {
+  script: Script;
+  dayNumber: number;
+  players: Record<string, PlayerGameState>;
+  voteHistory: VoteRecord[];
+  onTheBlock?: ExecutionBlock;
+  bluffs?: string[];
+  grimRevealed?: boolean;
+  winner?: 'good' | 'evil';
+  activeMyths?: string[];
+  customWanderers?: Role[];
+  editedBaseRoles?: Record<string, Role>;
+  customRoleIds?: string[];
+  openGraveReveal?: OpenGraveReveal;
+  nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
+  nightCompletedSteps?: Record<string, string>;
+  grimResetCount?: number;
+}
+
 export interface Nomination {
+  gameSlot?: GameSlot;
   nominatorId: string;
   nomineeId: string;
   nominator: string;
   nominee: string;
+  isExile?: boolean;
+  isSecret?: boolean;
   votes: Record<string, boolean>;
   counted?: Record<string, boolean>;
   countedSeats?: number;
@@ -157,6 +216,7 @@ export interface Nomination {
   locked: boolean;
   active: boolean;
   threshold: number;
+  tieThreshold?: number;
   voteStatus?: 'ready' | 'running' | 'paused' | 'locked';
   voteStepMs?: number;
   voteTotalMs?: number;
@@ -169,6 +229,8 @@ export interface VoteRecord {
   nominee: string;
   votes: number;
   voters: string[];
+  isExile?: boolean;
+  isSecret?: boolean;
 }
 
 export interface Spectator {
@@ -178,6 +240,7 @@ export interface Spectator {
   grimRequested?: boolean;
   grimApproved?: boolean;
   grimSeen?: boolean;
+  spoiledChatOptIn?: boolean;
 }
 
 export interface SpectatorMessage {
@@ -185,6 +248,26 @@ export interface SpectatorMessage {
   senderId: string;
   senderName: string;
   body: string;
+  channel?: 'unspoiled' | 'spoiled';
+  senderUnspoiled?: boolean;
+  timestamp: number;
+}
+
+export interface RoomChatMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  timestamp: number;
+}
+
+export interface WhisperPulse {
+  id: string;
+  fromSeatId: string;
+  toSeatId: string;
+  scale: number;
+  style?: string;
   timestamp: number;
 }
 
@@ -208,8 +291,12 @@ export interface PlayerNoticeResponse {
 
 export interface PlayerNotice {
   id: string;
+  gameSlot?: GameSlot;
   targetId: string;
   targetName: string;
+  sentById?: string;
+  sentByName?: string;
+  roleId?: string;
   night: number;
   kind: 'info' | 'grimoire' | 'prompt';
   title: string;
@@ -259,8 +346,25 @@ export type NameplateThemeId =
   | 'bi'
   | 'pan'
   | 'ace'
+  | 'lesbian'
+  | 'aromantic'
+  | 'genderfluid'
+  | 'intersex'
   | 'aboriginal'
-  | 'disability';
+  | 'juneteenth'
+  | 'disability'
+  | 'neurodiversity'
+  | 'mentalhealth'
+  | 'pollinators'
+  | 'monarch'
+  | 'oceans'
+  | 'forest'
+  | 'aurora'
+  | 'wildflower'
+  | 'darkskies'
+  | 'hearth'
+  | 'moonlit'
+  | 'autumn';
 
 export type NameplateStyleId = 'pod' | 'halo' | 'bar';
 
@@ -270,6 +374,8 @@ export interface StorytellerPing {
   senderName: string;
   timestamp: number;
 }
+
+export type VoiceProvider = 'livekit' | 'cloudflare';
 
 export interface VoiceInvite {
   id: string;
@@ -291,18 +397,32 @@ export interface VoiceJoinRequest {
   timestamp: number;
 }
 
+export interface SeatMoveRequest {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  fromSeat: number;
+  fromSpectator?: boolean;
+  targetSeatId: string;
+  targetSeat: number;
+  timestamp: number;
+}
+
 export interface CoStoryteller {
   id: string;
   name: string;
+  pronouns?: string;
   avatarUrl?: string;
   speakingColor?: SpeakingColorId;
+  nameplateTheme?: NameplateThemeId;
+  nameplateStyle?: NameplateStyleId;
   supporterTier?: MembershipTier;
   connected?: boolean;
 }
 
 export interface TableLot {
   id: string;
-  kind: 'coin' | 'die';
+  kind: 'coin' | 'die' | 'rps';
   sides?: number;
   result: number;
   outcome: string;
@@ -313,17 +433,19 @@ export interface TableLot {
 
 export interface TableTimer {
   id: string;
-  kind: 'dusk' | 'recess' | 'debate';
+  kind: 'dusk' | 'recess' | 'debate' | 'private';
   label?: string;
   durationMs: number;
   remainingMs: number;
   startedAt?: number;
   paused: boolean;
+  isPrivate?: boolean;
   createdBy?: string;
 }
 
 export interface OpenGraveReveal {
   id: string;
+  gameSlot?: GameSlot;
   playerId: string;
   playerName: string;
   roleId: string;
@@ -338,6 +460,7 @@ export interface TableVisibility {
   showNightOrder: boolean;
   allowNightWhispers: boolean;
   blockSpoiledSeatClaim?: boolean;
+  allowPlayerBluffs?: boolean;
 }
 
 export interface GameState {
@@ -345,25 +468,40 @@ export interface GameState {
   name: string;
   hostUserId: string;
   hostName: string;
+  hostPronouns?: string;
   hostAvatarUrl?: string;
   hostSpeakingColor?: SpeakingColorId;
+  hostNameplateTheme?: NameplateThemeId;
+  hostNameplateStyle?: NameplateStyleId;
   hostSupporterTier?: MembershipTier;
   hostConnected?: boolean;
+  hostVacant?: boolean;
   coHost?: CoStoryteller;
+  coHosts?: CoStoryteller[];
   coHostInviteToken?: string;
+  secretKnock?: string;
+  secretKnockScope?: 'players' | 'all' | '';
+  hasSecretKnock?: boolean;
   script: Script;
   phase: 'day' | 'night';
   dayNumber: number;
   players: Player[];
   spectators?: Spectator[];
   whispers?: WhisperMessage[];
+  whisperPulses?: WhisperPulse[];
   spectatorChat?: SpectatorMessage[];
   notices?: PlayerNotice[];
   storytellerPings?: StorytellerPing[];
   voiceInvites?: VoiceInvite[];
   voicePresence?: Record<string, string>;
   voiceJoinRequests?: VoiceJoinRequest[];
+  voiceProvider?: VoiceProvider;
+  roomChat?: RoomChatMessage[];
+  seatMoveRequests?: SeatMoveRequest[];
+  rolesDealt?: boolean;
+  seatApprovalRequired?: boolean;
   nomination?: Nomination;
+  onTheBlock?: ExecutionBlock;
   voteHistory: VoteRecord[];
   bluffs?: string[];
   grimRevealed?: boolean;
@@ -373,13 +511,19 @@ export interface GameState {
   activeMyths?: string[];
   customMyths?: Role[];
   customWanderers?: Role[];
+  editedBaseRoles?: Record<string, Role>;
+  customRoleIds?: string[];
   lastLot?: TableLot;
   tableTimer?: TableTimer;
   whisperCurfewActive?: boolean;
   openGraveReveal?: OpenGraveReveal;
   townRecallAt?: number;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
+  nightCompletedSteps?: Record<string, string>;
   visibility?: TableVisibility;
+  grimResetCount?: number;
+  hearthShadowMode?: boolean;
+  shadow?: ShadowGameState;
 }
 
 export type MembershipTier = 'none' | 'player_pro' | 'storyteller';
@@ -402,6 +546,7 @@ export interface UserSession {
   nameplateStyle?: NameplateStyleId;
   tableVisibility?: TableVisibility;
   keybinds?: Partial<Record<string, string>>;
+  compactScriptDrawer?: boolean;
   role: 'guest' | 'player' | 'storyteller' | 'admin';
   planTier: 'free' | 'storyteller_pro';
   subscriptionStatus: string;

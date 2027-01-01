@@ -30,11 +30,12 @@ type GameStatRecord = room.GameStatRecord
 var ErrScriptRequired = errors.New("a script is required to open a table; upload or select one first")
 
 type Hub struct {
-	mu          sync.RWMutex
-	rooms       map[string]*Room
-	pool        *pgxpool.Pool
-	scripts     *scripts.Service
-	onVoiceKick func(gameCode, identity string, activeSubrooms []string)
+	mu                    sync.RWMutex
+	rooms                 map[string]*Room
+	pool                  *pgxpool.Pool
+	scripts               *scripts.Service
+	onVoiceKick           func(gameCode, identity string, activeSubrooms []string)
+	onVoiceDisconnectRoom func(gameCode string, activeSubrooms []string)
 }
 
 func NewHub(pool *pgxpool.Pool, scriptSvc *scripts.Service) *Hub {
@@ -51,6 +52,12 @@ func (h *Hub) SetVoiceKickHook(fn func(gameCode, identity string, activeSubrooms
 	h.onVoiceKick = fn
 }
 
+func (h *Hub) SetVoiceDisconnectRoomHook(fn func(gameCode string, activeSubrooms []string)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onVoiceDisconnectRoom = fn
+}
+
 func (h *Hub) kickFromVoice(gameCode, identity string, activeSubrooms []string) {
 	h.mu.RLock()
 	fn := h.onVoiceKick
@@ -60,12 +67,97 @@ func (h *Hub) kickFromVoice(gameCode, identity string, activeSubrooms []string) 
 	}
 }
 
+func (h *Hub) disconnectRoomFromVoice(gameCode string, activeSubrooms []string) {
+	h.mu.RLock()
+	fn := h.onVoiceDisconnectRoom
+	h.mu.RUnlock()
+	if fn != nil {
+		fn(gameCode, activeSubrooms)
+	}
+}
+
+func (h *Hub) closeRoom(gameCode string) {
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	if code == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.rooms, code)
+	h.mu.Unlock()
+	if h.pool != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = h.pool.Exec(ctx, `UPDATE games SET is_active = FALSE, updated_at = NOW() WHERE code = $1`, code)
+	}
+}
+
+// StartVoiceIdleLoop periodically checks loaded rooms for voice/video inactivity.
+// After warnAfter without table actions, connected voice participants receive a
+// prompt allowing any user to extend the session. After disconnectAfter, LiveKit
+// rooms are torn down while the game table itself stays open.
+func (h *Hub) StartVoiceIdleLoop(ctx context.Context, interval, warnAfter, disconnectAfter time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if disconnectAfter <= 0 {
+		disconnectAfter = 30 * time.Minute
+	}
+	if warnAfter <= 0 || warnAfter >= disconnectAfter {
+		warnAfter = disconnectAfter - 5*time.Minute
+		if warnAfter < 0 {
+			warnAfter = 0
+		}
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				h.CheckVoiceIdleRooms(warnAfter, disconnectAfter)
+			}
+		}
+	}()
+}
+
+// CheckVoiceIdleRooms runs one pass of voice inactivity checks across all loaded rooms.
+func (h *Hub) CheckVoiceIdleRooms(warnAfter, disconnectAfter time.Duration) (warned, disconnected int) {
+	h.mu.RLock()
+	rooms := make([]*Room, 0, len(h.rooms))
+	for _, rm := range h.rooms {
+		rooms = append(rooms, rm)
+	}
+	h.mu.RUnlock()
+
+	for _, rm := range rooms {
+		switch rm.CheckVoiceIdle(warnAfter, disconnectAfter) {
+		case "warned":
+			warned++
+		case "disconnected":
+			disconnected++
+		}
+	}
+	return warned, disconnected
+}
+
 func (h *Hub) CheckVoiceAccess(ctx context.Context, gameCode, identity, subroom string) VoiceAccessResult {
 	rm, ok := h.GetRoom(ctx, gameCode)
 	if !ok {
 		return VoiceAccessResult{RoomExists: false}
 	}
 	return rm.CheckVoiceAccess(identity, subroom)
+}
+
+func (h *Hub) BroadcastCFVoiceUpdate(gameCode, subroom string) {
+	code := strings.ToUpper(strings.TrimSpace(gameCode))
+	h.mu.RLock()
+	rm := h.rooms[code]
+	h.mu.RUnlock()
+	if rm != nil {
+		rm.BroadcastCFVoiceUpdate(subroom)
+	}
 }
 
 // StartEvictionLoop periodically flushes and evicts idle rooms with zero connected
@@ -142,7 +234,7 @@ func (h *Hub) CanHost(ctx context.Context, userID string) (bool, error) {
 	return canHost, nil
 }
 
-func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, scriptID string, customScript *scripts.Script) (*Room, error) {
+func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, scriptID string, customScript *scripts.Script, secretKnock, secretKnockScope string) (*Room, error) {
 	var sc scripts.Script
 	hasScript := false
 	if customScript != nil && len(customScript.Roles) > 0 {
@@ -182,12 +274,18 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 				_ = json.Unmarshal(visRaw, &tableVisibility)
 			}
 			eff, _, hasPro := auth.EffectiveTier(role, patreonTier, gratisTier)
+			hostAvatar = auth.NormalizeAvatarURL(av, hasPro)
 			if hasPro {
-				hostAvatar = av
 				hostSpeakingColor = room.NormalizeSpeakingColor(spk)
 				hostSupporterTier = eff
 			}
 		}
+	}
+
+	cleanedKnock := room.NormalizeSecretKnock(secretKnock)
+	cleanedKnockScope := ""
+	if cleanedKnock != "" {
+		cleanedKnockScope = room.NormalizeSecretKnockScope(secretKnockScope)
 	}
 
 	code := generateCode()
@@ -200,9 +298,11 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 		HostSpeakingColor: hostSpeakingColor,
 		HostSupporterTier: hostSupporterTier,
 		CoHostInviteToken: generateCoHostToken(),
+		SecretKnock:       cleanedKnock,
+		SecretKnockScope:  cleanedKnockScope,
 		Script:            sc,
 		Phase:             "day",
-		DayNumber:         1,
+		DayNumber:         0,
 		Players:           []*Player{},
 		VoteHistory:       []room.VoteRecord{},
 		Bluffs:            []string{},
@@ -215,6 +315,8 @@ func (h *Hub) CreateGame(ctx context.Context, hostID, hostName, gameName, script
 	})
 	rm.SetResultRecorder(h.recordGameStats)
 	rm.SetVoiceKickHook(h.kickFromVoice)
+	rm.SetVoiceDisconnectRoomHook(h.disconnectRoomFromVoice)
+	rm.SetCloseRoomHook(h.closeRoom)
 
 	h.mu.Lock()
 	h.rooms[code] = rm
@@ -273,12 +375,11 @@ func (h *Hub) GetRoom(ctx context.Context, code string) (*Room, bool) {
 				state.PointerStyle = room.NormalizePointerStyle(ps)
 			}
 			eff, _, hasPro := auth.EffectiveTier(role, patreonTier, gratisTier)
+			state.HostAvatarURL = auth.NormalizeAvatarURL(av, hasPro)
 			if hasPro {
-				state.HostAvatarURL = av
 				state.HostSpeakingColor = room.NormalizeSpeakingColor(spk)
 				state.HostSupporterTier = eff
 			} else {
-				state.HostAvatarURL = ""
 				state.HostSpeakingColor = "amber"
 				state.HostSupporterTier = ""
 			}
@@ -289,6 +390,8 @@ func (h *Hub) GetRoom(ctx context.Context, code string) (*Room, bool) {
 	})
 	rm.SetResultRecorder(h.recordGameStats)
 	rm.SetVoiceKickHook(h.kickFromVoice)
+	rm.SetVoiceDisconnectRoomHook(h.disconnectRoomFromVoice)
+	rm.SetCloseRoomHook(h.closeRoom)
 	h.mu.Lock()
 	h.rooms[code] = rm
 	h.mu.Unlock()
@@ -320,10 +423,11 @@ func (h *Hub) GetUserCosmetics(ctx context.Context, userID string, claims ...*au
 	cleanNPTheme := room.NormalizeNameplateTheme(npTheme)
 	cleanNPStyle := room.NormalizeNameplateStyle(npStyle)
 	eff, _, hasPro := auth.EffectiveTierForClaims(activeClaims, role, patreonTier, gratisTier)
+	cleanAvatar := auth.NormalizeAvatarURL(av, hasPro)
 	if !hasPro {
-		return "", "crimson", "amber", cleanNPTheme, cleanNPStyle, ""
+		return cleanAvatar, "crimson", "amber", cleanNPTheme, cleanNPStyle, ""
 	}
-	return av, room.NormalizeWaxSealColor(wax), room.NormalizeSpeakingColor(spk), cleanNPTheme, cleanNPStyle, eff
+	return cleanAvatar, room.NormalizeWaxSealColor(wax), room.NormalizeSpeakingColor(spk), cleanNPTheme, cleanNPStyle, eff
 }
 
 // ApplyUserProfileUpdate propagates a user's updated preferences (display name,

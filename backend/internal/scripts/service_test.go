@@ -9,13 +9,26 @@ func TestUserScriptLifecycle(t *testing.T) {
 	svc := NewService(nil)
 	ctx := context.Background()
 
-	// No scripts by default for a fresh user.
+	// Fresh user starts with the default Midnight Vigil starter script.
 	list, err := svc.ListForUser(ctx, "user-1")
 	if err != nil {
 		t.Fatalf("ListForUser failed: %v", err)
 	}
+	if len(list) != 1 || list[0].Name != "Midnight Vigil" {
+		t.Fatalf("expected 1 default Midnight Vigil script, got %+v", list)
+	}
+	starterID := list[0].ID
+
+	// Deleting Midnight Vigil removes it permanently and does not re-seed on subsequent listings.
+	if err := svc.DeleteForUser(ctx, "user-1", starterID); err != nil {
+		t.Fatalf("DeleteForUser (starter) failed: %v", err)
+	}
+	list, err = svc.ListForUser(ctx, "user-1")
+	if err != nil {
+		t.Fatalf("ListForUser after starter delete failed: %v", err)
+	}
 	if len(list) != 0 {
-		t.Fatalf("expected 0 default scripts, got %d", len(list))
+		t.Fatalf("expected 0 scripts after deleting Midnight Vigil, got %+v", list)
 	}
 
 	raw := []byte(`{
@@ -39,14 +52,14 @@ func TestUserScriptLifecycle(t *testing.T) {
 		t.Fatalf("SaveForUser failed: %v", err)
 	}
 
-	// Visible to user-1, hidden from user-2.
+	// Visible to user-1, hidden from user-2 (who only sees their own Midnight Vigil starter).
 	list, err = svc.ListForUser(ctx, "user-1")
 	if err != nil || len(list) != 1 || list[0].Name != "Midnight Test" {
 		t.Fatalf("expected 1 saved script for user-1, got %+v (err=%v)", list, err)
 	}
 	otherList, _ := svc.ListForUser(ctx, "user-2")
-	if len(otherList) != 0 {
-		t.Fatalf("expected 0 scripts for user-2, got %d", len(otherList))
+	if len(otherList) != 1 || otherList[0].Name != "Midnight Vigil" {
+		t.Fatalf("expected only Midnight Vigil starter for user-2, got %+v", otherList)
 	}
 
 	got, ok, err := svc.GetForUser(ctx, "user-1", saved.ID)

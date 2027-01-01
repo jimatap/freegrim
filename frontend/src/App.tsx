@@ -1,10 +1,13 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { api, getStoredToken, setStoredToken } from './api/client';
 import { ConfirmModal, type ConfirmConfig } from './components/ConfirmModal';
+import { GlobalAuthModal } from './components/GlobalAuthModal';
 import { ViewAsBanner } from './components/ViewAsBanner';
 import { AppConfigProvider, useAppConfig } from './config/appConfig';
 import { applyTableTheme, resolveEffectiveTheme } from './themes';
 import { applyTokenArtStyle, getTokenArtStyle } from './tokenArt';
+import { applyMotionPreferences } from './avatarMotion';
+import { extractAndStripSecretKnockFromUrl } from './utils/secretKnock';
 import type { UserSession, ViewAsMode } from './types/game';
 
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
@@ -141,9 +144,14 @@ const AppContent: React.FC = () => {
   const [initialJoinCode, setInitialJoinCode] = useState<string>(() => parseGameCodeFromUrl() || '');
   const [initialCoHostToken, setInitialCoHostToken] = useState<string>(() => parseCoHostTokenFromUrl());
   const [initialAuthModal, setInitialAuthModal] = useState<'login' | 'register' | null>(null);
+  const [globalAuthModal, setGlobalAuthModal] = useState<'login' | 'register' | null>(null);
+  const openGlobalSignIn = useCallback((mode: 'login' | 'register' = 'login') => {
+    setGlobalAuthModal(mode);
+  }, []);
   const [activeGame, setActiveGame] = useState<ActiveGame | null>(() => {
     const urlCode = parseGameCodeFromUrl();
     if (!urlCode) return null;
+    extractAndStripSecretKnockFromUrl(urlCode);
     const saved = loadRoomSession(urlCode);
     const coToken = parseCoHostTokenFromUrl();
     if (saved && coToken && !saved.coHostToken) {
@@ -176,6 +184,7 @@ const AppContent: React.FC = () => {
 
   // Apply the user's active Table & Token theme (enforces Parchment & Wax for non-supporters).
   useEffect(() => {
+    applyMotionPreferences();
     applyTableTheme(resolveEffectiveTheme(user));
     if (user && !user.isGuest && user.tokenArtStyle) {
       applyTokenArtStyle(user.tokenArtStyle);
@@ -203,6 +212,14 @@ const AppContent: React.FC = () => {
       onChange={(next) => void handleSetViewAs(next)}
     />
   ) : null;
+
+  const globalAuthOverlay = (
+    <GlobalAuthModal
+      mode={globalAuthModal}
+      onModeChange={setGlobalAuthModal}
+      onSignedIn={setUser}
+    />
+  );
 
   const enterGame = useCallback(
     (
@@ -469,6 +486,7 @@ const AppContent: React.FC = () => {
           viewAsBusy={viewAsBusy}
           onBack={closeAdmin}
           onOpenJoin={() => openJoinLobby()}
+          onOpenSignIn={() => openGlobalSignIn('login')}
           onOpenFeatures={openFeatures}
           onOpenScriptEditor={() => openScriptEditor()}
           onOpenBuildingScripts={openBuildingScripts}
@@ -479,6 +497,7 @@ const AppContent: React.FC = () => {
             closeAdmin();
           }}
         />
+        {globalAuthOverlay}
       </>
     );
   }
@@ -491,7 +510,9 @@ const AppContent: React.FC = () => {
           user={user}
           initialScriptId={editorScriptId}
           onBack={closeScriptEditor}
+          onOpenSignIn={openGlobalSignIn}
         />
+        {globalAuthOverlay}
       </>
     );
   }
@@ -569,13 +590,14 @@ const AppContent: React.FC = () => {
         onSetViewAs={handleSetViewAs}
         viewAsBusy={viewAsBusy}
         onOpenJoin={() => openJoinLobby()}
-        onOpenSignIn={() => openJoinLobby('login')}
+        onOpenSignIn={() => openGlobalSignIn('login')}
         onOpenScriptEditor={() => openScriptEditor()}
         onOpenBuildingScripts={openBuildingScripts}
         onOpenContact={appConfig.showHostedPages ? openContact : undefined}
         onOpenLegal={appConfig.showHostedPages ? openLegalDoc : undefined}
         onOpenAdmin={openAdmin}
       />
+      {globalAuthOverlay}
     </>
   );
 };

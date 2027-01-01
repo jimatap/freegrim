@@ -1,6 +1,7 @@
 package room
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ func (r *Room) isStorytellerIDLocked(id string) bool {
 		return false
 	}
 	if (r.State.HostUserID != "" && id == r.State.HostUserID) ||
-		(r.State.CoHost != nil && r.State.CoHost.ID == id) {
+		r.State.FindCoHost(id) != nil {
 		return true
 	}
 	for cl := range r.clients {
@@ -44,7 +45,7 @@ func (r *Room) hasOtherNonSTInRoomLocked(subroom, excludeID string) bool {
 }
 
 func (r *Room) grantPrivateSubroomLocked(subroom, userID string) {
-	if !strings.HasPrefix(subroom, "private-") || userID == "" {
+	if (!strings.HasPrefix(subroom, "private-") && subroom != "sanctum") || userID == "" {
 		return
 	}
 	if r.privateRoomAccess == nil {
@@ -62,12 +63,12 @@ func (r *Room) prunePrivateRoomAccessLocked() {
 	}
 	active := make(map[string]bool)
 	for _, rid := range r.State.VoicePresence {
-		if strings.HasPrefix(rid, "private-") {
+		if strings.HasPrefix(rid, "private-") || rid == "sanctum" {
 			active[rid] = true
 		}
 	}
 	for _, inv := range r.State.VoiceInvites {
-		if strings.HasPrefix(inv.RoomID, "private-") {
+		if strings.HasPrefix(inv.RoomID, "private-") || inv.RoomID == "sanctum" {
 			active[inv.RoomID] = true
 		}
 	}
@@ -80,13 +81,25 @@ func (r *Room) prunePrivateRoomAccessLocked() {
 
 // CheckVoiceAccess evaluates whether the given identity is allowed to mint a LiveKit
 // token for the requested subroom in this game.
-func (r *Room) CheckVoiceAccess(identity, subroom string) VoiceAccessResult {
-	res := VoiceAccessResult{RoomExists: true}
+func (r *Room) CheckVoiceAccess(identity, subroom string) (res VoiceAccessResult) {
+	res = VoiceAccessResult{RoomExists: true}
 	if identity == "" {
 		return res
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() {
+		if res.Member && !res.Banned && res.CanJoinSubroom {
+			r.voiceTokenIssued = true
+			r.lastActivity = time.Now()
+			if r.voiceIdleWarned {
+				r.voiceIdleWarned = false
+				r.broadcastEventLocked(map[string]any{
+					"type": "voice_idle_extended",
+				})
+			}
+		}
+	}()
 
 	res.WhisperCurfewActive = r.State.WhisperCurfewActive
 
@@ -98,7 +111,7 @@ func (r *Room) CheckVoiceAccess(identity, subroom string) VoiceAccessResult {
 	}
 
 	isST := (r.State.HostUserID != "" && identity == r.State.HostUserID) ||
-		(r.State.CoHost != nil && r.State.CoHost.ID == identity)
+		r.State.FindCoHost(identity) != nil
 	res.IsStoryteller = isST
 
 	isSeated := false
@@ -136,9 +149,36 @@ func (r *Room) CheckVoiceAccess(identity, subroom string) VoiceAccessResult {
 		return res
 	}
 
-	// Standard rooms (town-square, whisper-1..3, sanctum)
+	// Storyteller Sanctum: always open Day & Night for Storytellers and Grimoire-approved spectators.
+	// Regular players may only enter if discreetly invited by a Storyteller.
+	if subroom == "sanctum" {
+		if isST || res.CanSeeGrim {
+			res.CanJoinSubroom = true
+			return res
+		}
+		if isSpec {
+			return res
+		}
+		if r.State.Phase == "night" && r.hasOtherNonSTInRoomLocked("sanctum", identity) {
+			return res
+		}
+		if r.State.VoicePresence[identity] == "sanctum" || r.privateRoomAccess["sanctum"][identity] {
+			res.CanJoinSubroom = true
+			return res
+		}
+		for _, inv := range r.State.VoiceInvites {
+			if inv.RoomID == "sanctum" && inv.TargetID == identity && r.isStorytellerIDLocked(inv.SenderID) {
+				r.grantPrivateSubroomLocked("sanctum", identity)
+				res.CanJoinSubroom = true
+				return res
+			}
+		}
+		return res
+	}
+
+	// Standard rooms (town-square, whisper-1..3)
 	if !strings.HasPrefix(subroom, "private-") {
-		// At night, all fixed side rooms (whisper-1..3, sanctum) are closed; only town-square is open.
+		// At night, fixed side rooms (whisper-1..3) are closed; only town-square is open.
 		if r.State.Phase == "night" && subroom != "town-square" {
 			res.CanJoinSubroom = false
 			return res
@@ -257,10 +297,14 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if !targetIsHost && targetPlayer == nil {
 			return false, true
 		}
-		// At night, fixed side rooms are closed and private whispers are strictly
-		// between a single player and Storyteller(s).
+		// Only Storytellers may invite someone into the Storyteller Sanctum.
+		if roomID == "sanctum" && !c.IsStoryteller {
+			return false, true
+		}
+		// At night, fixed whisper rooms are closed; private rooms and Storyteller Sanctum
+		// are strictly between a single player and Storyteller(s).
 		if r.State.Phase == "night" {
-			if !strings.HasPrefix(roomID, "private-") {
+			if !strings.HasPrefix(roomID, "private-") && roomID != "sanctum" {
 				return false, true
 			}
 			if !c.IsStoryteller && !targetIsHost {
@@ -303,6 +347,66 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		r.State.VoiceInvites = next
 		r.grantPrivateSubroomLocked(roomID, c.ID)
 		r.grantPrivateSubroomLocked(roomID, msg.TargetID)
+		dirty = true
+
+	case "accept_voice_invite":
+		if msg.TargetID == "" || c.ID == "" {
+			return false, true
+		}
+		var matched *VoiceInvite
+		for i := range r.State.VoiceInvites {
+			inv := &r.State.VoiceInvites[i]
+			if inv.ID == msg.TargetID && inv.TargetID == c.ID {
+				cp := *inv
+				matched = &cp
+				break
+			}
+		}
+		if matched == nil {
+			return false, true
+		}
+		senderAlreadyInRoom := r.State.VoicePresence != nil && r.State.VoicePresence[matched.SenderID] == matched.RoomID
+		next := make([]VoiceInvite, 0, len(r.State.VoiceInvites))
+		for _, inv := range r.State.VoiceInvites {
+			if inv.ID == matched.ID {
+				continue
+			}
+			// If the sender was waiting in Town Square and pinged multiple people,
+			// only pull the first person to accept into the room and cancel all other pending invites from that sender.
+			if !senderAlreadyInRoom && inv.SenderID == matched.SenderID {
+				continue
+			}
+			next = append(next, inv)
+		}
+		r.State.VoiceInvites = next
+		r.grantPrivateSubroomLocked(matched.RoomID, matched.SenderID)
+		r.grantPrivateSubroomLocked(matched.RoomID, c.ID)
+		if r.State.VoicePresence == nil {
+			r.State.VoicePresence = make(map[string]string)
+		}
+		if !c.IsSpectator {
+			r.State.VoicePresence[c.ID] = matched.RoomID
+		}
+		if !senderAlreadyInRoom {
+			r.State.VoicePresence[matched.SenderID] = matched.RoomID
+		}
+		r.prunePrivateRoomAccessLocked()
+
+		payload, _ := json.Marshal(map[string]any{
+			"type":       "voice_invite_accepted",
+			"roomId":     matched.RoomID,
+			"roomLabel":  matched.RoomLabel,
+			"senderId":   matched.SenderID,
+			"accepterId": c.ID,
+		})
+		for cl := range r.clients {
+			if cl.ID == c.ID || (!senderAlreadyInRoom && cl.ID == matched.SenderID) {
+				select {
+				case cl.Send <- payload:
+				default:
+				}
+			}
+		}
 		dirty = true
 
 	case "dismiss_voice_invite":
@@ -349,10 +453,18 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if !isValidVoiceRoomID(roomID) {
 			return false, true
 		}
-		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" {
+		if !c.IsStoryteller && r.State.WhisperCurfewActive && roomID != "town-square" && !(roomID == "sanctum" && r.privateRoomAccess["sanctum"][c.ID]) {
 			return false, true
 		}
-		if r.State.Phase == "night" && roomID != "town-square" {
+		if roomID == "sanctum" && !c.IsStoryteller {
+			if !r.privateRoomAccess["sanctum"][c.ID] {
+				return false, true
+			}
+			if r.State.Phase == "night" && r.hasOtherNonSTInRoomLocked("sanctum", c.ID) {
+				return false, true
+			}
+		}
+		if r.State.Phase == "night" && roomID != "town-square" && roomID != "sanctum" {
 			if !strings.HasPrefix(roomID, "private-") {
 				return false, true
 			}
@@ -365,6 +477,7 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		if r.State.VoicePresence == nil {
 			r.State.VoicePresence = make(map[string]string)
 		}
+		r.voiceTokenIssued = true
 		if r.State.VoicePresence[c.ID] != roomID {
 			r.State.VoicePresence[c.ID] = roomID
 			// Clear any pending join request from this user for the room they just entered.
@@ -382,6 +495,82 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 			r.prunePrivateRoomAccessLocked()
 			dirty = true
 		}
+
+	case "send_room_chat":
+		if c.ID == "" || c.IsSpectator {
+			return false, true
+		}
+		roomID := strings.ToLower(strings.TrimSpace(msg.RoomID))
+		if !isValidVoiceRoomID(roomID) {
+			return false, true
+		}
+		if r.State.VoicePresence[c.ID] != roomID {
+			return false, true
+		}
+		body := strings.TrimSpace(msg.Body)
+		if body == "" {
+			return false, true
+		}
+		if len(body) > 500 {
+			body = body[:500]
+		}
+		r.State.RoomChat = append(r.State.RoomChat, RoomChatMessage{
+			ID:         uuid.NewString(),
+			RoomID:     roomID,
+			SenderID:   c.ID,
+			SenderName: r.displayNameForLocked(c.ID, c.Name),
+			Body:       body,
+			Timestamp:  time.Now().UnixMilli(),
+		})
+		if len(r.State.RoomChat) > 200 {
+			r.State.RoomChat = r.State.RoomChat[len(r.State.RoomChat)-200:]
+		}
+		dirty = true
+
+	case "kick_from_voice_room":
+		if !c.IsStoryteller || msg.TargetID == "" || msg.TargetID == c.ID {
+			return false, true
+		}
+		if r.isStorytellerIDLocked(msg.TargetID) {
+			return false, true
+		}
+		currentRoom := r.State.VoicePresence[msg.TargetID]
+		if currentRoom == "" || currentRoom == "town-square" {
+			return false, true
+		}
+		// Revoke access to private rooms / Sanctum so the removed player cannot immediately re-enter.
+		if r.privateRoomAccess != nil && r.privateRoomAccess[currentRoom] != nil {
+			delete(r.privateRoomAccess[currentRoom], msg.TargetID)
+		}
+		if len(r.State.VoiceInvites) > 0 {
+			nextInvites := make([]VoiceInvite, 0, len(r.State.VoiceInvites))
+			for _, inv := range r.State.VoiceInvites {
+				if inv.RoomID == currentRoom && inv.TargetID == msg.TargetID {
+					continue
+				}
+				nextInvites = append(nextInvites, inv)
+			}
+			r.State.VoiceInvites = nextInvites
+		}
+		r.State.VoicePresence[msg.TargetID] = "town-square"
+		r.pruneVoiceJoinRequestsLocked()
+		r.prunePrivateRoomAccessLocked()
+
+		payload, _ := json.Marshal(map[string]any{
+			"type":      "voice_room_removed",
+			"roomId":    currentRoom,
+			"roomLabel": defaultVoiceRoomLabel(currentRoom),
+			"by":        r.displayNameForLocked(c.ID, c.Name),
+		})
+		for cl := range r.clients {
+			if cl.ID == msg.TargetID {
+				select {
+				case cl.Send <- payload:
+				default:
+				}
+			}
+		}
+		dirty = true
 
 	case "request_voice_join":
 		if c.IsSpectator || c.ID == "" {
@@ -507,6 +696,38 @@ func (r *Room) handleVoiceActionLocked(c *Client, msg ActionMessage) (bool, bool
 		r.State.VoiceJoinRequests = nil
 		dirty = true
 
+	case "set_voice_provider":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		provider := strings.ToLower(strings.TrimSpace(msg.VoiceProvider))
+		if provider != "cloudflare" {
+			provider = "livekit"
+		}
+		current := strings.ToLower(strings.TrimSpace(r.State.VoiceProvider))
+		if current == "" {
+			current = "livekit"
+		}
+		if current == provider {
+			return false, true
+		}
+		r.State.VoiceProvider = provider
+		r.broadcastEventLocked(map[string]any{
+			"type":     "voice_provider_changed",
+			"provider": provider,
+			"by":       r.displayNameForLocked(c.ID, c.Name),
+		})
+		dirty = true
+
+	case "extend_voice_session":
+		r.lastActivity = time.Now()
+		r.voiceIdleWarned = false
+		r.broadcastEventLocked(map[string]any{
+			"type": "voice_idle_extended",
+			"by":   r.displayNameForLocked(c.ID, c.Name),
+		})
+		return false, true
+
 	default:
 		return false, false
 	}
@@ -561,14 +782,25 @@ func defaultVoiceRoomLabel(id string) string {
 	case "town-square":
 		return "Town Square"
 	case "whisper-1":
-		return "Whisper Room 1"
+		return "The Tavern"
 	case "whisper-2":
-		return "Whisper Room 2"
+		return "The Library"
 	case "whisper-3":
-		return "Whisper Room 3"
+		return "The Courtyard"
 	case "sanctum":
 		return "Storyteller Sanctum"
 	default:
 		return "Private Room"
 	}
+}
+
+// BroadcastCFVoiceUpdate notifies connected clients in the room that Cloudveil peer tracks changed.
+// Clients currently in that subroom will re-fetch the authorized peer list via /api/voice/cf/peers.
+func (r *Room) BroadcastCFVoiceUpdate(subroom string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	r.broadcastEventLocked(map[string]any{
+		"type":   "cf_voice_update",
+		"roomId": subroom,
+	})
 }

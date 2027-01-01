@@ -2,6 +2,7 @@ package room
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -190,26 +191,43 @@ func TestAddAndRemoveVisualReminderToken(t *testing.T) {
 		t.Fatalf("expected 1 reminder, got %d", len(r.State.Players[1].Reminders))
 	}
 	rem := r.State.Players[1].Reminders[0]
-	if rem.Label != "Shielded" || rem.Color != "#24629c" || rem.IconKey != "shield" || rem.RoleID != "friar" {
+	if rem.Label != "Shielded" || rem.Color != "#24629c" || rem.IconKey != "shield" || rem.RoleID != "friar" || rem.IsCustom {
 		t.Fatalf("unexpected reminder token metadata: %+v", rem)
+	}
+
+	// Storyteller adds a custom reminder token.
+	sendAction(r, st, ActionMessage{
+		Type:     "add_reminder",
+		TargetID: "p1",
+		Label:    "Custom Note",
+		Color:    "#b01c24",
+		IconKey:  "feather",
+		IsCustom: true,
+	})
+	if len(r.State.Players[1].Reminders) != 2 {
+		t.Fatalf("expected 2 reminders, got %d", len(r.State.Players[1].Reminders))
+	}
+	customRem := r.State.Players[1].Reminders[1]
+	if !customRem.IsCustom || customRem.Label != "Custom Note" {
+		t.Fatalf("expected custom reminder token with IsCustom=true, got %+v", customRem)
 	}
 
 	// Privacy check: seated player does not see Storyteller reminders; ST does.
 	if len(r.State.ViewFor("p1", false).Players[1].Reminders) != 0 {
 		t.Fatalf("seated player must not see storyteller reminders")
 	}
-	if len(r.State.ViewFor("st", true).Players[1].Reminders) != 1 {
-		t.Fatalf("storyteller must see reminder token")
+	if len(r.State.ViewFor("st", true).Players[1].Reminders) != 2 {
+		t.Fatalf("storyteller must see reminder tokens")
 	}
 
-	// Storyteller removes the reminder.
+	// Storyteller removes the first reminder.
 	sendAction(r, st, ActionMessage{
 		Type:       "remove_reminder",
 		TargetID:   "p1",
 		ReminderID: rem.ID,
 	})
-	if len(r.State.Players[1].Reminders) != 0 {
-		t.Fatalf("expected reminder to be removed")
+	if len(r.State.Players[1].Reminders) != 1 || r.State.Players[1].Reminders[0].ID != customRem.ID {
+		t.Fatalf("expected first reminder to be removed")
 	}
 }
 
@@ -422,12 +440,16 @@ func TestNightVoiceRoomsClosedAndHiddenFromOtherPlayers(t *testing.T) {
 		t.Fatalf("expected daytime whisper occupants returned to town-square at night, got %+v", r.State.VoicePresence)
 	}
 
-	// Fixed side rooms (whisper-1..3, sanctum) are closed at night.
+	// Fixed whisper rooms (whisper-1..3) are closed at night; Storyteller Sanctum remains open
+	// to Storytellers (and Grimoire-approved spectators) but is closed to uninvited players.
 	if res := r.CheckVoiceAccess("p0", "whisper-1"); res.CanJoinSubroom {
 		t.Fatalf("expected whisper-1 closed to players at night")
 	}
-	if res := r.CheckVoiceAccess("st", "sanctum"); res.CanJoinSubroom {
-		t.Fatalf("expected sanctum closed at night")
+	if res := r.CheckVoiceAccess("p0", "sanctum"); res.CanJoinSubroom {
+		t.Fatalf("expected sanctum closed to uninvited players at night")
+	}
+	if res := r.CheckVoiceAccess("st", "sanctum"); !res.CanJoinSubroom {
+		t.Fatalf("expected sanctum open to Storyteller at night")
 	}
 	sendAction(r, c0, ActionMessage{Type: "set_voice_room", RoomID: "whisper-1"})
 	if r.State.VoicePresence["p0"] == "whisper-1" {
@@ -528,11 +550,22 @@ func TestStorytellerSeatManagement(t *testing.T) {
 		t.Fatalf("expected p1 to be banned when vacate_seat ban=true")
 	}
 
-	// New player joining fills the first vacant seat (seat index 1) and inherits its state.
+	// New player joins as Spectator first, then requests a seat (since roles are dealt and no winner is declared).
 	replacement := &Client{ID: "p_new", Name: "Clara", Pronouns: "she/her", Send: make(chan []byte, 8)}
 	r.AddClient(replacement)
+	if !replacement.IsSpectator {
+		t.Fatalf("expected new joiner to enter as spectator before taking a seat")
+	}
+	sendAction(r, replacement, ActionMessage{Type: "take_seat"})
+	if !replacement.IsSpectator || len(r.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected Clara's mid-game take_seat to queue a seat request, got spec=%v reqs=%+v", replacement.IsSpectator, r.State.SeatMoveRequests)
+	}
+	sendAction(r, st, ActionMessage{Type: "respond_seat_move", TargetID: r.State.SeatMoveRequests[0].ID, Choice: "approve"})
+	if replacement.IsSpectator {
+		t.Fatalf("expected Clara to leave spectator mode after ST approves seat request")
+	}
 	if len(r.State.Players) != 3 {
-		t.Fatalf("joining into vacant seat must keep seat count at 3, got %d", len(r.State.Players))
+		t.Fatalf("taking vacant seat must keep seat count at 3, got %d", len(r.State.Players))
 	}
 	filled := r.State.Players[1]
 	if filled.IsEmpty || filled.ID != "p_new" || filled.Name != "Clara" || !filled.Connected {
@@ -547,6 +580,28 @@ func TestStorytellerSeatManagement(t *testing.T) {
 	sendAction(r, st, ActionMessage{Type: "remove_seat", TargetID: emptySeatID})
 	if len(r.State.Players) != 2 {
 		t.Fatalf("expected 2 seats after removing empty seat, got %d", len(r.State.Players))
+	}
+
+	// Storyteller can add and remove empty seats via remove_empty_seat without touching seated players.
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	if len(r.State.Players) != 4 {
+		t.Fatalf("expected 4 seats after adding two empty seats, got %d", len(r.State.Players))
+	}
+	// Non-Storyteller cannot remove an empty seat.
+	sendAction(r, p0, ActionMessage{Type: "remove_empty_seat"})
+	if len(r.State.Players) != 4 {
+		t.Fatalf("expected non-ST remove_empty_seat to be ignored, got %d seats", len(r.State.Players))
+	}
+	sendAction(r, st, ActionMessage{Type: "remove_empty_seat"})
+	sendAction(r, st, ActionMessage{Type: "remove_empty_seat"})
+	if len(r.State.Players) != 2 {
+		t.Fatalf("expected 2 seats after removing both empty seats, got %d", len(r.State.Players))
+	}
+	// Calling remove_empty_seat when all seats are occupied must never remove a seated player.
+	sendAction(r, st, ActionMessage{Type: "remove_empty_seat"})
+	if len(r.State.Players) != 2 || r.State.Players[0].IsEmpty || r.State.Players[1].IsEmpty {
+		t.Fatalf("expected remove_empty_seat to leave all seated players intact, got %+v", r.State.Players)
 	}
 }
 
@@ -777,6 +832,10 @@ func TestClearGrimoireResetsRoundStateAndKeepsSeats(t *testing.T) {
 	r.State.Bluffs = []string{"chef", "empath", "monk"}
 	r.State.VoteHistory = []VoteRecord{{Day: 2, Nominator: "Alice", Nominee: "Bob", Votes: 1}}
 	r.State.Notices = []PlayerNotice{{ID: "n1", TargetID: "p1", Title: "Info"}}
+	r.State.Whispers = []WhisperMessage{{ID: "w1", SenderID: "p1", SenderName: "Alice", Body: "Old claim"}}
+	r.State.SpectatorChat = []SpectatorMessage{{ID: "sc1", SenderID: "spec1", SenderName: "Spec", Body: "Old spoiler"}}
+	r.State.VoiceInvites = []VoiceInvite{{ID: "vi1", RoomID: "whisper-1", SenderID: "p1", TargetID: "p2"}}
+	r.State.VoiceJoinRequests = []VoiceJoinRequest{{ID: "vr1", RoomID: "private-1", RequesterID: "p2"}}
 	r.State.StorytellerPings = []StorytellerPing{{ID: "ping1", SenderID: "p1", SenderName: "Alice"}}
 	r.State.NightMasks = map[string]NightMask{"p1": {IsDead: false, HasGhostVote: true}}
 	r.State.ActiveMyths = []string{"doomsayer"}
@@ -796,14 +855,17 @@ func TestClearGrimoireResetsRoundStateAndKeepsSeats(t *testing.T) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	if r.State.Phase != "day" || r.State.DayNumber != 1 {
-		t.Fatalf("expected day 1 after clear, got %s %d", r.State.Phase, r.State.DayNumber)
+	if r.State.Phase != "day" || r.State.DayNumber != 0 {
+		t.Fatalf("expected day 0 after clear, got %s %d", r.State.Phase, r.State.DayNumber)
 	}
 	if r.State.GrimRevealed || r.State.Winner != "" || r.State.Nomination != nil {
 		t.Fatalf("expected reveal/winner/nomination cleared")
 	}
-	if len(r.State.Bluffs) != 0 || len(r.State.VoteHistory) != 0 || len(r.State.Notices) != 0 || len(r.State.StorytellerPings) != 0 || len(r.State.NightMasks) != 0 || len(r.State.ActiveMyths) != 0 {
-		t.Fatalf("expected bluffs, vote history, notices, pings, night masks, and myths cleared")
+	if r.State.GrimResetCount != 1 {
+		t.Fatalf("expected GrimResetCount=1 after clear, got %d", r.State.GrimResetCount)
+	}
+	if len(r.State.Bluffs) != 0 || len(r.State.VoteHistory) != 0 || len(r.State.Notices) != 0 || len(r.State.Whispers) != 0 || len(r.State.SpectatorChat) != 0 || len(r.State.VoiceInvites) != 0 || len(r.State.VoiceJoinRequests) != 0 || len(r.State.StorytellerPings) != 0 || len(r.State.NightMasks) != 0 || len(r.State.ActiveMyths) != 0 {
+		t.Fatalf("expected bluffs, vote history, notices, whispers, spectator chat, voice invites/requests, pings, night masks, and myths cleared")
 	}
 	if len(r.State.Players) != 2 {
 		t.Fatalf("expected seated players to remain, got %d", len(r.State.Players))
@@ -1107,6 +1169,16 @@ func TestVacateAndClaimSeat(t *testing.T) {
 	r.AddClient(p1)
 	r.AddClient(p2)
 	r.AddClient(spec)
+	// Non-Storyteller cannot create seats via take_seat when no empty seats exist.
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
+	if len(r.State.Players) != 0 || !p1.IsSpectator {
+		t.Fatalf("expected take_seat with no open seats not to add a seat, got players=%d spec=%v", len(r.State.Players), p1.IsSpectator)
+	}
+	// Storyteller adds two open seats, then Alice and Bram sit down before roles are dealt.
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
+	sendAction(r, p2, ActionMessage{Type: "take_seat"})
 
 	// Assign a role and reminder to Alice's seat (seat 0).
 	r.State.Players[0].RoleID = "role_watchman"
@@ -1124,11 +1196,15 @@ func TestVacateAndClaimSeat(t *testing.T) {
 		t.Fatalf("expected self-vacating player to transition to Spectator")
 	}
 
-	// 2. Spectator (Iris) claims the open seat 0 and inherits its role & reminders.
+	// 2. Spectator (Iris) requests the open seat 0 (roles are dealt, so ST must approve) and inherits its role & reminders.
 	openSeat0ID := r.State.Players[0].ID
 	sendAction(r, spec, ActionMessage{Type: "claim_seat", TargetID: openSeat0ID})
+	if !r.State.Players[0].IsEmpty || len(r.State.SeatMoveRequests) != 1 || !r.State.SeatMoveRequests[0].FromSpectator {
+		t.Fatalf("expected Iris's mid-game claim_seat to queue a spectator seat request, got reqs=%+v", r.State.SeatMoveRequests)
+	}
+	sendAction(r, st, ActionMessage{Type: "respond_seat_move", TargetID: r.State.SeatMoveRequests[0].ID, Choice: "approve"})
 	if r.State.Players[0].IsEmpty || r.State.Players[0].ID != "spec1" || r.State.Players[0].Name != "Iris" {
-		t.Fatalf("expected Iris to claim seat 0, got %+v", r.State.Players[0])
+		t.Fatalf("expected Iris to claim seat 0 after ST approval, got %+v", r.State.Players[0])
 	}
 	if r.State.Players[0].RoleID != "role_watchman" || len(r.State.Players[0].Reminders) != 1 {
 		t.Fatalf("expected claimed seat to preserve role and reminders, got %+v", r.State.Players[0])
@@ -1142,7 +1218,7 @@ func TestVacateAndClaimSeat(t *testing.T) {
 		}
 	}
 
-	// 3. Storyteller vacates Bram (seat 1); Alice (now a spectator) claims seat 1.
+	// 3. Storyteller vacates Bram (seat 1); Alice (now a spectator) requests seat 1 and ST approves.
 	r.State.Players[1].RoleID = "role_healer"
 	sendAction(r, st, ActionMessage{Type: "vacate_seat", TargetID: "p2", Ban: false})
 	if !r.State.Players[1].IsEmpty {
@@ -1156,8 +1232,12 @@ func TestVacateAndClaimSeat(t *testing.T) {
 		t.Fatalf("claiming an occupied seat must be ignored")
 	}
 
-	// Open seat 1 can be claimed by Alice.
+	// Open seat 1 can be requested by Alice and approved by ST.
 	sendAction(r, p1, ActionMessage{Type: "claim_seat", TargetID: openSeat1ID})
+	if len(r.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected Alice's mid-game claim_seat to queue a request, got %+v", r.State.SeatMoveRequests)
+	}
+	sendAction(r, st, ActionMessage{Type: "respond_seat_move", TargetID: r.State.SeatMoveRequests[0].ID, Choice: "approve"})
 	if r.State.Players[1].IsEmpty || r.State.Players[1].ID != "p1" || r.State.Players[1].RoleID != "role_healer" {
 		t.Fatalf("expected Alice to claim seat 1 and inherit role_healer, got %+v", r.State.Players[1])
 	}
@@ -1165,15 +1245,111 @@ func TestVacateAndClaimSeat(t *testing.T) {
 		t.Fatalf("expected Alice to be seated after claiming seat 1")
 	}
 
-	// 4. Seated player (Iris at seat 0) claims a newly opened seat 2 -> moves and leaves seat 0 open.
+	// 4. Seated player (Iris at seat 0) claims a newly opened seat 2 after tokens are dealt -> requires ST approval.
 	sendAction(r, st, ActionMessage{Type: "add_seat"})
 	openSeat2ID := r.State.Players[2].ID
 	sendAction(r, spec, ActionMessage{Type: "claim_seat", TargetID: openSeat2ID})
+	if r.State.Players[0].IsEmpty || r.State.Players[0].ID != "spec1" {
+		t.Fatalf("expected Iris to stay in seat 0 until ST approves move, got %+v", r.State.Players[0])
+	}
+	if len(r.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected 1 pending seat move request, got %d", len(r.State.SeatMoveRequests))
+	}
+	reqID := r.State.SeatMoveRequests[0].ID
+	// Privacy: ST and requester see the request; other seated players do not.
+	if len(r.State.ViewFor("st", true).SeatMoveRequests) != 1 {
+		t.Fatalf("expected ST to see pending seat move request")
+	}
+	if len(r.State.ViewFor("spec1", false).SeatMoveRequests) != 1 {
+		t.Fatalf("expected requester to see their own pending seat move request")
+	}
+	if len(r.State.ViewFor("p1", false).SeatMoveRequests) != 0 {
+		t.Fatalf("expected other players not to see another player's seat move request")
+	}
+	// Non-ST cannot approve the request.
+	sendAction(r, p1, ActionMessage{Type: "respond_seat_move", TargetID: reqID, Choice: "approve"})
+	if len(r.State.SeatMoveRequests) != 1 || r.State.Players[0].ID != "spec1" {
+		t.Fatalf("expected non-ST approval to be ignored")
+	}
+	// ST approves -> Iris moves to seat 2 and seat 0 stays open.
+	sendAction(r, st, ActionMessage{Type: "respond_seat_move", TargetID: reqID, Choice: "approve"})
+	if len(r.State.SeatMoveRequests) != 0 {
+		t.Fatalf("expected seat move request to clear after approval, got %d", len(r.State.SeatMoveRequests))
+	}
 	if !r.State.Players[0].IsEmpty {
-		t.Fatalf("expected Iris's previous seat 0 to stay open after moving to seat 2")
+		t.Fatalf("expected Iris's previous seat 0 to stay open after ST-approved move to seat 2")
 	}
 	if r.State.Players[2].IsEmpty || r.State.Players[2].ID != "spec1" {
 		t.Fatalf("expected Iris to now occupy seat 2, got %+v", r.State.Players[2])
+	}
+}
+
+func TestSeatMoveBeforeAndAfterTokensDealt(t *testing.T) {
+	r := newTestRoomWithPlayers()
+	st := &Client{ID: "st", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 16)}
+	p1 := &Client{ID: "p1", Name: "Alice", IsSpectator: true, Send: make(chan []byte, 16)}
+	r.AddClient(st)
+	r.AddClient(p1)
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+
+	// Before tokens are dealt, a seated player can move immediately without ST approval.
+	if r.State.ViewFor("p1", false).RolesDealt {
+		t.Fatalf("expected rolesDealt=false before roles are assigned")
+	}
+	openSeat1ID := r.State.Players[1].ID
+	sendAction(r, p1, ActionMessage{Type: "claim_seat", TargetID: openSeat1ID})
+	if !r.State.Players[0].IsEmpty || r.State.Players[1].ID != "p1" || len(r.State.SeatMoveRequests) != 0 {
+		t.Fatalf("expected immediate seat move before roles are dealt, got players=%+v reqs=%+v", r.State.Players, r.State.SeatMoveRequests)
+	}
+
+	// Deal a role token; now moving seats requires ST approval.
+	r.State.Players[1].RoleID = "empath"
+	if !r.State.ViewFor("p1", false).RolesDealt {
+		t.Fatalf("expected rolesDealt=true after a role is assigned")
+	}
+	openSeat0ID := r.State.Players[0].ID
+	sendAction(r, p1, ActionMessage{Type: "claim_seat", TargetID: openSeat0ID})
+	if len(r.State.SeatMoveRequests) != 1 || r.State.Players[1].ID != "p1" {
+		t.Fatalf("expected seat move request to be queued after roles are dealt")
+	}
+
+	// Requester can cancel their own pending request.
+	sendAction(r, p1, ActionMessage{Type: "respond_seat_move", TargetID: r.State.SeatMoveRequests[0].ID, Choice: "cancel"})
+	if len(r.State.SeatMoveRequests) != 0 || r.State.Players[1].ID != "p1" {
+		t.Fatalf("expected requester cancel to clear request without moving")
+	}
+
+	// Request again and have ST decline.
+	sendAction(r, p1, ActionMessage{Type: "claim_seat", TargetID: openSeat0ID})
+	if len(r.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected 1 seat move request")
+	}
+	sendAction(r, st, ActionMessage{Type: "respond_seat_move", TargetID: r.State.SeatMoveRequests[0].ID, Choice: "decline"})
+	if len(r.State.SeatMoveRequests) != 0 || r.State.Players[1].ID != "p1" {
+		t.Fatalf("expected ST decline to clear request and leave player in seat 1")
+	}
+
+	// Once a winner is declared, seat approval is no longer required.
+	sendAction(r, st, ActionMessage{Type: "declare_winner", Winner: "good"})
+	if r.State.ViewFor("p1", false).SeatApprovalRequired {
+		t.Fatalf("expected seatApprovalRequired=false after winner is declared")
+	}
+	sendAction(r, p1, ActionMessage{Type: "claim_seat", TargetID: openSeat0ID})
+	if r.State.Players[0].ID != "p1" || !r.State.Players[1].IsEmpty || len(r.State.SeatMoveRequests) != 0 {
+		t.Fatalf("expected immediate seat move after winner is declared, got players=%+v reqs=%+v", r.State.Players, r.State.SeatMoveRequests)
+	}
+
+	// Resetting the game also clears the seat approval requirement.
+	r.State.Winner = ""
+	r.State.Players[0].RoleID = "empath"
+	if !r.State.ViewFor("p1", false).SeatApprovalRequired {
+		t.Fatalf("expected seatApprovalRequired=true while game is active without winner")
+	}
+	sendAction(r, st, ActionMessage{Type: "clear_grimoire"})
+	if r.State.ViewFor("p1", false).SeatApprovalRequired {
+		t.Fatalf("expected seatApprovalRequired=false after resetting/clearing grimoire")
 	}
 }
 
@@ -1685,5 +1861,331 @@ func TestPlatformMythMechanics(t *testing.T) {
 	relayed := r.State.Whispers[len(r.State.Whispers)-1]
 	if !relayed.IsPublic || relayed.SenderName != "Alice (relayed)" || relayed.Body != "I nominate Bob!" {
 		t.Fatalf("unexpected relayed message: %+v", relayed)
+	}
+}
+
+func drainClientEvents(c *Client) []string {
+	var types []string
+	for {
+		select {
+		case raw := <-c.Send:
+			var msg struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &msg); err == nil && msg.Type != "" {
+				types = append(types, msg.Type)
+			}
+		default:
+			return types
+		}
+	}
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func TestVoiceIdleWarningExtendAndDisconnect(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "IDLE01",
+		HostUserID: "st1",
+		HostName:   "Storyteller",
+		Phase:      "day",
+		Players:    []*Player{},
+	}, nil)
+
+	st := &Client{ID: "st1", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 32)}
+	p1 := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 32)}
+	r.AddClient(st)
+	r.AddClient(p1)
+	sendAction(r, st, ActionMessage{Type: "add_seat"})
+	sendAction(r, p1, ActionMessage{Type: "take_seat"})
+	drainClientEvents(st)
+	drainClientEvents(p1)
+
+	disconnectCh := make(chan []string, 2)
+	r.SetVoiceDisconnectRoomHook(func(gameCode string, activeSubrooms []string) {
+		if gameCode == "IDLE01" {
+			disconnectCh <- activeSubrooms
+		}
+	})
+
+	// 1. With no one in voice, idle check does nothing.
+	r.SetLastActivity(time.Now().Add(-35 * time.Minute))
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected no voice idle action when nobody is in voice, got %q", res)
+	}
+
+	// 2. Player joins voice -> idle for 26 minutes -> warning sent once.
+	sendAction(r, p1, ActionMessage{Type: "set_voice_room", RoomID: "town-square"})
+	drainClientEvents(p1)
+	r.SetLastActivity(time.Now().Add(-26 * time.Minute))
+
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "warned" {
+		t.Fatalf("expected warned at 26m idle, got %q", res)
+	}
+	if evs := drainClientEvents(p1); !containsString(evs, "voice_idle_warning") {
+		t.Fatalf("expected voice_idle_warning event, got %v", evs)
+	}
+	// Second check during grace window does not re-warn.
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected no duplicate warning, got %q", res)
+	}
+
+	// 3. Any user can extend by 30 minutes, dismissing warning for everyone.
+	sendAction(r, p1, ActionMessage{Type: "extend_voice_session"})
+	if evs := drainClientEvents(st); !containsString(evs, "voice_idle_extended") {
+		t.Fatalf("expected voice_idle_extended broadcast to other clients, got %v", evs)
+	}
+	drainClientEvents(p1)
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "" {
+		t.Fatalf("expected idle timer to be reset after extend, got %q", res)
+	}
+
+	// 4. Leaving voice does not extend another player's idle timer.
+	sendAction(r, st, ActionMessage{Type: "set_voice_room", RoomID: "whisper-1"})
+	drainClientEvents(p1)
+	drainClientEvents(st)
+	r.SetLastActivity(time.Now().Add(-27 * time.Minute))
+	sendAction(r, st, ActionMessage{Type: "set_voice_room", RoomID: ""})
+	drainClientEvents(p1)
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "warned" {
+		t.Fatalf("expected leaving voice not to reset idle timer, got %q", res)
+	}
+	drainClientEvents(p1)
+
+	// 5. At 30+ minutes idle, voice disconnects and LiveKit hook fires while table stays intact.
+	r.SetLastActivity(time.Now().Add(-31 * time.Minute))
+	if res := r.CheckVoiceIdle(25*time.Minute, 30*time.Minute); res != "disconnected" {
+		t.Fatalf("expected disconnected at 31m idle, got %q", res)
+	}
+	if evs := drainClientEvents(p1); !containsString(evs, "voice_idle_disconnect") {
+		t.Fatalf("expected voice_idle_disconnect event, got %v", evs)
+	}
+	if len(r.State.VoicePresence) != 0 {
+		t.Fatalf("expected VoicePresence cleared after idle disconnect, got %+v", r.State.VoicePresence)
+	}
+	if len(r.State.Players) != 1 || r.State.Players[0].ID != "p1" {
+		t.Fatalf("expected game table players to remain intact, got %+v", r.State.Players)
+	}
+	select {
+	case subrooms := <-disconnectCh:
+		if !containsString(subrooms, "town-square") {
+			t.Fatalf("expected town-square in disconnected subrooms, got %v", subrooms)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("expected onVoiceDisconnectRoom hook to be invoked")
+	}
+}
+
+func TestSpectatorFirstOnboardingAndWanderers(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "SPEC20",
+		HostUserID: "st1",
+		HostName:   "Storyteller",
+		Phase:      "day",
+		Players:    []*Player{},
+	}, nil)
+
+	st := &Client{ID: "st1", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 64)}
+	r.AddClient(st)
+
+	// Storyteller adds 15 seats; 15 players join as spectators first, then take seats.
+	for i := 1; i <= MaxPlayers; i++ {
+		sendAction(r, st, ActionMessage{Type: "add_seat"})
+	}
+	for i := 1; i <= MaxPlayers; i++ {
+		cl := &Client{ID: fmt.Sprintf("p%d", i), Name: fmt.Sprintf("Player %d", i), Send: make(chan []byte, 8)}
+		r.AddClient(cl)
+		if !cl.IsSpectator {
+			t.Fatalf("expected player %d to start as spectator", i)
+		}
+		sendAction(r, cl, ActionMessage{Type: "take_seat"})
+		if cl.IsSpectator {
+			t.Fatalf("expected player %d to be seated after take_seat", i)
+		}
+	}
+	if len(r.State.Players) != MaxPlayers {
+		t.Fatalf("expected %d seated players, got %d", MaxPlayers, len(r.State.Players))
+	}
+
+	// 7 more people join: all become spectators (no cap), cannot take_seat past 15,
+	// and Storyteller can seat up to 5 of them as Wanderers (20 total seats).
+	wandererRole := &scripts.Role{ID: "w_bell", Name: "Bellringer", Team: "wanderer", Ability: "Vote swing."}
+	extras := make([]*Client, 7)
+	for i := 0; i < 7; i++ {
+		cl := &Client{ID: fmt.Sprintf("extra%d", i+1), Name: fmt.Sprintf("Guest %d", i+1), Send: make(chan []byte, 8)}
+		r.AddClient(cl)
+		extras[i] = cl
+		sendAction(r, cl, ActionMessage{Type: "take_seat"})
+		if !cl.IsSpectator {
+			t.Fatalf("expected extra %d to remain spectator when 15 standard seats are full", i+1)
+		}
+	}
+	if len(r.State.Spectators) != 7 {
+		t.Fatalf("expected all 7 overflow joiners in Spectators, got %d", len(r.State.Spectators))
+	}
+
+	for i := 0; i < MaxWanderers; i++ {
+		sendAction(r, st, ActionMessage{
+			Type:      "seat_spectator_as_wanderer",
+			TargetID:  extras[i].ID,
+			RoleID:    wandererRole.ID,
+			Alignment: "good",
+			Role:      wandererRole,
+		})
+	}
+	if len(r.State.Players) != MaxTotalSeats {
+		t.Fatalf("expected %d total seats (15 + 5 Wanderers), got %d", MaxTotalSeats, len(r.State.Players))
+	}
+	if len(r.State.Spectators) != 2 {
+		t.Fatalf("expected 2 remaining spectators, got %d", len(r.State.Spectators))
+	}
+
+	// 6th Wanderer is capped at MaxTotalSeats (20), while remaining spectators stay watching.
+	sendAction(r, st, ActionMessage{
+		Type:      "seat_spectator_as_wanderer",
+		TargetID:  extras[5].ID,
+		RoleID:    wandererRole.ID,
+		Alignment: "evil",
+		Role:      wandererRole,
+	})
+	if len(r.State.Players) != MaxTotalSeats {
+		t.Fatalf("expected Wanderer cap at %d seats, got %d", MaxTotalSeats, len(r.State.Players))
+	}
+}
+
+func TestVotingOnTheBlockTiesAndTravelerExile(t *testing.T) {
+	wandererRole := scripts.Role{ID: "w_bell", Name: "Bellringer", Team: "wanderer", Ability: "Vote swing."}
+	players := make([]*Player, 0, 13)
+	for i := 0; i < 12; i++ {
+		players = append(players, &Player{
+			ID:           fmt.Sprintf("p%d", i),
+			Name:         fmt.Sprintf("Player %d", i),
+			Seat:         i,
+			HasGhostVote: true,
+			Connected:    true,
+			Reminders:    []ReminderToken{},
+		})
+	}
+	// 13th player is a living Traveler/Wanderer -> 13 living players total => majority is 7 (not 6).
+	players = append(players, &Player{
+		ID:           "w1",
+		Name:         "Wanderer One",
+		Seat:         12,
+		RoleID:       wandererRole.ID,
+		RoleRevealed: true,
+		HasGhostVote: true,
+		Connected:    true,
+		Reminders:    []ReminderToken{},
+	})
+
+	r := NewRoom(&State{
+		Code:            "VOTE13",
+		HostUserID:      "st",
+		HostName:        "Storyteller",
+		Phase:           "day",
+		DayNumber:       1,
+		Players:         players,
+		CustomWanderers: []scripts.Role{wandererRole},
+	}, nil)
+
+	st := &Client{ID: "st", Name: "Storyteller", IsStoryteller: true, Send: make(chan []byte, 32)}
+	r.AddClient(st)
+
+	// 1. Regular execution nomination with 13 living players (12 + 1 Wanderer) requires 7 votes.
+	sendAction(r, st, ActionMessage{Type: "start_nomination", NominatorID: "p0", NomineeID: "p1"})
+	if r.State.Nomination == nil || r.State.Nomination.IsExile || r.State.Nomination.Threshold != 7 {
+		t.Fatalf("expected non-exile threshold 7 for 13 living players, got %+v", r.State.Nomination)
+	}
+	for i := 0; i < 7; i++ {
+		v := true
+		sendAction(r, st, ActionMessage{Type: "cast_vote", TargetID: fmt.Sprintf("p%d", i), Vote: &v})
+	}
+	sendAction(r, st, ActionMessage{Type: "lock_vote"})
+	if r.State.OnTheBlock == nil || r.State.OnTheBlock.Tied || r.State.OnTheBlock.PlayerID != "p1" || r.State.OnTheBlock.Votes != 7 {
+		t.Fatalf("expected p1 on the block with 7 votes, got %+v", r.State.OnTheBlock)
+	}
+	// Players must be able to see OnTheBlock in their view.
+	pView := r.State.ViewFor("p0", false)
+	if pView.OnTheBlock == nil || pView.OnTheBlock.PlayerID != "p1" || pView.OnTheBlock.Votes != 7 {
+		t.Fatalf("expected player view to include onTheBlock, got %+v", pView.OnTheBlock)
+	}
+
+	// 2. Next nomination now requires 8 votes to take the block (7 to tie).
+	sendAction(r, st, ActionMessage{Type: "start_nomination", NominatorID: "p2", NomineeID: "p3"})
+	if r.State.Nomination.Threshold != 8 || r.State.Nomination.TieThreshold != 7 {
+		t.Fatalf("expected threshold=8, tieThreshold=7 when 7 is on the block, got %+v", r.State.Nomination)
+	}
+	// Tie at 7 votes -> nobody on the block, Tied=true, high-water mark remains 7.
+	for i := 0; i < 7; i++ {
+		v := true
+		sendAction(r, st, ActionMessage{Type: "cast_vote", TargetID: fmt.Sprintf("p%d", i), Vote: &v})
+	}
+	sendAction(r, st, ActionMessage{Type: "lock_vote"})
+	if r.State.OnTheBlock == nil || !r.State.OnTheBlock.Tied || r.State.OnTheBlock.PlayerID != "" || r.State.OnTheBlock.Votes != 7 {
+		t.Fatalf("expected tied block at 7 votes with no player on block, got %+v", r.State.OnTheBlock)
+	}
+
+	// 3. Nomination after a tie at 7 still requires 8 votes to take the block (and tieThreshold=0).
+	sendAction(r, st, ActionMessage{Type: "start_nomination", NominatorID: "p4", NomineeID: "p5"})
+	if r.State.Nomination.Threshold != 8 || r.State.Nomination.TieThreshold != 0 {
+		t.Fatalf("expected threshold=8, tieThreshold=0 after tie at 7, got %+v", r.State.Nomination)
+	}
+	sendAction(r, st, ActionMessage{Type: "end_nomination"})
+
+	// 4. Mark two players dead and spend one dead player's ghost vote -> 11 alive, 2 dead (13 total seated).
+	r.State.Players[8].IsDead = true
+	r.State.Players[8].HasGhostVote = false
+	r.State.Players[9].IsDead = true
+	r.State.Players[9].HasGhostVote = true
+	deadSpentClient := &Client{ID: "p8", Name: "Player 8", Send: make(chan []byte, 16)}
+	r.AddClient(deadSpentClient)
+
+	// Exile nomination on Wanderer w1 requires half of ALL 13 seated players (7), NOT half of 11 alive (6).
+	sendAction(r, st, ActionMessage{Type: "start_nomination", NominatorID: "p0", NomineeID: "w1"})
+	if r.State.Nomination == nil || !r.State.Nomination.IsExile || r.State.Nomination.Threshold != 7 {
+		t.Fatalf("expected exile nomination with threshold 7 for 13 total seated players, got %+v", r.State.Nomination)
+	}
+	// Dead player who spent their ghost vote (p8) CAN vote on an exile!
+	sendAction(r, deadSpentClient, ActionMessage{Type: "toggle_hand"})
+	if !r.State.Nomination.Votes["p8"] || r.State.Nomination.VoteCount != 1 {
+		t.Fatalf("expected dead player without ghost vote to be allowed to vote on Traveler exile, got votes=%+v", r.State.Nomination.Votes)
+	}
+	// Dead player WITH ghost vote (p9) also votes on exile; locking exile must NOT spend p9's ghost vote
+	// and must NOT overwrite OnTheBlock.
+	vTrue := true
+	sendAction(r, st, ActionMessage{Type: "cast_vote", TargetID: "p9", Vote: &vTrue})
+	sendAction(r, st, ActionMessage{Type: "lock_vote"})
+	if !r.State.Players[9].HasGhostVote {
+		t.Fatalf("expected exile vote not to spend dead player's ghost vote")
+	}
+	if r.State.OnTheBlock == nil || !r.State.OnTheBlock.Tied || r.State.OnTheBlock.Votes != 7 {
+		t.Fatalf("expected exile vote not to modify OnTheBlock, got %+v", r.State.OnTheBlock)
+	}
+
+	// 5. Day death drops base majority live on an active nomination.
+	sendAction(r, st, ActionMessage{Type: "clear_on_the_block"})
+	sendAction(r, st, ActionMessage{Type: "start_nomination", NominatorID: "p0", NomineeID: "p1"})
+	if r.State.Nomination.Threshold != 6 {
+		t.Fatalf("expected threshold 6 for 11 living players, got %d", r.State.Nomination.Threshold)
+	}
+	// Kill p10 during the day -> 10 living -> threshold drops to 5 live!
+	sendAction(r, st, ActionMessage{Type: "toggle_dead", TargetID: "p10"})
+	if r.State.Nomination.Threshold != 5 {
+		t.Fatalf("expected live threshold to drop to 5 after day death (10 living), got %d", r.State.Nomination.Threshold)
+	}
+
+	// 6. Night transition clears OnTheBlock.
+	sendAction(r, st, ActionMessage{Type: "end_nomination"})
+	r.State.OnTheBlock = &ExecutionBlock{Day: 1, PlayerID: "p1", PlayerName: "Player 1", Votes: 5}
+	sendAction(r, st, ActionMessage{Type: "set_phase", Phase: "night"})
+	if r.State.OnTheBlock != nil {
+		t.Fatalf("expected OnTheBlock cleared when transitioning to night, got %+v", r.State.OnTheBlock)
 	}
 }

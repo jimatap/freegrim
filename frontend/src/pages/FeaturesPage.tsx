@@ -5,17 +5,19 @@ import {
   ExternalLink,
   Eye,
   Feather,
+  Flame,
   Gavel,
   KeyRound,
   Keyboard,
+  Lock,
   Maximize2,
   MessageSquare,
   Moon,
   Palette,
-  ScrollText,
   Shield,
   Sparkles,
   Users,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
@@ -61,7 +63,7 @@ interface PersonalizationShowcase extends LightboxItem {
   icon: React.ReactNode;
 }
 
-const SCREENSHOT_REV = '10';
+const SCREENSHOT_REV = '14';
 
 const ART_PREVIEW_ROLES: Role[] = [
   {
@@ -109,13 +111,13 @@ const SHOWCASES: FeatureShowcase[] = [
   {
     id: 'grimoire',
     eyebrow: 'Storyteller Grimoire',
-    title: 'A Candlelit Tabletop Built for the Storyteller',
+    title: 'A Candlelit Tabletop Built for Up to 4 Storytellers',
     description:
-      'Run the whole circle from one clear view. Deal or assign roles, click any seat to manage tokens and reminders, mark fallen players, and keep track of ghost votes without losing the flow of the room.',
+      'Run the whole circle from one clear view, solo or with up to 3 Co-Storytellers. Deal or assign roles, drop reminder tokens straight onto the circle with a radial quick-add fan, mark fallen players with death-phase badges, and unveil roles one by one in Blank Canvas reveal mode.',
     highlights: [
-      'Parchment role tokens in Woodcut, Painted, or Engraved art styles',
-      'Reminder tokens, death shrouds, and ghost-vote seals at a glance',
-      'Storyteller controls to reveal deaths at dawn, manage whispers, and keep seats organized',
+      'Parchment role tokens in Woodcut, Painted, or Engraved art styles with on-Grim Radial Fan reminders',
+      'Up to 4 Storytellers with shared Night Logs, broadcast chat, and stealth Sanctum access',
+      'Death shrouds, Grim-only death phase badges (D2/N3), one-click ghost votes, and Blank Canvas reveals',
     ],
     imageSrc: `/features/grimoire-circle.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Storyteller Grimoire showing seated players, etched woodcut parchment role tokens, reminder badges, and death shrouds around the Town Circle',
@@ -126,11 +128,11 @@ const SHOWCASES: FeatureShowcase[] = [
     eyebrow: 'Nominations & Voting',
     title: 'A Live Vote Clock Built for Tense Final Days',
     description:
-      'Keep nominations dramatic and easy to follow. Call a vote from any seat, let the clock sweep around the circle at your pace, and let players raise their hands with a tap of the Spacebar.',
+      'Keep nominations dramatic and easy to follow. Call a vote from any seat, track who is On the Block with dynamic vote thresholds, run Wanderer exiles, or toggle Secret Vote mode to hide raised hands and tallies from town.',
     highlights: [
-      'Live vote counts with a timed sweep you can pause, resume, or pace to the room',
-      'Choose from Clock Hands, Axe & Mace, or Twin Daggers pointers',
-      'Automatic majority tracking and a full history of every nomination',
+      'Live On the Block tracking with dynamic thresholds and automatic Wanderer exile rules',
+      'Choose from Clock Hands, Axe & Mace, or Twin Daggers pointers with configurable dial speeds',
+      'Optional Secret Vote mode that hides raised hands and tallies from players while Storytellers see all',
     ],
     imageSrc: `/features/vote-clock.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Live nomination showing the Vote Clock, rotating pointer, cast crimson wax vote seals, and majority threshold',
@@ -139,28 +141,58 @@ const SHOWCASES: FeatureShowcase[] = [
   {
     id: 'night',
     eyebrow: 'Guided Night Phase',
-    title: 'Step-by-Step Night Order & Private Info Cards',
+    title: 'Step-by-Step Night Order, Evil Intros & Live Card Previews',
     description:
-      'Dim the table for nightfall and move smoothly through First Night and Other Nights. Send private info cards, role tokens, or a quick peek at the Grimoire straight to an individual player.',
+      'Dim the table for nightfall and move smoothly through First Night and Other Nights. Auto-stage Opening Evil Team Intros, preview every private card before sending, and hover GrimPeek to glance at the live circle underneath.',
     highlights: [
-      'Night order checklist that focuses on roles in play and tracks your progress',
-      'Private Storyteller cards for sharing roles, clues, and pointed players',
-      'One-click Grimoire peeks sent privately to a single seat',
+      'Auto-generated Opening Evil Team Intro cards with clickable player chips and bluff toggles',
+      'Live Player Preview for Info cards, interactive prompts, and one-click Grimoire peeks',
+      'Synced checkmarks and shared Night Log across all Storytellers, with automatic Night camera pause',
     ],
     imageSrc: `/features/night-sheet.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Guided Night Sheet modal during Night phase showing step-by-step night order and private info card composer',
     icon: <Moon size={18} color="#c49852" />,
   },
   {
+    id: 'hearth-shadow',
+    eyebrow: 'Hearth & Shadow Mode',
+    title: 'Run Two Simultaneous Scripts Around One Circle',
+    description:
+      'Double the intrigue without splitting the group. Load a second Shadow script onto any table and flip between the warm Hearth board and cool Shadow board with a tap of Tab while keeping both games cleanly separated.',
+    highlights: [
+      'Companion twin-token badges on every seat so players and Storytellers track both games at a glance',
+      'Isolated roles, reminders, bluffs, night privacy, ghost votes, and vote history per script',
+      'Shared seats and voice rooms with automatic board switching whenever a nomination starts',
+    ],
+    imageSrc: `/features/hearth-shadow.png?v=${SCREENSHOT_REV}`,
+    imageAlt: 'Hearth and Shadow dual-script mode showing the centered Hearth and Shadow board switcher, cool Shadow Town Circle, and warm Hearth companion mini-tokens on each seat',
+    icon: <Flame size={18} color="#c49852" />,
+  },
+  {
+    id: 'streaming-privacy',
+    eyebrow: 'Streaming Safety & Workspace',
+    title: 'Streaming-Safe Rooms, Secret Knocks & Floating Panels',
+    description:
+      'Built for live broadcasts and multi-monitor tables alike. Protect entry with a Secret Knock link that strips itself from the address bar, hide any player camera locally, or undock any drawer tab into a draggable floating window with GrimPeek.',
+    highlights: [
+      'Secret Knock streaming protection with one-click invite links and a stream-guard reveal confirmation',
+      'Undockable floating tabs (Script, Whispers, Bluffs, Notes, Votes) with hover or Alt GrimPeek transparency',
+      'Per-player Hide Portrait/Camera toggle, Secret Vote mode, and one-click BRB seat status',
+    ],
+    imageSrc: `/features/streaming-workspace.png?v=${SCREENSHOT_REV}`,
+    imageAlt: 'Streaming-safe table showing the Secret Knock lock indicator, stream-guard confirmation popover, and an undocked floating Script drawer with GrimPeek controls',
+    icon: <Lock size={18} color="#c49852" />,
+  },
+  {
     id: 'player-privacy',
     eyebrow: 'Player Experience',
-    title: 'Private Roles, Whispers & Deduction Tools',
+    title: 'Private Roles, Notebook, Whispers & Deduction Tools',
     description:
-      'Players only see their own role and notes, keeping every secret safe. Jot down role guesses on other seats, whisper privately with your neighbors, or follow along from the Spectator Box.',
+      'Players only see their own role and private notes, keeping every secret safe. Track theories with role guesses, a private Notebook, self-token overrides, in-play script marks, and animated privacy-safe Whisper Trails.',
     highlights: [
-      'Built-in privacy so other players\' roles and Storyteller reminders stay hidden',
-      'Private neighbor whispers alongside Public Table Chat and a Spectator Box',
-      'Quick access to mic, camera, Push-to-Talk, and raising your hand',
+      'Private per-table Notebook, optional Player Bluffs tab, and clickable In Play / Out script marks',
+      'Animated Whisper Trails between neighbors alongside split Public Chat and Private Whispers tabs',
+      'Private self-token override, base character counts (T shortcut), and one-click private room invites',
     ],
     imageSrc: `/features/player-view.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Player perspective showing secret assigned role, private neighbor whispers, and hidden neighbor tokens',
@@ -169,32 +201,17 @@ const SHOWCASES: FeatureShowcase[] = [
   {
     id: 'script-editor',
     eyebrow: 'Script Editor & Script Forge',
-    title: 'Build Custom Scripts with 80+ Illustrated Icons',
+    title: 'Build Custom Scripts & Reusable Characters in the Browser',
     description:
-      'Design your own scripts right in the browser. Preview every role across all three art styles, set up night orders and reminders, import or share script files, or draft ideas faster with Script Forge.',
+      'Design full scripts or tweak a single role mid-game with the Mini Character Editor. Preview every token across all three art styles, save reusable custom characters, import ParlorSpec JSON, or draft ideas faster with Script Forge.',
     highlights: [
-      'Over 80 illustrated icons in Woodcut, Painted, and Engraved styles',
-      'Import existing JSON scripts, share by link, or save them to your library',
-      'Script Forge included for Supporter members',
+      'Over 80 illustrated icons in Woodcut, Painted, and Engraved styles with inline hover help tips',
+      'Reusable Custom Characters library and in-game Mini Character Editor for on-the-fly tweaks',
+      'Import or share ParlorSpec v0.3 JSON scripts, plus Script Forge included for Supporters',
     ],
     imageSrc: `/features/script-editor.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Script Editor showing the live parchment token preview, icon picker, role roster, and Script Forge panel',
     icon: <Feather size={18} color="#c49852" />,
-  },
-  {
-    id: 'reference',
-    eyebrow: 'Reference & Voice',
-    title: 'Script Sheet, Chat & Voice Always Within Reach',
-    description:
-      'Keep the Town Circle front and center while every ability, chat thread, and voice room stays a glance away. Peek at side drawers on hover or pin them open alongside built-in voice, video, and private Whisper Rooms.',
-    highlights: [
-      'Full Script Reference Sheet grouped by team with abilities and icons',
-      'Built-in Town Square voice and video plus private Whisper Rooms',
-      'Clean, distraction-free interface that keeps you immersed in the game',
-    ],
-    imageSrc: `/features/script-sheet.png?v=${SCREENSHOT_REV}`,
-    imageAlt: 'Workspace with the pinned Script Reference drawer showing Citizen, Stranger, Accomplice, and Fiend roles alongside the Town Circle',
-    icon: <ScrollText size={18} color="#c49852" />,
   },
 ];
 
@@ -202,9 +219,9 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
   {
     id: 'prefs-pride',
     eyebrow: 'Personalization',
-    title: 'Pride Outlines & Speaking Glows',
+    title: '30+ Pride, Heritage & Nature Outlines',
     description:
-      'Frame your seat or nameplate with free shimmering Pride & Heritage gradients in Full Pod, Halo Pill, or Top Bar styles, paired with customizable speaking glow colors.',
+      'Frame your seat or Storyteller card with 30+ free Pride, Heritage, Wellness, and Nature gradients in Full Pod, Halo Pill, or Top Bar styles, plus Static Colors and Reduced Motion accessibility options.',
     imageSrc: `/features/prefs-pride.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Preferences Appearance tab showing Trans Flag Full Pod, Classic Rainbow Halo Pill, and Progress Pride Top Bar nameplate styles with custom speaking glow colors',
     icon: <Sparkles size={15} color="#c49852" />,
@@ -214,7 +231,7 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
     eyebrow: 'Personalization',
     title: 'Themes, Portraits & Seals',
     description:
-      'Supporters unlock four table themes, custom player portraits, and custom colors for vote wax seals and speaking glows.',
+      'Supporters unlock four table themes, custom static and animated GIF portraits (up to 3 MB), and custom colors for vote wax seals and speaking glows.',
     imageSrc: `/features/prefs-themes.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Town Circle styled in the Velvet and Silver alternate table theme with custom speaking glows and nameplate outlines',
     icon: <Palette size={15} color="#c49852" />,
@@ -224,7 +241,7 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
     eyebrow: 'Personalization',
     title: 'Custom Keyboard Shortcuts',
     description:
-      'Rebind Push-to-Talk, Raise Hand, drawers, and Storyteller shortcuts in Preferences. Your setup follows your account automatically.',
+      'Rebind Push-to-Talk, Raise Hand, drawers, quick private chat pills, and Storyteller shortcuts in Preferences. Your setup follows your account automatically.',
     imageSrc: `/features/prefs-shortcuts.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Preferences Shortcuts tab showing customizable keyboard bindings for voice, voting, drawers, and Storyteller controls',
     icon: <Keyboard size={15} color="#c49852" />,
@@ -232,9 +249,9 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
   {
     id: 'prefs-spectator',
     eyebrow: 'Personalization',
-    title: 'Table Ambience & Spectator Box',
+    title: 'Table Ambience & Unspoiled/Spoiled Spectator Box',
     description:
-      'Layer cozy Hearth Fire and Evening Rain soundscapes with Clocktower bells and dusk/dawn chimes, alongside a Spectator Box where watchers chat privately with the Storyteller or claim an open seat.',
+      'Layer cozy Hearth Fire and Evening Rain soundscapes with Clocktower bells, alongside a Spectator Box split into Unspoiled and Spoiled chats with opt-in spoiler protection and one-click seat claiming.',
     imageSrc: `/features/prefs-spectator.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Table Ambience audio controls with Clocktower Bell, Hearth Fire, and Evening Rain alongside the live Spectator Box chat drawer',
     icon: <Volume2 size={15} color="#c49852" />,
@@ -342,6 +359,7 @@ export const FeaturesPage: React.FC<Props> = ({
             viewAsBusy={viewAsBusy}
             patreonCampaignUrl={effectivePatreonUrl}
             onOpenJoin={onOpenJoin}
+            onOpenSignIn={onOpenSignIn}
             onOpenScriptEditor={onOpenScriptEditor}
             onOpenBuildingScripts={onOpenBuildingScripts}
             onOpenContact={onOpenContact}
@@ -544,6 +562,83 @@ export const FeaturesPage: React.FC<Props> = ({
           );
         })}
       </div>
+
+      {/* Built-In Video, Voice & Whisper Rooms (No Screenshot) */}
+      <section
+        aria-label="Built-In Video and Voice"
+        style={{
+          borderTop: '1px solid var(--border-subtle)',
+          paddingTop: '2.5rem',
+          marginBottom: '3rem',
+        }}
+      >
+        <div style={{ textAlign: 'center', maxWidth: '700px', margin: '0 auto 1.75rem' }}>
+          <div
+            className="badge"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              marginBottom: '0.65rem',
+              color: '#e6cfa3',
+              background: 'var(--accent-brass-dim)',
+              borderColor: 'var(--border-brass)',
+            }}
+          >
+            <Video size={12} /> Built-In Video &amp; Voice
+          </div>
+          <h2 className="display-title" style={{ margin: '0 0 0.55rem', fontSize: 'clamp(1.35rem, 2.8vw, 1.85rem)', lineHeight: 1.2 }}>
+            Face-to-Face Video Chat, Right Around the Circle
+          </h2>
+          <p className="serif-body" style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+            No extra voice apps or split-screen juggling. Every table includes live Town Square video, voice, and private Whisper Rooms built straight into the seats.
+          </p>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+            gap: '1.15rem',
+          }}
+        >
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Video size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Town Square Video &amp; Voice
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Join on camera or mic right inside your circular seat medallion for up to 20 seats (15 players + 5 Wanderers), up to 4 Storytellers, and unlimited spectators, with on-device Auto-Frame Face, Background Blur, Night camera pause, and Push-to-Talk.
+            </p>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <MessageSquare size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Breakout &amp; Private Rooms
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Slip into The Tavern, The Library, The Courtyard, Storyteller Sanctum, or private 1-on-1 rooms in a resizable floating video window (with automatic room text chat when voice is off), or ring the Clocktower Bell to recall everyone to Town Square.
+            </p>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Users size={17} color="#c49852" />
+              <h3 className="display-title" style={{ margin: 0, fontSize: '1rem', color: '#f2e6cf' }}>
+                Camera-Off Portraits &amp; GIFs
+              </h3>
+            </div>
+            <p className="serif-body" style={{ margin: 0, fontSize: '0.96rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Playing voice-only? Choose from 16 free hand-illustrated portraits on any account (including guests), or upload custom static and animated GIF portraits (up to 3 MB) as a Supporter, with a Disable GIF Animations preference for comfort.
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* Three Token Art Styles Showcase */}
       <section
@@ -763,10 +858,10 @@ export const FeaturesPage: React.FC<Props> = ({
               <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#e6cfa3' }}>$4 / mo</span>
             </div>
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.82rem', color: '#efe5d1' }}>
-              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Host unlimited tables for up to 15 seated players with live voice, video &amp; Whisper Rooms</li>
-              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Save custom scripts permanently to your account + Script Forge</li>
+              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Host unlimited tables (including Hearth &amp; Shadow dual-script mode and streaming Secret Knocks) for up to 20 seats, 4 Storytellers &amp; unlimited spectators</li>
+              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Save custom scripts &amp; reusable characters permanently to your account + Script Forge</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Alternate table themes (Tarnished Brass &amp; Slate, Woodcut &amp; Soot, Velvet &amp; Silver)</li>
-              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Custom player portraits, vote wax seal colors &amp; speaking glow colors</li>
+              <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Custom static &amp; animated GIF portraits (up to 3 MB), vote wax seal colors &amp; speaking glow colors</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Personal win/loss stats by alignment &amp; role + Table Ambience soundscapes</li>
               <li style={{ display: 'flex', gap: '0.45rem' }}><Check size={14} color="#c49852" /> Supporter flair &amp; early access to new features</li>
             </ul>

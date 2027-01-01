@@ -14,12 +14,60 @@ import (
 
 func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool) {
 	dirty := false
+	isShadow := r.isShadowSlotLocked(msg.GameSlot)
 	switch msg.Type {
+	case "set_hearth_shadow_mode":
+		if !c.IsStoryteller || msg.Enabled == nil {
+			return false, true
+		}
+		if *msg.Enabled {
+			if !r.State.HearthShadowMode || r.State.Shadow == nil {
+				r.State.HearthShadowMode = true
+				sh := &ShadowGameState{
+					DayNumber:   r.State.DayNumber,
+					Players:     make(map[string]*PlayerGameState, len(r.State.Players)),
+					VoteHistory: []VoteRecord{},
+					Bluffs:      []string{},
+				}
+				if msg.Script != nil && len(msg.Script.Roles) > 0 {
+					sh.Script = *msg.Script
+				}
+				r.State.Shadow = sh
+				r.syncShadowPlayersLocked()
+				if r.State.Phase == "night" {
+					r.snapshotShadowNightMasksLocked()
+				}
+				dirty = true
+			}
+		} else {
+			if !r.State.HearthShadowMode && r.State.Shadow == nil {
+				return false, true
+			}
+			// Guard: do not disable while a Shadow nomination is actively running.
+			if r.State.Nomination != nil && r.State.Nomination.Active && r.State.Nomination.GameSlot == "shadow" {
+				return false, true
+			}
+			r.clearShadowStateLocked(false)
+			r.State.HearthShadowMode = false
+			dirty = true
+		}
+
 	case "set_phase":
 		if c.IsStoryteller && (msg.Phase == "day" || msg.Phase == "night") {
+			if r.State.Phase == msg.Phase {
+				return false, true
+			}
 			if r.State.Phase != "night" && msg.Phase == "night" {
+				r.State.DayNumber++
 				r.snapshotNightMasksLocked()
 				r.State.OpenGraveReveal = nil
+				r.State.OnTheBlock = nil
+				if r.State.HearthShadowMode && r.State.Shadow != nil {
+					r.State.Shadow.DayNumber++
+					r.snapshotShadowNightMasksLocked()
+					r.State.Shadow.OpenGraveReveal = nil
+					r.State.Shadow.OnTheBlock = nil
+				}
 				// Close daytime whisper/side rooms and clear stale daytime invites/requests.
 				r.State.VoiceInvites = nil
 				r.State.VoiceJoinRequests = nil
@@ -27,22 +75,70 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if len(r.State.VoicePresence) > 0 {
 					for uid, rid := range r.State.VoicePresence {
 						if rid != "" && rid != "town-square" {
+							if rid == "sanctum" && (r.isStorytellerIDLocked(uid) || r.State.SpectatorCanSeeGrim(uid)) {
+								continue
+							}
 							r.State.VoicePresence[uid] = "town-square"
 						}
 					}
 				}
 			} else if r.State.Phase == "night" && msg.Phase == "day" {
-				r.State.DayNumber++
 				r.State.NightMasks = nil
+				r.State.OnTheBlock = nil
+				if r.State.Shadow != nil {
+					r.State.Shadow.NightMasks = nil
+					r.State.Shadow.OnTheBlock = nil
+				}
 				r.State.WhisperCurfewActive = false
 			}
 			r.State.Phase = msg.Phase
 			dirty = true
 		}
 
+	case "set_day_number":
+		if c.IsStoryteller && msg.DayNumber != nil {
+			n := *msg.DayNumber
+			if n < 0 {
+				n = 0
+			}
+			if n > 99 {
+				n = 99
+			}
+			if isShadow {
+				r.State.Shadow.DayNumber = n
+			} else {
+				r.State.DayNumber = n
+			}
+			dirty = true
+		}
+
 	case "set_script":
 		if c.IsStoryteller && msg.Script != nil && len(msg.Script.Roles) > 0 {
+			if isShadow {
+				r.State.Shadow.Script = *msg.Script
+				r.State.Shadow.EditedBaseRoles = nil
+				r.State.Shadow.CustomRoleIDs = nil
+				if len(r.State.Shadow.ActiveMyths) > 0 {
+					validMyths := make(map[string]bool)
+					for _, role := range r.State.Shadow.Script.Roles {
+						if role.Team == "myth" {
+							validMyths[role.ID] = true
+						}
+					}
+					next := make([]string, 0, len(r.State.Shadow.ActiveMyths))
+					for _, id := range r.State.Shadow.ActiveMyths {
+						if validMyths[id] {
+							next = append(next, id)
+						}
+					}
+					r.State.Shadow.ActiveMyths = next
+				}
+				dirty = true
+				break
+			}
 			r.State.Script = *msg.Script
+			r.State.EditedBaseRoles = nil
+			r.State.CustomRoleIDs = nil
 			// Prune script-specific active myths no longer present in the new script,
 			// while preserving room-level platform/custom table modifiers.
 			if len(r.State.ActiveMyths) > 0 {
@@ -68,9 +164,196 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			dirty = true
 		}
 
+	case "upsert_game_role":
+		if c.IsStoryteller && msg.Role != nil {
+			clean, err := scripts.SanitizeRole(*msg.Role)
+			if err != nil {
+				break
+			}
+			var targetScript *scripts.Script
+			var editedMap *map[string]scripts.Role
+			var customIDs *[]string
+			if isShadow {
+				targetScript = &r.State.Shadow.Script
+				editedMap = &r.State.Shadow.EditedBaseRoles
+				customIDs = &r.State.Shadow.CustomRoleIDs
+			} else {
+				targetScript = &r.State.Script
+				editedMap = &r.State.EditedBaseRoles
+				customIDs = &r.State.CustomRoleIDs
+			}
+
+			isCustom := false
+			for _, id := range *customIDs {
+				if id == clean.ID {
+					isCustom = true
+					break
+				}
+			}
+
+			foundIdx := -1
+			for i, existing := range targetScript.Roles {
+				if existing.ID == clean.ID {
+					foundIdx = i
+					break
+				}
+			}
+
+			if foundIdx >= 0 {
+				if !isCustom {
+					if *editedMap == nil {
+						*editedMap = make(map[string]scripts.Role)
+					}
+					if _, alreadySnapshotted := (*editedMap)[clean.ID]; !alreadySnapshotted {
+						(*editedMap)[clean.ID] = targetScript.Roles[foundIdx]
+					}
+				}
+				targetScript.Roles[foundIdx] = clean
+			} else {
+				targetScript.Roles = append(targetScript.Roles, clean)
+				if !isCustom {
+					*customIDs = append(*customIDs, clean.ID)
+				}
+			}
+			dirty = true
+		}
+
+	case "revert_game_role":
+		if c.IsStoryteller && strings.TrimSpace(msg.RoleID) != "" {
+			var targetScript *scripts.Script
+			var editedMap *map[string]scripts.Role
+			var customIDs *[]string
+			if isShadow {
+				targetScript = &r.State.Shadow.Script
+				editedMap = &r.State.Shadow.EditedBaseRoles
+				customIDs = &r.State.Shadow.CustomRoleIDs
+			} else {
+				targetScript = &r.State.Script
+				editedMap = &r.State.EditedBaseRoles
+				customIDs = &r.State.CustomRoleIDs
+			}
+
+			if msg.RoleID == "__all__" {
+				// Restore all edited base roles
+				for id, orig := range *editedMap {
+					for i, existing := range targetScript.Roles {
+						if existing.ID == id {
+							targetScript.Roles[i] = orig
+							break
+						}
+					}
+				}
+				// Remove all custom roles added to this game
+				if len(*customIDs) > 0 {
+					removeSet := make(map[string]bool, len(*customIDs))
+					for _, id := range *customIDs {
+						removeSet[id] = true
+					}
+					kept := make([]scripts.Role, 0, len(targetScript.Roles))
+					for _, role := range targetScript.Roles {
+						if !removeSet[role.ID] {
+							kept = append(kept, role)
+						}
+					}
+					targetScript.Roles = kept
+					r.clearRemovedRoleRefsLocked(isShadow, removeSet)
+				}
+				*editedMap = nil
+				*customIDs = nil
+				dirty = true
+			} else if orig, ok := (*editedMap)[msg.RoleID]; ok {
+				for i, existing := range targetScript.Roles {
+					if existing.ID == msg.RoleID {
+						targetScript.Roles[i] = orig
+						break
+					}
+				}
+				delete(*editedMap, msg.RoleID)
+				if len(*editedMap) == 0 {
+					*editedMap = nil
+				}
+				dirty = true
+			}
+		}
+
+	case "delete_game_role":
+		if c.IsStoryteller && strings.TrimSpace(msg.RoleID) != "" {
+			var targetScript *scripts.Script
+			var customIDs *[]string
+			if isShadow {
+				targetScript = &r.State.Shadow.Script
+				customIDs = &r.State.Shadow.CustomRoleIDs
+			} else {
+				targetScript = &r.State.Script
+				customIDs = &r.State.CustomRoleIDs
+			}
+
+			isCustom := false
+			nextCustomIDs := make([]string, 0, len(*customIDs))
+			for _, id := range *customIDs {
+				if id == msg.RoleID {
+					isCustom = true
+				} else {
+					nextCustomIDs = append(nextCustomIDs, id)
+				}
+			}
+			if !isCustom {
+				break
+			}
+			*customIDs = nextCustomIDs
+			if len(*customIDs) == 0 {
+				*customIDs = nil
+			}
+			kept := make([]scripts.Role, 0, len(targetScript.Roles))
+			for _, role := range targetScript.Roles {
+				if role.ID != msg.RoleID {
+					kept = append(kept, role)
+				}
+			}
+			targetScript.Roles = kept
+			r.clearRemovedRoleRefsLocked(isShadow, map[string]bool{msg.RoleID: true})
+			dirty = true
+		}
+
 	case "assign_role":
 		if c.IsStoryteller {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if msg.Role != nil && strings.EqualFold(strings.TrimSpace(msg.Role.Team), "wanderer") {
+						r.ensureShadowCustomWandererLocked(msg.Role)
+					}
+					ps.RoleID = msg.RoleID
+					if role, ok := r.findShadowAnyRoleLocked(msg.RoleID); ok && role.Team == "wanderer" {
+						ps.RoleRevealed = true
+						ps.PerceivedRoleID = ""
+						align := strings.ToLower(strings.TrimSpace(msg.Alignment))
+						if align == "good" || align == "evil" {
+							ps.Alignment = align
+						} else if ps.Alignment != "good" && ps.Alignment != "evil" {
+							ps.Alignment = "good"
+						}
+					} else {
+						align := strings.ToLower(strings.TrimSpace(msg.Alignment))
+						if align == "good" || align == "evil" {
+							ps.Alignment = align
+						} else {
+							ps.Alignment = ""
+						}
+						if rid := strings.TrimSpace(msg.PerceivedRoleID); rid != "" {
+							if _, ok := r.findShadowScriptRoleLocked(rid); ok {
+								ps.PerceivedRoleID = rid
+							}
+						} else if role, ok := r.findShadowScriptRoleLocked(msg.RoleID); ok && len(scripts.EffectiveDisguiseTeams(role)) > 0 {
+							used := r.shadowInPlayRoleSetLocked(p.ID)
+							ps.PerceivedRoleID = r.pickShadowPerceivedRoleLocked(role, used)
+						} else {
+							ps.PerceivedRoleID = ""
+						}
+					}
+					dirty = true
+					break
+				}
 				if msg.Role != nil && strings.EqualFold(strings.TrimSpace(msg.Role.Team), "wanderer") {
 					r.ensureCustomWandererLocked(msg.Role)
 				}
@@ -85,7 +368,12 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 						p.Alignment = "good"
 					}
 				} else {
-					p.Alignment = ""
+					align := strings.ToLower(strings.TrimSpace(msg.Alignment))
+					if align == "good" || align == "evil" {
+						p.Alignment = align
+					} else {
+						p.Alignment = ""
+					}
 					if rid := strings.TrimSpace(msg.PerceivedRoleID); rid != "" && r.hasScriptRoleLocked(rid) {
 						p.PerceivedRoleID = rid
 					} else if role, ok := r.findScriptRoleLocked(msg.RoleID); ok && len(scripts.EffectiveDisguiseTeams(role)) > 0 {
@@ -104,7 +392,12 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			if p := r.findPlayer(msg.TargetID); p != nil {
 				align := strings.ToLower(strings.TrimSpace(msg.Alignment))
 				if align == "good" || align == "evil" || align == "" {
-					p.Alignment = align
+					if isShadow {
+						ps := r.ensureShadowPlayerLocked(p.ID)
+						ps.Alignment = align
+					} else {
+						p.Alignment = align
+					}
 					dirty = true
 				}
 			}
@@ -112,10 +405,10 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 
 	case "seat_spectator_as_wanderer":
 		if c.IsStoryteller && msg.TargetID != "" && strings.TrimSpace(msg.RoleID) != "" {
-			if len(r.State.Players) >= MaxPlayers+5 {
+			if len(r.State.Players) >= MaxTotalSeats {
 				return false, true
 			}
-			if r.State.EffectiveVisibility().BlockSpoiledSeatClaim && r.State.SpectatorHasSeenGrim(msg.TargetID) {
+			if r.State.IsSpoiledSeatClaimBlocked(msg.TargetID) {
 				return false, true
 			}
 			var spec *Spectator
@@ -166,6 +459,22 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			}
 			r.removeFromPlayersOrSpectatorsLocked(spec.ID)
 			r.State.Players = append(r.State.Players, newPlayer)
+			if r.State.HearthShadowMode && r.State.Shadow != nil {
+				ps := r.ensureShadowPlayerLocked(newPlayer.ID)
+				if strings.EqualFold(strings.TrimSpace(msg.GameSlot), "both") || isShadow {
+					if msg.Role != nil {
+						r.ensureShadowCustomWandererLocked(msg.Role)
+					}
+					ps.RoleID = roleID
+					ps.RoleRevealed = true
+					ps.Alignment = align
+					if isShadow {
+						newPlayer.RoleID = ""
+						newPlayer.RoleRevealed = false
+						newPlayer.Alignment = ""
+					}
+				}
+			}
 			dirty = true
 		}
 
@@ -173,6 +482,27 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if c.IsStoryteller {
 			if p := r.findPlayer(msg.TargetID); p != nil {
 				rid := strings.TrimSpace(msg.PerceivedRoleID)
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if rid == "" {
+						ps.PerceivedRoleID = ""
+						dirty = true
+					} else if rid == "__random__" {
+						if role, ok := r.findShadowScriptRoleLocked(ps.RoleID); ok {
+							used := r.shadowInPlayRoleSetLocked(p.ID)
+							picked := r.pickShadowPerceivedRoleLocked(role, used)
+							if picked == "" {
+								picked = r.pickShadowRandomRoleFromTeamsLocked([]string{"citizen"}, ps.RoleID, used)
+							}
+							ps.PerceivedRoleID = picked
+							dirty = true
+						}
+					} else if _, ok := r.findShadowScriptRoleLocked(rid); ok {
+						ps.PerceivedRoleID = rid
+						dirty = true
+					}
+					break
+				}
 				if rid == "" {
 					p.PerceivedRoleID = ""
 					dirty = true
@@ -194,9 +524,24 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 
 	case "deal_random_roles":
+		if isShadow {
+			if c.IsStoryteller && len(r.State.Players) > 0 && len(r.State.Shadow.Script.Roles) > 0 {
+				r.State.Shadow.GrimRevealed = false
+				r.State.Shadow.Winner = ""
+				r.dealRandomRolesShadowLocked()
+				if r.State.Phase == "night" {
+					r.snapshotShadowNightMasksLocked()
+				} else {
+					r.State.Shadow.NightMasks = nil
+				}
+				dirty = true
+			}
+			break
+		}
 		if c.IsStoryteller && len(r.State.Players) > 0 && len(r.State.Script.Roles) > 0 {
 			r.State.GrimRevealed = false
 			r.State.Winner = ""
+			r.State.OnTheBlock = nil
 			r.dealRandomRolesLocked()
 			if r.State.Phase == "night" {
 				r.snapshotNightMasksLocked()
@@ -207,9 +552,24 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 
 	case "deal_custom_bag":
+		if isShadow {
+			if c.IsStoryteller && len(r.State.Players) > 0 && len(r.State.Shadow.Script.Roles) > 0 {
+				r.State.Shadow.GrimRevealed = false
+				r.State.Shadow.Winner = ""
+				r.dealCustomBagShadowLocked(msg.Assignments, msg.RoleIDs, msg.Bluffs, msg.PerceivedRoles)
+				if r.State.Phase == "night" {
+					r.snapshotShadowNightMasksLocked()
+				} else {
+					r.State.Shadow.NightMasks = nil
+				}
+				dirty = true
+			}
+			break
+		}
 		if c.IsStoryteller && len(r.State.Players) > 0 && len(r.State.Script.Roles) > 0 {
 			r.State.GrimRevealed = false
 			r.State.Winner = ""
+			r.State.OnTheBlock = nil
 			r.dealCustomBagLocked(msg.Assignments, msg.RoleIDs, msg.Bluffs, msg.PerceivedRoles)
 			if r.State.Phase == "night" {
 				r.snapshotNightMasksLocked()
@@ -222,6 +582,74 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "declare_winner":
 		if c.IsStoryteller {
 			w := strings.ToLower(strings.TrimSpace(msg.Winner))
+			if isShadow {
+				if w == "" {
+					if r.State.Shadow.Winner != "" {
+						r.State.Shadow.Winner = ""
+						dirty = true
+					}
+				} else if w == "good" || w == "evil" {
+					alreadyDeclared := r.State.Shadow.Winner != ""
+					r.State.Shadow.Winner = w
+					if msg.Reveal {
+						r.State.Shadow.GrimRevealed = true
+						for _, p := range r.State.Players {
+							ps := r.ensureShadowPlayerLocked(p.ID)
+							ps.RoleRevealed = true
+						}
+					}
+					if !alreadyDeclared && r.onRecordResult != nil {
+						roleByID := make(map[string]scripts.Role, len(r.State.Shadow.Script.Roles))
+						for _, role := range r.State.Shadow.Script.Roles {
+							roleByID[role.ID] = role
+						}
+						for _, role := range r.State.Shadow.CustomWanderers {
+							roleByID[role.ID] = role
+						}
+						records := make([]GameStatRecord, 0, len(r.State.Players))
+						for _, p := range r.State.Players {
+							ps := r.ensureShadowPlayerLocked(p.ID)
+							if p.IsEmpty || ps.RoleID == "" {
+								continue
+							}
+							if _, err := uuid.Parse(p.ID); err != nil {
+								continue
+							}
+							role, ok := roleByID[ps.RoleID]
+							if !ok {
+								continue
+							}
+							align, validAlign := alignmentForTeam(role.Team)
+							if ps.Alignment == "good" || ps.Alignment == "evil" {
+								align = ps.Alignment
+								validAlign = true
+							}
+							if !validAlign {
+								continue
+							}
+							records = append(records, GameStatRecord{
+								UserID:     p.ID,
+								GameCode:   r.State.Code,
+								ScriptName: r.State.Shadow.Script.Name,
+								RoleID:     role.ID,
+								RoleName:   role.Name,
+								Team:       role.Team,
+								Alignment:  align,
+								Won:        align == w,
+							})
+						}
+						if len(records) > 0 {
+							fn := r.onRecordResult
+							go fn(records)
+						}
+					}
+					if !r.State.IsSeatApprovalRequired() {
+						r.State.SeatMoveRequests = nil
+					}
+					dirty = true
+				}
+				break
+			}
 			if w == "" {
 				if r.State.Winner != "" {
 					r.State.Winner = ""
@@ -230,6 +658,9 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			} else if w == "good" || w == "evil" {
 				alreadyDeclared := r.State.Winner != ""
 				r.State.Winner = w
+				if !r.State.IsSeatApprovalRequired() {
+					r.State.SeatMoveRequests = nil
+				}
 				if msg.Reveal {
 					r.State.GrimRevealed = true
 					for _, p := range r.State.Players {
@@ -287,25 +718,56 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 
 	case "set_grim_revealed":
 		if c.IsStoryteller {
-			r.State.GrimRevealed = msg.Reveal
-			for _, p := range r.State.Players {
-				p.RoleRevealed = msg.Reveal
+			if isShadow {
+				r.State.Shadow.GrimRevealed = msg.Reveal
+				for _, p := range r.State.Players {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					ps.RoleRevealed = msg.Reveal
+				}
+			} else {
+				r.State.GrimRevealed = msg.Reveal
+				for _, p := range r.State.Players {
+					p.RoleRevealed = msg.Reveal
+				}
 			}
 			dirty = true
 		}
 
 	case "clear_grimoire":
 		if c.IsStoryteller {
+			scope := strings.ToLower(strings.TrimSpace(msg.ClearScope))
+			if scope == "" {
+				scope = strings.ToLower(strings.TrimSpace(msg.GameSlot))
+			}
+			if r.State.HearthShadowMode && r.State.Shadow != nil && scope == "shadow" {
+				r.clearShadowStateLocked(true)
+				dirty = true
+				break
+			}
+			if r.State.HearthShadowMode && r.State.Shadow != nil && scope == "hearth" {
+				r.clearHearthOnlyLocked()
+				dirty = true
+				break
+			}
 			r.stopVoteTimerLocked()
 			r.State.Phase = "day"
-			r.State.DayNumber = 1
+			r.State.DayNumber = 0
 			r.State.GrimRevealed = false
 			r.State.Winner = ""
+			r.State.OnTheBlock = nil
 			r.State.Nomination = nil
 			r.State.VoteHistory = []VoteRecord{}
 			r.State.Bluffs = []string{}
+			r.State.Whispers = nil
+			r.State.WhisperPulses = nil
+			r.State.SpectatorChat = nil
+			r.State.RoomChat = nil
 			r.State.Notices = nil
+			r.State.NightCompletedSteps = nil
 			r.State.StorytellerPings = nil
+			r.State.VoiceInvites = nil
+			r.State.VoiceJoinRequests = nil
+			r.State.SeatMoveRequests = nil
 			r.State.NightMasks = nil
 			r.State.ActiveMyths = nil
 			r.State.CustomMyths = nil
@@ -315,22 +777,36 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			r.State.OpenGraveReveal = nil
 			r.State.TownRecallAt = 0
 			r.State.CustomWanderers = nil
+			r.State.GrimResetCount++
 			for _, p := range r.State.Players {
 				p.RoleID = ""
 				p.PerceivedRoleID = ""
 				p.RoleRevealed = false
 				p.Alignment = ""
 				p.IsDead = false
+				p.DiedPhase = ""
+				p.DiedDay = 0
 				p.HasGhostVote = true
 				p.HandRaised = false
 				p.IsDeparted = false
 				p.IsSilentWitness = false
 				p.Reminders = []ReminderToken{}
 			}
-			for _, sp := range r.State.Spectators {
-				sp.GrimRequested = false
-				sp.GrimApproved = false
-				sp.GrimSeen = false
+			if r.State.HearthShadowMode && r.State.Shadow != nil {
+				r.clearShadowStateLocked(true)
+			}
+			if len(r.State.Spectators) > 0 {
+				keptSpecs := make([]*Spectator, 0, len(r.State.Spectators))
+				for _, sp := range r.State.Spectators {
+					if !sp.Connected {
+						continue
+					}
+					sp.GrimRequested = false
+					sp.GrimApproved = false
+					sp.GrimSeen = false
+					keptSpecs = append(keptSpecs, sp)
+				}
+				r.State.Spectators = keptSpecs
 			}
 			dirty = true
 		}
@@ -338,9 +814,17 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "toggle_reveal_seat":
 		if c.IsStoryteller && msg.TargetID != "" {
 			if p := r.findPlayer(msg.TargetID); p != nil {
-				p.RoleRevealed = !p.RoleRevealed
-				if !p.RoleRevealed {
-					r.State.GrimRevealed = false
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					ps.RoleRevealed = !ps.RoleRevealed
+					if !ps.RoleRevealed {
+						r.State.Shadow.GrimRevealed = false
+					}
+				} else {
+					p.RoleRevealed = !p.RoleRevealed
+					if !p.RoleRevealed {
+						r.State.GrimRevealed = false
+					}
 				}
 				dirty = true
 			}
@@ -349,17 +833,60 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "toggle_dead":
 		if c.IsStoryteller {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if r.State.Phase == "night" {
+						r.ensureShadowNightMaskForLocked(p.ID)
+					}
+					ps.IsDead = !ps.IsDead
+					if ps.IsDead {
+						ps.HasGhostVote = true
+						if r.State.Phase == "night" {
+							ps.DiedPhase = "night"
+						} else {
+							ps.DiedPhase = "day"
+						}
+						ps.DiedDay = r.State.Shadow.DayNumber
+						r.clearBlockIfPlayerRemovedLocked(p.ID, "shadow")
+						if r.State.Phase == "day" && r.hasActiveMythLocked("grim_open_grave") && ps.RoleID != "" {
+							ps.RoleRevealed = true
+							r.State.Shadow.OpenGraveReveal = &OpenGraveReveal{
+								ID:         uuid.NewString(),
+								GameSlot:   "shadow",
+								PlayerID:   p.ID,
+								PlayerName: p.Name,
+								RoleID:     ps.RoleID,
+								DayNumber:  r.State.Shadow.DayNumber,
+								Timestamp:  time.Now().UnixMilli(),
+							}
+						}
+					} else {
+						ps.DiedPhase = ""
+						ps.DiedDay = 0
+					}
+					r.recomputeActiveNominationThresholdLocked("shadow")
+					dirty = true
+					break
+				}
 				if r.State.Phase == "night" {
 					r.ensureNightMaskForLocked(p)
 				}
 				p.IsDead = !p.IsDead
 				if p.IsDead {
 					p.HasGhostVote = true
+					if r.State.Phase == "night" {
+						p.DiedPhase = "night"
+					} else {
+						p.DiedPhase = "day"
+					}
+					p.DiedDay = r.State.DayNumber
+					r.clearBlockIfPlayerRemovedLocked(p.ID, "hearth")
 					// Open Grave: publicly reveal an executed player's role token during the day.
 					if r.State.Phase == "day" && r.hasActiveMythLocked("grim_open_grave") && p.RoleID != "" {
 						p.RoleRevealed = true
 						r.State.OpenGraveReveal = &OpenGraveReveal{
 							ID:         uuid.NewString(),
+							GameSlot:   "hearth",
 							PlayerID:   p.ID,
 							PlayerName: p.Name,
 							RoleID:     p.RoleID,
@@ -367,7 +894,11 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 							Timestamp:  time.Now().UnixMilli(),
 						}
 					}
+				} else {
+					p.DiedPhase = ""
+					p.DiedDay = 0
 				}
+				r.recomputeActiveNominationThresholdLocked("hearth")
 				dirty = true
 			}
 		}
@@ -375,6 +906,15 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "toggle_ghost_vote":
 		if c.IsStoryteller {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if r.State.Phase == "night" {
+						r.ensureShadowNightMaskForLocked(p.ID)
+					}
+					ps.HasGhostVote = !ps.HasGhostVote
+					dirty = true
+					break
+				}
 				if r.State.Phase == "night" {
 					r.ensureNightMaskForLocked(p)
 				}
@@ -397,20 +937,82 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if color == "" {
 					color = "#c49852"
 				}
-				p.Reminders = append(p.Reminders, ReminderToken{
-					ID:      uuid.NewString(),
-					Label:   label,
-					Color:   color,
-					IconKey: strings.TrimSpace(msg.IconKey),
-					RoleID:  strings.TrimSpace(msg.RoleID),
-				})
+				tok := ReminderToken{
+					ID:       uuid.NewString(),
+					Label:    label,
+					Color:    color,
+					IconKey:  strings.TrimSpace(msg.IconKey),
+					RoleID:   strings.TrimSpace(msg.RoleID),
+					IsCustom: msg.IsCustom,
+				}
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					ps.Reminders = append(ps.Reminders, tok)
+				} else {
+					p.Reminders = append(p.Reminders, tok)
+				}
 				dirty = true
+			}
+		}
+
+	case "edit_reminder":
+		if c.IsStoryteller && msg.TargetID != "" && msg.ReminderID != "" {
+			label := strings.TrimSpace(msg.Label)
+			if label == "" {
+				return false, true
+			}
+			if len(label) > 48 {
+				label = label[:48]
+			}
+			if p := r.findPlayer(msg.TargetID); p != nil {
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					for i := range ps.Reminders {
+						if ps.Reminders[i].ID == msg.ReminderID {
+							ps.Reminders[i].Label = label
+							if col := strings.TrimSpace(msg.Color); col != "" {
+								ps.Reminders[i].Color = col
+							}
+							if ik := strings.TrimSpace(msg.IconKey); ik != "" {
+								ps.Reminders[i].IconKey = ik
+							}
+							dirty = true
+							break
+						}
+					}
+					break
+				}
+				for i := range p.Reminders {
+					if p.Reminders[i].ID == msg.ReminderID {
+						p.Reminders[i].Label = label
+						if col := strings.TrimSpace(msg.Color); col != "" {
+							p.Reminders[i].Color = col
+						}
+						if ik := strings.TrimSpace(msg.IconKey); ik != "" {
+							p.Reminders[i].IconKey = ik
+						}
+						dirty = true
+						break
+					}
+				}
 			}
 		}
 
 	case "remove_reminder":
 		if c.IsStoryteller {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if isShadow {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					next := make([]ReminderToken, 0, len(ps.Reminders))
+					for _, rem := range ps.Reminders {
+						if rem.ID != msg.ReminderID {
+							next = append(next, rem)
+						}
+					}
+					ps.Reminders = next
+					dirty = true
+					break
+				}
 				next := make([]ReminderToken, 0, len(p.Reminders))
 				for _, rem := range p.Reminders {
 					if rem.ID != msg.ReminderID {
@@ -424,8 +1026,9 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 
 	case "update_bluffs":
 		if c.IsStoryteller {
-			validRoles := make(map[string]bool, len(r.State.Script.Roles))
-			for _, role := range r.State.Script.Roles {
+			scriptRoles := r.scriptForSlotLocked(msg.GameSlot).Roles
+			validRoles := make(map[string]bool, len(scriptRoles))
+			for _, role := range scriptRoles {
 				validRoles[role.ID] = true
 			}
 			seen := make(map[string]bool, len(msg.Bluffs))
@@ -438,7 +1041,11 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				seen[trimmed] = true
 				cleanBluffs = append(cleanBluffs, trimmed)
 			}
-			r.State.Bluffs = cleanBluffs
+			if isShadow {
+				r.State.Shadow.Bluffs = cleanBluffs
+			} else {
+				r.State.Bluffs = cleanBluffs
+			}
 
 			if len(msg.TargetIDs) > 0 && len(cleanBluffs) > 0 {
 				title := strings.TrimSpace(msg.Title)
@@ -455,6 +1062,8 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				if len(body) > 600 {
 					body = body[:600]
 				}
+				slot := r.normalizeSlotLocked(msg.GameSlot)
+				nightNum := r.dayNumberForSlotLocked(slot)
 				sentTo := make(map[string]bool, len(msg.TargetIDs))
 				now := time.Now().UnixMilli()
 				for _, tid := range msg.TargetIDs {
@@ -468,9 +1077,10 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 					sentTo[tid] = true
 					r.State.Notices = append(r.State.Notices, PlayerNotice{
 						ID:         uuid.NewString(),
+						GameSlot:   slot,
 						TargetID:   target.ID,
 						TargetName: target.Name,
-						Night:      r.State.DayNumber,
+						Night:      nightNum,
 						Kind:       "info",
 						Title:      title,
 						Message:    body,
@@ -628,10 +1238,83 @@ func strangerSetupDelta(role scripts.Role, currentStrangers int) int {
 	return 0
 }
 
+func defaultPlatformWanderers() []scripts.Role {
+	return []scripts.Role{
+		{
+			ID:                 "grim_wanderer_lantern_bearer",
+			Name:               "Lantern-Bearer",
+			Team:               "wanderer",
+			Ability:            "Each night, choose a player: you learn whether they woke tonight to use an ability.",
+			FirstNight:         55,
+			FirstNightReminder: "Wake the Lantern-Bearer. They point to a player; tell them if that player woke tonight.",
+			OtherNight:         65,
+			OtherNightReminder: "Wake the Lantern-Bearer. They point to a player; tell them if that player woke tonight.",
+			Reminders:          []string{"Watched"},
+			IconKey:            "lantern",
+		},
+		{
+			ID:        "grim_wanderer_bellringer",
+			Name:      "Bellringer",
+			Team:      "wanderer",
+			Ability:   "Once per day before votes are tallied, publicly choose a player: their vote on the next nomination counts twice, or counts as zero (you secretly tell the Storyteller which).",
+			Reminders: []string{"Double Vote", "Zero Vote"},
+			IconKey:   "bell",
+		},
+		{
+			ID:        "grim_wanderer_wayfarer",
+			Name:      "Wayfarer",
+			Team:      "wanderer",
+			Ability:   "Each day, publicly choose one neighbor to travel alongside: tonight, the first time either of you would die in the night, you may be spared (once per game).",
+			Reminders: []string{"Companion", "Spared"},
+			IconKey:   "compass",
+		},
+		{
+			ID:                 "grim_wanderer_chronicle_keeper",
+			Name:               "Chronicle-Keeper",
+			Team:               "wanderer",
+			Ability:            "Each night, choose two dead players: you learn whether they share an alignment.",
+			OtherNight:         68,
+			OtherNightReminder: "Wake the Chronicle-Keeper. They point to two dead players; tell them if both share an alignment.",
+			Reminders:          []string{"Recorded"},
+			IconKey:            "book",
+		},
+		{
+			ID:        "grim_wanderer_peddler",
+			Name:      "Peddler",
+			Team:      "wanderer",
+			Ability:   "Once per game during the day, publicly grant one dead player a fresh ghost vote token, or remove an unused ghost vote token from a dead player.",
+			Reminders: []string{"Bartered"},
+			IconKey:   "scales",
+		},
+		{
+			ID:        "grim_wanderer_herald",
+			Name:      "Herald",
+			Team:      "wanderer",
+			Ability:   "Once per day, you may publicly grant one player an extra nomination today, or call for an immediate vote on the current nomination.",
+			Reminders: []string{"Extra Nom"},
+			IconKey:   "scroll",
+		},
+	}
+}
+
+func randomWandererAlignment() string {
+	// Standard ~2/3 Good, 1/3 Evil distribution for randomly dealt Wanderers.
+	if rand.Intn(3) == 0 {
+		return "evil"
+	}
+	return "good"
+}
+
 func (r *Room) dealRandomRolesLocked() {
 	players := r.State.Players
 	n := len(players)
-	var citizens, strangers, accomplices, fiends []scripts.Role
+	wandererCount := 0
+	coreCount := n
+	if n > MaxPlayers {
+		wandererCount = n - MaxPlayers
+		coreCount = MaxPlayers
+	}
+	var citizens, strangers, accomplices, fiends, scriptWanderers []scripts.Role
 	for _, role := range r.State.Script.Roles {
 		switch role.Team {
 		case "citizen":
@@ -642,6 +1325,8 @@ func (r *Room) dealRandomRolesLocked() {
 			accomplices = append(accomplices, role)
 		case "fiend":
 			fiends = append(fiends, role)
+		case "wanderer":
+			scriptWanderers = append(scriptWanderers, role)
 		}
 	}
 	shuffle := func(list []scripts.Role) {
@@ -651,45 +1336,46 @@ func (r *Room) dealRandomRolesLocked() {
 	shuffle(strangers)
 	shuffle(accomplices)
 	shuffle(fiends)
+	shuffle(scriptWanderers)
 
-	// Standard player distribution counts (prefer ParlorSpec v0.3 rules.distributions if defined).
+	// Standard player distribution counts for the core seats (up to 15; prefer ParlorSpec v0.3 rules.distributions if defined).
 	fiendCount := 1
 	accompliceCount := 1
 	strangerCount := 0
-	if distRow, ok := r.State.Script.Distributions[fmt.Sprintf("%d", n)]; ok && len(distRow) > 0 {
+	if distRow, ok := r.State.Script.Distributions[fmt.Sprintf("%d", coreCount)]; ok && len(distRow) > 0 {
 		fiendCount = distRow["fiend"]
 		accompliceCount = distRow["accomplice"]
 		strangerCount = distRow["stranger"]
 	} else {
 		switch {
-		case n >= 15:
+		case coreCount >= 15:
 			accompliceCount = 3
 			strangerCount = 2
-		case n == 14:
+		case coreCount == 14:
 			accompliceCount = 3
 			strangerCount = 1
-		case n == 13:
+		case coreCount == 13:
 			accompliceCount = 3
 			strangerCount = 0
-		case n == 12:
+		case coreCount == 12:
 			accompliceCount = 2
 			strangerCount = 2
-		case n == 11:
+		case coreCount == 11:
 			accompliceCount = 2
 			strangerCount = 1
-		case n == 10:
+		case coreCount == 10:
 			accompliceCount = 2
 			strangerCount = 0
-		case n == 9:
+		case coreCount == 9:
 			accompliceCount = 1
 			strangerCount = 2
-		case n == 8:
+		case coreCount == 8:
 			accompliceCount = 1
 			strangerCount = 1
-		case n == 7:
+		case coreCount == 7:
 			accompliceCount = 1
 			strangerCount = 0
-		case n == 6:
+		case coreCount == 6:
 			accompliceCount = 1
 			strangerCount = 1
 		default:
@@ -718,7 +1404,7 @@ func (r *Room) dealRandomRolesLocked() {
 	for _, role := range pickedAccomplices {
 		strangerCount += strangerSetupDelta(role, strangerCount)
 	}
-	maxGoodSlots := n - len(pickedFiends) - len(pickedAccomplices)
+	maxGoodSlots := coreCount - len(pickedFiends) - len(pickedAccomplices)
 	if maxGoodSlots < 0 {
 		maxGoodSlots = 0
 	}
@@ -741,19 +1427,52 @@ func (r *Room) dealRandomRolesLocked() {
 	bag = append(bag, pickedAccomplices...)
 	bag = append(bag, pick(strangers, strangerCount)...)
 	bag = append(bag, pick(citizens, citizenCount)...)
-	// Top up if script had fewer roles in a team.
+	// Top up core slots if script had fewer roles in a team.
 	all := append(append([]scripts.Role{}, citizens...), strangers...)
-	for len(bag) < n && len(all) > 0 {
+	for len(bag) < coreCount && len(all) > 0 {
 		bag = append(bag, all[len(bag)%len(all)])
 	}
+
+	// Seats above 15 are dealt Wanderer roles (script Wanderers first, then built-in platform Wanderers).
+	if wandererCount > 0 {
+		wandererPool := make([]scripts.Role, 0, len(scriptWanderers)+6)
+		seenWanderer := make(map[string]bool)
+		for _, w := range scriptWanderers {
+			wandererPool = append(wandererPool, w)
+			seenWanderer[w.ID] = true
+		}
+		fallback := defaultPlatformWanderers()
+		shuffle(fallback)
+		for _, w := range fallback {
+			if !seenWanderer[w.ID] {
+				wandererPool = append(wandererPool, w)
+				seenWanderer[w.ID] = true
+			}
+		}
+		pickedWanderers := pick(wandererPool, wandererCount)
+		for _, w := range pickedWanderers {
+			wCopy := w
+			r.ensureCustomWandererLocked(&wCopy)
+			bag = append(bag, w)
+		}
+	}
+
 	rand.Shuffle(len(bag), func(i, j int) { bag[i], bag[j] = bag[j], bag[i] })
 
 	for i, p := range players {
 		if i < len(bag) {
 			p.RoleID = bag[i].ID
 			p.PerceivedRoleID = ""
-			p.RoleRevealed = false
+			if bag[i].Team == "wanderer" {
+				p.RoleRevealed = true
+				p.Alignment = randomWandererAlignment()
+			} else {
+				p.RoleRevealed = false
+				p.Alignment = ""
+			}
 			p.IsDead = false
+			p.DiedPhase = ""
+			p.DiedDay = 0
 			p.HasGhostVote = true
 			p.Reminders = []ReminderToken{}
 		}
@@ -869,6 +1588,8 @@ func (r *Room) dealCustomBagLocked(assignments map[string]string, poolRoleIDs []
 	for _, p := range r.State.Players {
 		p.RoleRevealed = false
 		p.IsDead = false
+		p.DiedPhase = ""
+		p.DiedDay = 0
 		p.HasGhostVote = true
 		p.Reminders = []ReminderToken{}
 		p.RoleID = ""
@@ -968,4 +1689,47 @@ func (r *Room) dealCustomBagLocked(assignments map[string]string, poolRoleIDs []
 		}
 	}
 	r.State.Bluffs = bluffs
+}
+
+func (r *Room) clearRemovedRoleRefsLocked(isShadow bool, removeSet map[string]bool) {
+	if len(removeSet) == 0 {
+		return
+	}
+	if isShadow && r.State.Shadow != nil {
+		for _, ps := range r.State.Shadow.Players {
+			if removeSet[ps.RoleID] {
+				ps.RoleID = ""
+			}
+			if removeSet[ps.PerceivedRoleID] {
+				ps.PerceivedRoleID = ""
+			}
+		}
+		if len(r.State.Shadow.Bluffs) > 0 {
+			nextBluffs := make([]string, 0, len(r.State.Shadow.Bluffs))
+			for _, id := range r.State.Shadow.Bluffs {
+				if !removeSet[id] {
+					nextBluffs = append(nextBluffs, id)
+				}
+			}
+			r.State.Shadow.Bluffs = nextBluffs
+		}
+		return
+	}
+	for _, p := range r.State.Players {
+		if removeSet[p.RoleID] {
+			p.RoleID = ""
+		}
+		if removeSet[p.PerceivedRoleID] {
+			p.PerceivedRoleID = ""
+		}
+	}
+	if len(r.State.Bluffs) > 0 {
+		nextBluffs := make([]string, 0, len(r.State.Bluffs))
+		for _, id := range r.State.Bluffs {
+			if !removeSet[id] {
+				nextBluffs = append(nextBluffs, id)
+			}
+		}
+		r.State.Bluffs = nextBluffs
+	}
 }

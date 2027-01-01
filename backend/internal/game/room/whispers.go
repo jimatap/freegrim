@@ -1,12 +1,23 @@
 package room
 
 import (
+	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func normalizeWhisperTrailStyle(raw string) string {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case "ember", "wax_note", "smoke_ribbon", "ink_raven", "brass_shimmer":
+		return strings.TrimSpace(strings.ToLower(raw))
+	default:
+		return "ember"
+	}
+}
 
 func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bool) {
 	dirty := false
@@ -51,11 +62,16 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		} else if body == "" && len(msg.RoleIDs) == 0 && len(msg.PlayerIDs) == 0 {
 			return false, true
 		}
+		slot := r.normalizeSlotLocked(msg.GameSlot)
 		r.State.Notices = append(r.State.Notices, PlayerNotice{
 			ID:          uuid.NewString(),
+			GameSlot:    slot,
 			TargetID:    target.ID,
 			TargetName:  target.Name,
-			Night:       r.State.DayNumber,
+			SentByID:    c.ID,
+			SentByName:  r.displayNameForLocked(c.ID, c.Name),
+			RoleID:      strings.TrimSpace(msg.RoleID),
+			Night:       r.dayNumberForSlotLocked(slot),
 			Kind:        kind,
 			Title:       title,
 			Message:     body,
@@ -86,11 +102,27 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			return false, true
 		}
 		notice := &r.State.Notices[idx]
-		if notice.Kind != "prompt" || notice.TargetID != c.ID || notice.Response != nil {
+		if notice.TargetID != c.ID || notice.Response != nil {
 			return false, true
 		}
 		resp := &PlayerNoticeResponse{
 			SubmittedAt: time.Now().UnixMilli(),
+		}
+		if notice.Kind == "info" || notice.Kind == "grimoire" {
+			ch := strings.TrimSpace(msg.Choice)
+			if ch == "" {
+				return false, true
+			}
+			if len(ch) > 400 {
+				ch = ch[:400]
+			}
+			resp.Choice = ch
+			notice.Response = resp
+			dirty = true
+			break
+		}
+		if notice.Kind != "prompt" {
+			return false, true
 		}
 		switch notice.PromptKind {
 		case "pick_players":
@@ -120,8 +152,9 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			if maxPick < 1 {
 				maxPick = 1
 			}
-			validRoles := make(map[string]bool, len(r.State.Script.Roles))
-			for _, rl := range r.State.Script.Roles {
+			scriptRoles := r.scriptForSlotLocked(notice.GameSlot).Roles
+			validRoles := make(map[string]bool, len(scriptRoles))
+			for _, rl := range scriptRoles {
 				validRoles[rl.ID] = true
 			}
 			seen := make(map[string]bool, len(msg.RoleIDs))
@@ -175,8 +208,24 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		if title == "" {
 			title = "Grimoire Reveal"
 		}
+		slot := r.normalizeSlotLocked(msg.GameSlot)
+		isShadow := r.isShadowSlotLocked(slot)
 		seats := make([]GrimRevealSeat, 0, len(r.State.Players))
 		for _, p := range r.State.Players {
+			if isShadow {
+				ps := r.ensureShadowPlayerLocked(p.ID)
+				rems := make([]ReminderToken, len(ps.Reminders))
+				copy(rems, ps.Reminders)
+				seats = append(seats, GrimRevealSeat{
+					Seat:         p.Seat,
+					PlayerName:   p.Name,
+					RoleID:       ps.RoleID,
+					IsDead:       ps.IsDead,
+					HasGhostVote: ps.HasGhostVote,
+					Reminders:    rems,
+				})
+				continue
+			}
 			rems := make([]ReminderToken, len(p.Reminders))
 			copy(rems, p.Reminders)
 			seats = append(seats, GrimRevealSeat{
@@ -190,9 +239,13 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		}
 		r.State.Notices = append(r.State.Notices, PlayerNotice{
 			ID:         uuid.NewString(),
+			GameSlot:   slot,
 			TargetID:   target.ID,
 			TargetName: target.Name,
-			Night:      r.State.DayNumber,
+			SentByID:   c.ID,
+			SentByName: r.displayNameForLocked(c.ID, c.Name),
+			RoleID:     strings.TrimSpace(msg.RoleID),
+			Night:      r.dayNumberForSlotLocked(slot),
 			Kind:       "grimoire",
 			Title:      title,
 			Message:    strings.TrimSpace(msg.Body),
@@ -204,8 +257,62 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		}
 		dirty = true
 
+	case "toggle_night_step_completed":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		roleID := strings.TrimSpace(msg.RoleID)
+		if roleID == "" {
+			return false, true
+		}
+		isShadow := r.isShadowSlotLocked(msg.GameSlot)
+		night := msg.Night
+		if night <= 0 {
+			night = r.dayNumberForSlotLocked(msg.GameSlot)
+		}
+		key := fmt.Sprintf("%d:%s", night, roleID)
+		if isShadow {
+			if r.State.Shadow.NightCompletedSteps == nil {
+				r.State.Shadow.NightCompletedSteps = make(map[string]string)
+			}
+			_, exists := r.State.Shadow.NightCompletedSteps[key]
+			wantDone := !exists
+			if msg.Completed != nil {
+				wantDone = *msg.Completed
+			}
+			if wantDone {
+				r.State.Shadow.NightCompletedSteps[key] = r.displayNameForLocked(c.ID, c.Name)
+				dirty = true
+			} else if exists {
+				delete(r.State.Shadow.NightCompletedSteps, key)
+				if len(r.State.Shadow.NightCompletedSteps) == 0 {
+					r.State.Shadow.NightCompletedSteps = nil
+				}
+				dirty = true
+			}
+			break
+		}
+		if r.State.NightCompletedSteps == nil {
+			r.State.NightCompletedSteps = make(map[string]string)
+		}
+		_, exists := r.State.NightCompletedSteps[key]
+		wantDone := !exists
+		if msg.Completed != nil {
+			wantDone = *msg.Completed
+		}
+		if wantDone {
+			r.State.NightCompletedSteps[key] = r.displayNameForLocked(c.ID, c.Name)
+			dirty = true
+		} else if exists {
+			delete(r.State.NightCompletedSteps, key)
+			if len(r.State.NightCompletedSteps) == 0 {
+				r.State.NightCompletedSteps = nil
+			}
+			dirty = true
+		}
+
 	case "send_spectator_chat":
-		if !c.IsStoryteller && !(c.IsSpectator && r.State.SpectatorCanSeeGrim(c.ID)) {
+		if !c.IsStoryteller && !c.IsSpectator {
 			return false, true
 		}
 		body := strings.TrimSpace(msg.Body)
@@ -215,13 +322,31 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		if len(body) > 500 {
 			body = body[:500]
 		}
+		channel := strings.ToLower(strings.TrimSpace(msg.Channel))
+		canUseSpoiled := c.IsStoryteller || (c.IsSpectator && r.State.SpectatorCanSeeSpoiledChat(c.ID))
+		if channel == "" {
+			if canUseSpoiled {
+				channel = "spoiled"
+			} else {
+				channel = "unspoiled"
+			}
+		}
+		if channel != "unspoiled" && channel != "spoiled" {
+			return false, true
+		}
+		if channel == "spoiled" && !canUseSpoiled {
+			return false, true
+		}
 		senderName := r.displayNameForLocked(c.ID, c.Name)
+		senderUnspoiled := c.IsSpectator && !r.State.SpectatorHasSeenGrim(c.ID)
 		r.State.SpectatorChat = append(r.State.SpectatorChat, SpectatorMessage{
-			ID:         uuid.NewString(),
-			SenderID:   c.ID,
-			SenderName: senderName,
-			Body:       body,
-			Timestamp:  time.Now().UnixMilli(),
+			ID:              uuid.NewString(),
+			SenderID:        c.ID,
+			SenderName:      senderName,
+			Body:            body,
+			Channel:         channel,
+			SenderUnspoiled: senderUnspoiled,
+			Timestamp:       time.Now().UnixMilli(),
 		})
 		if len(r.State.SpectatorChat) > 200 {
 			r.State.SpectatorChat = r.State.SpectatorChat[len(r.State.SpectatorChat)-200:]
@@ -239,6 +364,10 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		isPublic := msg.Public || (len(msg.TargetIDs) == 1 && strings.TrimSpace(msg.TargetIDs[0]) == "public")
 		senderName := r.displayNameForLocked(c.ID, c.Name)
 		if isPublic {
+			// Spectators may read public chat but cannot post in it.
+			if c.IsSpectator {
+				return false, true
+			}
 			r.State.Whispers = append(r.State.Whispers, WhisperMessage{
 				ID:           uuid.NewString(),
 				SenderID:     c.ID,
@@ -276,14 +405,74 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		if len(recipients) == 0 {
 			return false, true
 		}
-		// Players may privately message the Storyteller or their immediate left/right neighbor.
+
+		// Storyteller Broadcast thread ("storytellers" sentinel target):
+		// Players message all Storytellers in one shared thread ("st:<playerId>"),
+		// and any Storyteller can reply into that same thread.
+		hasStorytellersSentinel := false
+		nonSentinelRecipients := make([]string, 0, len(recipients))
+		for _, rid := range recipients {
+			if rid == "storytellers" {
+				hasStorytellersSentinel = true
+			} else {
+				nonSentinelRecipients = append(nonSentinelRecipients, rid)
+			}
+		}
+		if hasStorytellersSentinel {
+			stIDs := r.State.AllStorytellerIDs()
+			if len(stIDs) == 0 {
+				return false, true
+			}
+			nowMs := time.Now().UnixMilli()
+			if !c.IsStoryteller {
+				if len(nonSentinelRecipients) > 0 {
+					return false, true
+				}
+				r.State.Whispers = append(r.State.Whispers, WhisperMessage{
+					ID:           uuid.NewString(),
+					SenderID:     c.ID,
+					SenderName:   senderName,
+					RecipientIDs: stIDs,
+					ThreadKey:    "st:" + c.ID,
+					ThreadLabel:  senderName + " & Storytellers",
+					Body:         body,
+					Timestamp:    nowMs,
+				})
+			} else {
+				if len(nonSentinelRecipients) != 1 {
+					return false, true
+				}
+				playerTargetID := nonSentinelRecipients[0]
+				allRecips := []string{playerTargetID}
+				for _, sid := range stIDs {
+					if sid != c.ID && sid != playerTargetID {
+						allRecips = append(allRecips, sid)
+					}
+				}
+				r.State.Whispers = append(r.State.Whispers, WhisperMessage{
+					ID:           uuid.NewString(),
+					SenderID:     c.ID,
+					SenderName:   senderName,
+					RecipientIDs: allRecips,
+					ThreadKey:    "st:" + playerTargetID,
+					ThreadLabel:  r.displayNameForLocked(playerTargetID, "") + " & Storytellers",
+					Body:         body,
+					Timestamp:    nowMs,
+				})
+			}
+			if len(r.State.Whispers) > 200 {
+				r.State.Whispers = r.State.Whispers[len(r.State.Whispers)-200:]
+			}
+			dirty = true
+			break
+		}
+
+		// Players may privately message any Storyteller or their immediate left/right neighbor.
 		if !c.IsStoryteller {
 			if len(recipients) != 1 {
 				return false, true
 			}
-			isHostTarget := r.State.HostUserID != "" && recipients[0] == r.State.HostUserID
-			isCoHostTarget := r.State.CoHost != nil && r.State.CoHost.ID != "" && recipients[0] == r.State.CoHost.ID
-			isSTTarget := isHostTarget || isCoHostTarget
+			isSTTarget := r.isStorytellerIDLocked(recipients[0])
 			if !isSTTarget {
 				if r.State.WhisperCurfewActive {
 					return false, true
@@ -304,6 +493,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		for _, pid := range participants {
 			names = append(names, r.displayNameForLocked(pid, ""))
 		}
+		nowMs := time.Now().UnixMilli()
 		r.State.Whispers = append(r.State.Whispers, WhisperMessage{
 			ID:           uuid.NewString(),
 			SenderID:     c.ID,
@@ -312,15 +502,55 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			ThreadKey:    threadKey,
 			ThreadLabel:  strings.Join(names, ", "),
 			Body:         body,
-			Timestamp:    time.Now().UnixMilli(),
+			Timestamp:    nowMs,
 		})
 		if len(r.State.Whispers) > 200 {
 			r.State.Whispers = r.State.Whispers[len(r.State.Whispers)-200:]
 		}
+		// Emit a privacy-safe visual pulse when a seated player whispers a seated neighbor.
+		if !c.IsStoryteller && len(recipients) == 1 {
+			if senderSeat := r.findPlayer(c.ID); senderSeat != nil && !senderSeat.IsEmpty {
+				if targetSeat := r.findPlayer(recipients[0]); targetSeat != nil && !targetSeat.IsEmpty {
+					runeLen := float64(len([]rune(body)))
+					ratio := runeLen / 240.0
+					if ratio > 1.0 {
+						ratio = 1.0
+					}
+					scale := math.Round((0.80+ratio*1.05)*100) / 100
+					r.State.WhisperPulses = append(r.State.WhisperPulses, WhisperPulse{
+						ID:         uuid.NewString(),
+						FromSeatID: senderSeat.ID,
+						ToSeatID:   targetSeat.ID,
+						Scale:      scale,
+						Style:      normalizeWhisperTrailStyle(msg.WhisperTrailStyle),
+						Timestamp:  nowMs,
+					})
+					if len(r.State.WhisperPulses) > 16 {
+						r.State.WhisperPulses = r.State.WhisperPulses[len(r.State.WhisperPulses)-16:]
+					}
+				}
+			}
+		}
 		dirty = true
 
+	case "delete_whisper":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		targetID := strings.TrimSpace(msg.TargetID)
+		if targetID == "" {
+			return false, true
+		}
+		for i, w := range r.State.Whispers {
+			if w.ID == targetID && w.SenderID == c.ID {
+				r.State.Whispers = append(r.State.Whispers[:i], r.State.Whispers[i+1:]...)
+				dirty = true
+				break
+			}
+		}
+
 	case "ping_storyteller":
-		if c.IsStoryteller {
+		if c.IsStoryteller || c.IsSpectator {
 			return false, true
 		}
 		now := time.Now().UnixMilli()

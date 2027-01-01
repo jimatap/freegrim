@@ -28,6 +28,9 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		"wss:",
 		"https://storage.googleapis.com",
 		"https://cdn.jsdelivr.net",
+		"https://www.gstatic.com",
+		"https://tfhub.dev",
+		"https://www.kaggle.com",
 	}
 	seen := make(map[string]bool, len(connectSources)+4)
 	for _, s := range connectSources {
@@ -46,6 +49,20 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		} else if strings.HasPrefix(lk, "ws://") {
 			addConnect("http://" + strings.TrimPrefix(lk, "ws://"))
 		}
+		if u, err := url.Parse(lk); err == nil {
+			host := strings.ToLower(u.Hostname())
+			if host == "livekit.cloud" || strings.HasSuffix(host, ".livekit.cloud") {
+				for _, lkWild := range []string{
+					"https://*.livekit.cloud",
+					"wss://*.livekit.cloud",
+				} {
+					if !seen[lkWild] {
+						seen[lkWild] = true
+						connectSources = append(connectSources, lkWild)
+					}
+				}
+			}
+		}
 	}
 	if cf := strings.TrimSpace(cfg.ContactFormURL); cf != "" {
 		addConnect(cf)
@@ -56,6 +73,7 @@ func buildCSP(cfg SecurityHeadersConfig) string {
 		"'wasm-unsafe-eval'",
 		"blob:",
 		"https://cdn.jsdelivr.net",
+		"https://www.gstatic.com",
 	}
 	seenScript := make(map[string]bool, len(scriptSources)+2)
 	for _, s := range scriptSources {

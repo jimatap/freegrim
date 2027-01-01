@@ -227,8 +227,8 @@ func TestClearGrimoireResetsGameState(t *testing.T) {
 	stClient := &Client{ID: "host1", IsStoryteller: true}
 	room.HandleAction(stClient, []byte(`{"type":"clear_grimoire"}`))
 
-	if room.State.Phase != "day" || room.State.DayNumber != 1 {
-		t.Errorf("expected day 1, got %s %d", room.State.Phase, room.State.DayNumber)
+	if room.State.Phase != "day" || room.State.DayNumber != 0 {
+		t.Errorf("expected day 0, got %s %d", room.State.Phase, room.State.DayNumber)
 	}
 	if room.State.GrimRevealed || room.State.Winner != "" || room.State.Nomination != nil {
 		t.Errorf("expected reveal, winner, and nomination cleared")
@@ -266,17 +266,17 @@ func TestTableVisibilityControls(t *testing.T) {
 		},
 	}, nil)
 
-	// Defaults: all 5 options opted-in.
+	// Defaults: vote history hidden from players by default, other visibility options enabled.
 	def := room.State.EffectiveVisibility()
-	if !def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers {
-		t.Fatalf("expected all visibility defaults to be true, got %+v", def)
+	if def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers {
+		t.Fatalf("unexpected visibility defaults: %+v", def)
 	}
 
 	// Non-Storyteller cannot change visibility.
 	p1 := &Client{ID: "p1", Name: "Alice"}
 	st := &Client{ID: "host1", Name: "Storyteller", IsStoryteller: true}
-	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":false,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false}}`))
-	if !room.State.EffectiveVisibility().ShowVoteHistory {
+	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false}}`))
+	if room.State.EffectiveVisibility().ShowVoteHistory || !room.State.EffectiveVisibility().ShowVoterNames {
 		t.Fatalf("non-storyteller must not be able to update visibility")
 	}
 
@@ -361,11 +361,39 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 		t.Fatalf("unapproved spectator should only see public chat + own DM (2), got %d", len(vBefore.Whispers))
 	}
 	if len(vBefore.SpectatorChat) != 0 {
-		t.Fatalf("unapproved spectator should not see spectator chat, got %d", len(vBefore.SpectatorChat))
+		t.Fatalf("unapproved spectator should not see spoiled spectator chat, got %d", len(vBefore.SpectatorChat))
 	}
-	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","body":"hello unapproved"}`))
+	// Spectators cannot post in public/global chat.
+	publicBefore := len(room.State.Whispers)
+	room.HandleAction(spec, []byte(`{"type":"send_whisper","public":true,"body":"spec in public"}`))
+	if len(room.State.Whispers) != publicBefore {
+		t.Fatalf("spectator must not be able to post in public chat")
+	}
+	// Unapproved spectator cannot post to the spoiled spectator channel, but CAN post to unspoiled.
+	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","channel":"spoiled","body":"spoiled attempt"}`))
 	if len(room.State.SpectatorChat) != 1 {
-		t.Fatalf("unapproved spectator must not be able to post in spectator chat")
+		t.Fatalf("unapproved spectator must not be able to post in spoiled spectator chat")
+	}
+	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","channel":"unspoiled","body":"hello unspoiled"}`))
+	if len(room.State.SpectatorChat) != 2 || room.State.SpectatorChat[1].Channel != "unspoiled" || !room.State.SpectatorChat[1].SenderUnspoiled {
+		t.Fatalf("expected unspoiled spectator message tagged as unspoiled, got %+v", room.State.SpectatorChat)
+	}
+	// Unspoiled spectator sees ONLY the unspoiled message (not the spoiled one); ST sees both.
+	vUnspoiled := room.State.ViewFor("spec1", false, true)
+	if len(vUnspoiled.SpectatorChat) != 1 || vUnspoiled.SpectatorChat[0].Channel != "unspoiled" {
+		t.Fatalf("unspoiled spectator should see only unspoiled chat, got %+v", vUnspoiled.SpectatorChat)
+	}
+	if len(room.State.ViewFor("host1", true).SpectatorChat) != 2 {
+		t.Fatalf("ST should see both spoiled and unspoiled spectator chat")
+	}
+	// Opting into spoiled chat lets the unspoiled spectator read spoiled messages, and opting back out hides them again.
+	room.HandleAction(spec, []byte(`{"type":"set_spoiled_chat_opt_in","optIn":true}`))
+	if len(room.State.ViewFor("spec1", false, true).SpectatorChat) != 2 {
+		t.Fatalf("opted-in spectator should see both unspoiled and spoiled spectator chat")
+	}
+	room.HandleAction(spec, []byte(`{"type":"set_spoiled_chat_opt_in","optIn":false}`))
+	if len(room.State.ViewFor("spec1", false, true).SpectatorChat) != 1 {
+		t.Fatalf("opted-out spectator should again see only unspoiled spectator chat")
 	}
 
 	// Seated players cannot request grim via request_grim.
@@ -403,8 +431,17 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 	if len(vAfter.Whispers) != 3 {
 		t.Fatalf("approved spectator should see all 3 whispers including private player chats, got %d", len(vAfter.Whispers))
 	}
-	if len(vAfter.SpectatorChat) != 1 {
-		t.Fatalf("approved spectator should see spectator chat, got %d", len(vAfter.SpectatorChat))
+	if len(vAfter.SpectatorChat) != 2 {
+		t.Fatalf("approved spectator should see both spoiled and unspoiled spectator chat, got %d", len(vAfter.SpectatorChat))
+	}
+
+	// Refreshing (RemoveClient + AddClient) preserves GrimApproved and GrimSeen!
+	spec.Send = make(chan []byte, 16)
+	room.RemoveClient(spec)
+	specRejoined := &Client{ID: "spec1", Name: "Iris", IsSpectator: true, Send: make(chan []byte, 16)}
+	room.AddClient(specRejoined)
+	if !room.State.SpectatorCanSeeGrim("spec1") || !room.State.SpectatorHasSeenGrim("spec1") {
+		t.Fatalf("expected spectator Grim access to persist across disconnect/refresh")
 	}
 
 	// Even if Storyteller hides Grim again, GrimSeen stays true and seat claiming remains blocked by default.
@@ -418,10 +455,28 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 	}
 
 	// Storyteller can explicitly allow spoiled spectators to claim seats via table visibility preference.
+	// Because roles are already dealt and no winner is declared, the spectator's claim queues a seat request for ST approval.
 	room.HandleAction(st, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":true,"hideNightDeathsUntilDawn":true,"showNightOrder":true,"allowNightWhispers":true,"blockSpoiledSeatClaim":false}}`))
 	room.HandleAction(spec, []byte(`{"type":"claim_seat","targetId":"seat_open"}`))
+	if len(room.State.SeatMoveRequests) != 1 || !room.State.Players[2].IsEmpty {
+		t.Fatalf("expected spectator claim during active game to queue a seat request, got reqs=%+v", room.State.SeatMoveRequests)
+	}
+	sendAction(room, st, ActionMessage{Type: "respond_seat_move", TargetID: room.State.SeatMoveRequests[0].ID, Choice: "approve"})
 	if room.State.Players[2].IsEmpty || room.State.Players[2].ID != "spec1" {
-		t.Fatalf("expected spectator to claim seat when blockSpoiledSeatClaim is disabled")
+		t.Fatalf("expected spectator to claim seat after ST approval when blockSpoiledSeatClaim is disabled")
+	}
+
+	// Once the Grimoire is publicly revealed (or a winner is declared), spoiled spectators are no longer blocked from sitting.
+	room.HandleAction(st, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":true,"hideNightDeathsUntilDawn":true,"showNightOrder":true,"allowNightWhispers":true,"blockSpoiledSeatClaim":true}}`))
+	room.HandleAction(st, []byte(`{"type":"add_seat"}`))
+	openSeat3ID := room.State.Players[3].ID
+	specRevealed := &Client{ID: "spec_rev", Name: "Lark", IsSpectator: true, Send: make(chan []byte, 16)}
+	room.AddClient(specRevealed)
+	room.State.Spectators[len(room.State.Spectators)-1].GrimSeen = true
+	room.HandleAction(st, []byte(`{"type":"declare_winner","winner":"good","reveal":true}`))
+	sendAction(room, specRevealed, ActionMessage{Type: "claim_seat", TargetID: openSeat3ID})
+	if room.State.Players[3].IsEmpty || room.State.Players[3].ID != "spec_rev" {
+		t.Fatalf("expected spectator to sit freely after winner/grim reveal, got %+v", room.State.Players[3])
 	}
 
 	// Clear Grimoire resets spectator grim access and grimSeen for the next game.
@@ -492,5 +547,328 @@ func TestWandererSeatingAndSecretAlignmentPrivacy(t *testing.T) {
 	room.HandleAction(st, []byte(`{"type":"set_alignment","targetId":"spec-clean","alignment":"good"}`))
 	if room.State.Players[1].Alignment != "good" {
 		t.Fatalf("expected alignment to update to good, got %q", room.State.Players[1].Alignment)
+	}
+}
+
+func TestDeathDayNightMetadataGrimOnly(t *testing.T) {
+	room := NewRoom(&State{
+		Code:       "DEATH1",
+		Name:       "Death Day Test",
+		HostUserID: "host1",
+		HostName:   "Host",
+		Phase:      "night",
+		DayNumber:  2,
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, HasGhostVote: true},
+			{ID: "p2", Name: "Bob", Seat: 1, HasGhostVote: true},
+		},
+		Spectators: []*Spectator{
+			{ID: "spec-grim", Name: "Iris", Connected: true, GrimApproved: true},
+			{ID: "spec-unspoiled", Name: "Oren", Connected: true, GrimApproved: false},
+		},
+	}, nil)
+
+	st := &Client{ID: "host1", Name: "Host", IsStoryteller: true, Send: make(chan []byte, 16)}
+	room.HandleAction(st, []byte(`{"type":"toggle_dead","targetId":"p1"}`))
+
+	if !room.State.Players[0].IsDead || room.State.Players[0].DiedPhase != "night" || room.State.Players[0].DiedDay != 2 {
+		t.Fatalf("expected Alice died Night 2, got %+v", room.State.Players[0])
+	}
+
+	// ST and Grim-approved spectator see DiedPhase/DiedDay.
+	stView := room.State.ViewFor("host1", true)
+	if stView.Players[0].DiedPhase != "night" || stView.Players[0].DiedDay != 2 {
+		t.Fatalf("expected ST to see N2 death marker, got %+v", stView.Players[0])
+	}
+	grimSpecView := room.State.ViewFor("spec-grim", false, true)
+	if grimSpecView.Players[0].DiedPhase != "night" || grimSpecView.Players[0].DiedDay != 2 {
+		t.Fatalf("expected Grim-approved spectator to see N2 death marker, got %+v", grimSpecView.Players[0])
+	}
+
+	// Regular seated players and unspoiled spectators must NOT see DiedPhase/DiedDay.
+	p2View := room.State.ViewFor("p2", false)
+	if p2View.Players[0].DiedPhase != "" || p2View.Players[0].DiedDay != 0 {
+		t.Fatalf("seated player must NOT see Grim-only death marker, got %+v", p2View.Players[0])
+	}
+	unspoiledView := room.State.ViewFor("spec-unspoiled", false, true)
+	if unspoiledView.Players[0].DiedPhase != "" || unspoiledView.Players[0].DiedDay != 0 {
+		t.Fatalf("unspoiled spectator must NOT see Grim-only death marker, got %+v", unspoiledView.Players[0])
+	}
+
+	// Reviving clears DiedPhase/DiedDay.
+	room.HandleAction(st, []byte(`{"type":"toggle_dead","targetId":"p1"}`))
+	if room.State.Players[0].IsDead || room.State.Players[0].DiedPhase != "" || room.State.Players[0].DiedDay != 0 {
+		t.Fatalf("expected revive to clear death marker, got %+v", room.State.Players[0])
+	}
+}
+
+func TestStorytellerPrivateTimerShuffleDayAndProfile(t *testing.T) {
+	room := NewRoom(&State{
+		Code:       "STWF01",
+		Name:       "ST Workflow Test",
+		HostUserID: "host1",
+		HostName:   "Host",
+		Phase:      "day",
+		DayNumber:  0,
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, HasGhostVote: true},
+			{ID: "p2", Name: "Bob", Seat: 1, HasGhostVote: true},
+			{ID: "p3", Name: "Cara", Seat: 2, HasGhostVote: true},
+		},
+	}, nil)
+	st := &Client{ID: "host1", Name: "Host", IsStoryteller: true, Send: make(chan []byte, 16)}
+
+	// 1. Private Timer starts ST-only (hidden from players), and toggles public cleanly.
+	room.HandleAction(st, []byte(`{"type":"start_table_timer","timerKind":"private","durationSec":180,"title":"Private Timer"}`))
+	if room.State.TableTimer == nil || !room.State.TableTimer.IsPrivate {
+		t.Fatalf("expected private timer to start private, got %+v", room.State.TableTimer)
+	}
+	if room.State.ViewFor("p1", false).TableTimer != nil {
+		t.Fatalf("private timer must be hidden from seated players")
+	}
+	if room.State.ViewFor("host1", true).TableTimer == nil {
+		t.Fatalf("storyteller must see private timer")
+	}
+	room.HandleAction(st, []byte(`{"type":"toggle_table_timer_public"}`))
+	if room.State.TableTimer.IsPrivate || room.State.ViewFor("p1", false).TableTimer == nil {
+		t.Fatalf("expected timer to become visible to players after toggle_table_timer_public")
+	}
+
+	// 2. Manual Day/Night number adjustment.
+	room.HandleAction(st, []byte(`{"type":"set_day_number","dayNumber":3}`))
+	if room.State.DayNumber != 3 {
+		t.Fatalf("expected DayNumber=3, got %d", room.State.DayNumber)
+	}
+
+	// 3. Shuffle seats preserves all players and keeps sequential 0..N-1 seat indices.
+	room.HandleAction(st, []byte(`{"type":"shuffle_seats"}`))
+	seen := map[string]bool{}
+	for i, p := range room.State.Players {
+		if p.Seat != i {
+			t.Fatalf("expected sequential seat index %d, got %d", i, p.Seat)
+		}
+		seen[p.ID] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("expected 3 unique players after shuffle, got %d", len(seen))
+	}
+
+	// 4. Storyteller pronouns and Pride & Heritage nameplate theme/style sync directly.
+	room.HandleAction(st, []byte(`{"type":"set_pronouns","pronouns":"they/them"}`))
+	room.HandleAction(st, []byte(`{"type":"set_nameplate","nameplateTheme":"aurora","nameplateStyle":"halo"}`))
+	if room.State.HostPronouns != "they/them" || room.State.HostNameplateTheme != "aurora" || room.State.HostNameplateStyle != "halo" {
+		t.Fatalf("expected host pronouns/nameplate synced, got %q / %q / %q", room.State.HostPronouns, room.State.HostNameplateTheme, room.State.HostNameplateStyle)
+	}
+}
+
+func TestVoiceInviteFirstAcceptWinsAndCancelsOthers(t *testing.T) {
+	room := NewRoom(&State{
+		Code:       "VINV01",
+		Name:       "Invite Race Test",
+		HostUserID: "host1",
+		HostName:   "Host",
+		Phase:      "day",
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, HasGhostVote: true},
+			{ID: "p2", Name: "Bob", Seat: 1, HasGhostVote: true},
+			{ID: "p3", Name: "Cara", Seat: 2, HasGhostVote: true},
+		},
+		VoicePresence: map[string]string{
+			"p1": "town-square",
+			"p2": "town-square",
+			"p3": "town-square",
+		},
+	}, nil)
+	c1 := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 16)}
+	c2 := &Client{ID: "p2", Name: "Bob", Send: make(chan []byte, 16)}
+	c3 := &Client{ID: "p3", Name: "Cara", Send: make(chan []byte, 16)}
+	room.clients[c1] = true
+	room.clients[c2] = true
+	room.clients[c3] = true
+
+	// Alice pings both Bob and Cara while staying in Town Square.
+	sendAction(room, c1, ActionMessage{Type: "invite_voice_room", TargetID: "p2", RoomID: "private-ab0001", Label: "Private Room"})
+	sendAction(room, c1, ActionMessage{Type: "invite_voice_room", TargetID: "p3", RoomID: "private-ac0002", Label: "Private Room"})
+	if room.State.VoicePresence["p1"] != "town-square" {
+		t.Fatalf("Alice must remain in town-square until someone accepts, got %q", room.State.VoicePresence["p1"])
+	}
+	if len(room.State.VoiceInvites) != 2 {
+		t.Fatalf("expected 2 pending invites, got %d", len(room.State.VoiceInvites))
+	}
+	invBobID := room.State.VoiceInvites[0].ID
+	invCaraID := room.State.VoiceInvites[1].ID
+
+	// Bob accepts first -> both Alice and Bob move into private-ab0001, and Cara's invite is cancelled.
+	sendAction(room, c2, ActionMessage{Type: "accept_voice_invite", TargetID: invBobID})
+	if len(room.State.VoiceInvites) != 0 {
+		t.Fatalf("expected all other pending invites from Alice to be cleared, got %d", len(room.State.VoiceInvites))
+	}
+	if room.State.VoicePresence["p1"] != "private-ab0001" || room.State.VoicePresence["p2"] != "private-ab0001" {
+		t.Fatalf("expected Alice and Bob in private-ab0001, got %+v", room.State.VoicePresence)
+	}
+	if room.State.VoicePresence["p3"] != "town-square" {
+		t.Fatalf("expected Cara still in town-square, got %q", room.State.VoicePresence["p3"])
+	}
+
+	// If Cara clicks accept afterward, it is a no-op and Cara stays in town-square.
+	sendAction(room, c3, ActionMessage{Type: "accept_voice_invite", TargetID: invCaraID})
+	if room.State.VoicePresence["p3"] != "town-square" {
+		t.Fatalf("expected Cara to stay in town-square after stale invite accept, got %q", room.State.VoicePresence["p3"])
+	}
+}
+
+func TestSecretKnockScopesAndPrivacy(t *testing.T) {
+	room := NewRoom(&State{
+		Code:             "KNOCK1",
+		HostUserID:       "st1",
+		SecretKnock:      "candle42",
+		SecretKnockScope: "players",
+		Players: []*Player{
+			{ID: "seat-0", Seat: 0, IsEmpty: true},
+		},
+	}, nil)
+
+	// Non-ST ViewFor strips the raw SecretKnock while exposing HasSecretKnock and scope.
+	pView := room.State.ViewFor("p1", false, false)
+	if pView.SecretKnock != "" {
+		t.Fatalf("expected SecretKnock to be stripped for non-ST, got %q", pView.SecretKnock)
+	}
+	if !pView.HasSecretKnock || pView.SecretKnockScope != "players" {
+		t.Fatalf("expected HasSecretKnock=true and scope='players', got %v / %q", pView.HasSecretKnock, pView.SecretKnockScope)
+	}
+	stView := room.State.ViewFor("st1", true, false)
+	if stView.SecretKnock != "candle42" {
+		t.Fatalf("expected Storyteller to see SecretKnock, got %q", stView.SecretKnock)
+	}
+
+	// Scope "players": spectator can enter without knock, player without knock is blocked,
+	// player with matching knock (case-insensitive) succeeds.
+	if !room.CheckAndRecordSecretKnock("spec1", false, true, "") {
+		t.Fatalf("expected spectator to enter without knock when scope='players'")
+	}
+	if room.CheckAndRecordSecretKnock("p1", false, false, "") {
+		t.Fatalf("expected player without knock to be rejected")
+	}
+	if !room.CheckAndRecordSecretKnock("p1", false, false, "CANDLE42") {
+		t.Fatalf("expected player with valid case-insensitive knock to pass")
+	}
+
+	// Unverified spectator trying to take an open seat in pregame must queue for ST approval.
+	specClient := &Client{ID: "spec1", Name: "Spec", IsSpectator: true, Send: make(chan []byte, 8)}
+	sendAction(room, specClient, ActionMessage{Type: "take_seat"})
+	if !room.State.Players[0].IsEmpty {
+		t.Fatalf("expected unverified spectator take_seat to require ST approval")
+	}
+	if len(room.State.SeatMoveRequests) != 1 {
+		t.Fatalf("expected 1 queued seat request for unverified spectator, got %d", len(room.State.SeatMoveRequests))
+	}
+
+	// ST updates scope to "all" -> now new spectators also need the knock.
+	stClient := &Client{ID: "st1", Name: "ST", IsStoryteller: true, Send: make(chan []byte, 8)}
+	sendAction(room, stClient, ActionMessage{Type: "set_secret_knock", SecretKnock: "moon99", SecretKnockScope: "all"})
+	if room.CheckAndRecordSecretKnock("spec2", false, true, "") {
+		t.Fatalf("expected new spectator without knock to be rejected when scope='all'")
+	}
+	if !room.CheckAndRecordSecretKnock("spec2", false, true, "moon99") {
+		t.Fatalf("expected new spectator with valid knock to pass when scope='all'")
+	}
+}
+
+func TestSecretVotingHidesHandsTallyAndHistoryFromPlayers(t *testing.T) {
+	vis := DefaultTableVisibility()
+	vis.ShowVoteHistory = true
+	vis.ShowVoterNames = true
+	room := NewRoom(&State{
+		Code:       "ORGGR1",
+		HostUserID: "st1",
+		Phase:      "day",
+		DayNumber:  1,
+		Visibility: &vis,
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, Connected: true},
+			{ID: "p2", Name: "Bob", Seat: 1, Connected: true},
+			{ID: "p3", Name: "Cara", Seat: 2, Connected: true},
+		},
+	}, nil)
+	stClient := &Client{ID: "st1", Name: "ST", IsStoryteller: true, Send: make(chan []byte, 8)}
+	c1 := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 8)}
+	c2 := &Client{ID: "p2", Name: "Bob", Send: make(chan []byte, 8)}
+
+	sendAction(room, stClient, ActionMessage{
+		Type:        "start_nomination",
+		NominatorID: "p1",
+		NomineeID:   "p3",
+		IsSecret:    true,
+	})
+	sendAction(room, c1, ActionMessage{Type: "toggle_hand"})
+	sendAction(room, c2, ActionMessage{Type: "toggle_hand"})
+
+	// Storyteller sees both hands and true tally (2).
+	stSnap := room.State.ViewFor("st1", true, false)
+	if stSnap.Nomination == nil || stSnap.Nomination.VoteCount != 2 || !stSnap.Nomination.IsSecret {
+		t.Fatalf("expected ST to see secret vote count 2, got %+v", stSnap.Nomination)
+	}
+	if !stSnap.Players[0].HandRaised || !stSnap.Players[1].HandRaised {
+		t.Fatalf("expected ST to see both raised hands")
+	}
+
+	// Player Alice sees only her own hand and vote, NOT Bob's hand or total count.
+	p1Snap := room.State.ViewFor("p1", false, false)
+	if p1Snap.Nomination == nil || p1Snap.Nomination.VoteCount != 0 {
+		t.Fatalf("expected player to see VoteCount=0 during secret vote, got %+v", p1Snap.Nomination)
+	}
+	if !p1Snap.Players[0].HandRaised {
+		t.Fatalf("expected Alice to still see her own raised hand")
+	}
+	if p1Snap.Players[1].HandRaised {
+		t.Fatalf("expected Bob's raised hand to be hidden from Alice during secret vote")
+	}
+	if p1Snap.Nomination.Votes["p2"] {
+		t.Fatalf("expected Bob's vote entry to be stripped from Alice's snapshot")
+	}
+
+	// Lock vote -> VoteHistory also hides tally & voters from non-Grim players.
+	sendAction(room, stClient, ActionMessage{Type: "lock_vote"})
+	p1After := room.State.ViewFor("p1", false, false)
+	if len(p1After.VoteHistory) != 1 || p1After.VoteHistory[0].Votes != 0 || len(p1After.VoteHistory[0].Voters) != 0 || !p1After.VoteHistory[0].IsSecret {
+		t.Fatalf("expected locked secret vote in VoteHistory to hide count and voters, got %+v", p1After.VoteHistory)
+	}
+	stAfter := room.State.ViewFor("st1", true, false)
+	if len(stAfter.VoteHistory) != 1 || stAfter.VoteHistory[0].Votes != 2 {
+		t.Fatalf("expected ST VoteHistory to keep true count 2, got %+v", stAfter.VoteHistory)
+	}
+}
+
+func TestToggleBRBAndFairCoinRPS(t *testing.T) {
+	room := NewRoom(&State{
+		Code:        "BRBRPS",
+		HostUserID:  "st1",
+		ActiveMyths: []string{"grim_fair_coin"},
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, Connected: true},
+		},
+	}, nil)
+	stClient := &Client{ID: "st1", Name: "ST", IsStoryteller: true, Send: make(chan []byte, 8)}
+	p1Client := &Client{ID: "p1", Name: "Alice", Send: make(chan []byte, 8)}
+
+	// Player toggles own BRB on and ST can clear it
+	sendAction(room, p1Client, ActionMessage{Type: "toggle_brb"})
+	if !room.State.Players[0].IsBRB {
+		t.Fatalf("expected Alice IsBRB=true after toggle_brb")
+	}
+	sendAction(room, stClient, ActionMessage{Type: "toggle_brb", TargetID: "p1"})
+	if room.State.Players[0].IsBRB {
+		t.Fatalf("expected ST toggle_brb on Alice to clear IsBRB")
+	}
+
+	// ST casts Rock-Paper-Scissors via Fair Coin
+	sendAction(room, stClient, ActionMessage{Type: "cast_lot", LotKind: "rps", Title: "Roshambo"})
+	if room.State.LastLot == nil || room.State.LastLot.Kind != "rps" || room.State.LastLot.Sides != 3 {
+		t.Fatalf("expected rps lot with 3 sides, got %+v", room.State.LastLot)
+	}
+	switch room.State.LastLot.Outcome {
+	case "Rock", "Paper", "Scissors":
+	default:
+		t.Fatalf("unexpected RPS outcome: %q", room.State.LastLot.Outcome)
 	}
 }

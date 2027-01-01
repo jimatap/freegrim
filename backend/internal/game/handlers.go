@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"freegrim/backend/internal/auth"
+	gameroom "freegrim/backend/internal/game/room"
 	"freegrim/backend/internal/scripts"
 )
 
@@ -70,10 +71,12 @@ func (h *Handler) checkWSOrigin(r *http.Request) bool {
 }
 
 type createGameRequest struct {
-	Name     string          `json:"name"`
-	ScriptID string          `json:"scriptId"`
-	Script   *scripts.Script `json:"script,omitempty"`
-	HostName string          `json:"hostName"`
+	Name             string          `json:"name"`
+	ScriptID         string          `json:"scriptId"`
+	Script           *scripts.Script `json:"script,omitempty"`
+	HostName         string          `json:"hostName"`
+	SecretKnock      string          `json:"secretKnock,omitempty"`
+	SecretKnockScope string          `json:"secretKnockScope,omitempty"`
 }
 
 func (h *Handler) Create(c *gin.Context) {
@@ -109,7 +112,7 @@ func (h *Handler) Create(c *gin.Context) {
 		hostName = "Storyteller"
 	}
 
-	room, err := h.hub.CreateGame(c.Request.Context(), hostID, hostName, req.Name, req.ScriptID, req.Script)
+	room, err := h.hub.CreateGame(c.Request.Context(), hostID, hostName, req.Name, req.ScriptID, req.Script, req.SecretKnock, req.SecretKnockScope)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, ErrScriptRequired) {
@@ -145,8 +148,16 @@ func (h *Handler) Get(c *gin.Context) {
 	}
 
 	view := room.SnapshotFor(viewerID, isST)
+	knock := strings.TrimSpace(c.Query("knock"))
+	asSpectator := c.Query("spectator") == "true" && !isST
+	knockValid := room.VerifySecretKnock(viewerID, isST, asSpectator, knock)
 
-	c.JSON(http.StatusOK, gin.H{"state": view})
+	c.JSON(http.StatusOK, gin.H{
+		"state":            view,
+		"hasSecretKnock":   view.HasSecretKnock,
+		"secretKnockScope": view.SecretKnockScope,
+		"knockValid":       knockValid,
+	})
 }
 
 func (h *Handler) ServeWS(c *gin.Context) {
@@ -190,6 +201,10 @@ func (h *Handler) ServeWS(c *gin.Context) {
 	clientSupporterTier := ""
 	if !claims.IsGuest {
 		clientAvatar, clientWaxSeal, clientSpeakingColor, clientNameplateTheme, clientNameplateStyle, clientSupporterTier = h.hub.GetUserCosmetics(c.Request.Context(), claims.UserID, claims)
+	} else {
+		clientAvatar = gameroom.NormalizeBaseAvatarURL(c.Query("avatarUrl"))
+		clientNameplateTheme = gameroom.NormalizeNameplateTheme(c.Query("nameplateTheme"))
+		clientNameplateStyle = gameroom.NormalizeNameplateStyle(c.Query("nameplateStyle"))
 	}
 
 	if room.IsCoHost(clientID) {
@@ -204,6 +219,16 @@ func (h *Handler) ServeWS(c *gin.Context) {
 
 	if !isST && room.IsBanned(clientID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "you have been banned from this table"})
+		return
+	}
+
+	knock := strings.TrimSpace(c.Query("knock"))
+	if !room.CheckAndRecordSecretKnock(clientID, isST, isSpectator, knock) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":            "secret knock required",
+			"code":             "secret_knock_required",
+			"secretKnockScope": room.SecretKnockScope(),
+		})
 		return
 	}
 

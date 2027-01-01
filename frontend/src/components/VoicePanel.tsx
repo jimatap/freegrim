@@ -1,15 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
+  Cloud,
   DoorOpen,
   Eye,
+  Flame,
   Headphones,
   Lock,
+  MessageSquare,
   Mic,
   MicOff,
   PhoneOff,
   Radio,
   ScanFace,
+  Send,
   Sparkles,
   Video,
   VideoOff,
@@ -21,11 +25,12 @@ import {
   DEFAULT_PARTICIPANT_VOLUME,
   MAX_PARTICIPANT_VOLUME,
   VOICE_ROOMS,
+  formatVoiceProviderName,
   formatVoiceRoomLabel,
   type MediaRoomState,
   type VoiceRoomId,
 } from '../hooks/useMediaRoom';
-import type { VoiceJoinRequest } from '../types/game';
+import type { RoomChatMessage, VoiceInvite, VoiceJoinRequest, VoiceProvider } from '../types/game';
 import { formatKeyCode } from './AuthModals';
 import { VideoTile } from './VideoTile';
 
@@ -38,16 +43,27 @@ interface Props {
   voicePresence?: Record<string, string>;
   participantNames?: Record<string, string>;
   pendingJoinRequests?: VoiceJoinRequest[];
+  outgoingInvites?: VoiceInvite[];
+  onCancelInvite?: (inviteId: string) => void;
   inviteTargets?: { id: string; name: string }[];
   onInviteToRoom?: (targetId: string) => void;
+  onOpenInviteModal?: () => void;
   onRequestJoinRoom?: (roomId: VoiceRoomId) => void;
   onCancelJoinRequest?: (requestId: string) => void;
   onDirectJoinRoom?: (roomId: VoiceRoomId) => void;
+  onKickFromRoom?: (targetId: string) => void;
+  storytellerIds?: Set<string>;
   followablePlayers?: { id: string; name: string }[];
   followedPlayerId?: string | null;
   onFollowPlayer?: (playerId: string | null) => void;
   whisperCurfewActive?: boolean;
   phase?: 'day' | 'night';
+  hideNightPresence?: boolean;
+  roomChat?: RoomChatMessage[];
+  onSendRoomChat?: (roomId: VoiceRoomId, body: string) => void;
+  voiceProvider?: VoiceProvider;
+  voiceProviders?: { livekit: boolean; cloudflare: boolean };
+  onSetVoiceProvider?: (provider: VoiceProvider) => void;
 }
 
 export const VoicePanel: React.FC<Props> = ({
@@ -59,24 +75,55 @@ export const VoicePanel: React.FC<Props> = ({
   voicePresence,
   participantNames,
   pendingJoinRequests = [],
+  outgoingInvites = [],
+  onCancelInvite,
   inviteTargets = [],
   onInviteToRoom,
+  onOpenInviteModal,
   onRequestJoinRoom,
   onCancelJoinRequest,
   onDirectJoinRoom,
+  onKickFromRoom,
+  storytellerIds,
   followablePlayers = [],
   followedPlayerId = null,
   onFollowPlayer,
   whisperCurfewActive = false,
   phase = 'day',
+  hideNightPresence = false,
+  roomChat = [],
+  onSendRoomChat,
+  voiceProvider = 'livekit',
+  voiceProviders,
+  onSetVoiceProvider,
 }) => {
   const isNight = phase === 'night';
+  const textOnlyMode = !media.configured;
   const [capturingPtt, setCapturingPtt] = useState(false);
-  const [inviteTargetId, setInviteTargetId] = useState('');
-  const [invitedFeedback, setInvitedFeedback] = useState<string | null>(null);
   const [lastNonZeroVolumes, setLastNonZeroVolumes] = useState<Record<string, number>>({});
+  const [selectedInviteId, setSelectedInviteId] = useState('');
+  const [roomChatDraft, setRoomChatDraft] = useState('');
+  const roomChatListRef = useRef<HTMLDivElement | null>(null);
   const localVideoTrack = youId ? media.videoTracks[youId] : undefined;
   const inPrivateRoom = media.joined && media.activeRoom.startsWith('private-');
+
+  const activeRoomMessages = useMemo(
+    () => roomChat.filter((m) => m.roomId === media.activeRoom),
+    [roomChat, media.activeRoom]
+  );
+
+  useEffect(() => {
+    if (roomChatListRef.current) {
+      roomChatListRef.current.scrollTop = roomChatListRef.current.scrollHeight;
+    }
+  }, [activeRoomMessages.length, media.activeRoom]);
+
+  const submitRoomChat = () => {
+    const text = roomChatDraft.trim();
+    if (!text || !onSendRoomChat || !media.joined || isSpectator) return;
+    onSendRoomChat(media.activeRoom, text);
+    setRoomChatDraft('');
+  };
 
   const remoteVoiceParticipants = useMemo(() => {
     return media.participants
@@ -155,33 +202,72 @@ export const VoicePanel: React.FC<Props> = ({
             gap: '0.35rem',
           }}
         >
-          <Headphones size={12} /> Voice & Video
+          {textOnlyMode ? (
+            <>
+              <MessageSquare size={12} /> Chat
+            </>
+          ) : (
+            <>
+              <Headphones size={12} /> Voice & Video
+            </>
+          )}
         </div>
         <span
           className="badge"
           style={{
-            color: media.reconnecting
-              ? '#f5d284'
-              : media.joined
-              ? '#a5c79b'
-              : media.connecting
-              ? '#e6cfa3'
-              : 'var(--text-muted)',
+            color:
+              media.reconnecting || media.switchingProvider
+                ? '#f5d284'
+                : media.joined
+                ? '#a5c79b'
+                : media.connecting
+                ? '#e6cfa3'
+                : 'var(--text-muted)',
             fontSize: '0.64rem',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.25rem',
           }}
+          title={!textOnlyMode ? `Active voice relay: ${formatVoiceProviderName(voiceProvider)}` : undefined}
         >
-          {media.reconnecting
+          {!textOnlyMode && (voiceProvider === 'cloudflare' ? <Cloud size={10} /> : <Flame size={10} />)}
+          {textOnlyMode
+            ? media.joined
+              ? 'in room'
+              : 'not joined'
+            : media.switchingProvider
+            ? `switching to ${formatVoiceProviderName(voiceProvider).toLowerCase()}`
+            : media.reconnecting
             ? 'reconnecting'
             : media.joined
-            ? `${media.connectedIds.size} live`
+            ? hideNightPresence
+              ? 'connected'
+              : `${media.connectedIds.size} live`
             : media.connecting
             ? 'connecting'
             : 'offline'}
         </span>
       </div>
 
-      {/* Reconnecting banner */}
-      {media.reconnecting && (
+      {/* Text-only mode notice when LiveKit is not configured */}
+      {textOnlyMode && (
+        <div
+          style={{
+            fontSize: '0.71rem',
+            lineHeight: 1.38,
+            color: 'var(--text-secondary)',
+            background: 'rgba(212, 195, 160, 0.06)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '6px',
+            padding: '0.4rem 0.55rem',
+          }}
+        >
+          Built-in voice is not configured on this server. Rooms use text chat and presence tracking.
+        </div>
+      )}
+
+      {/* Reconnecting / switching relay banner */}
+      {!textOnlyMode && (media.reconnecting || media.switchingProvider) && (
         <div
           style={{
             fontSize: '0.72rem',
@@ -193,12 +279,61 @@ export const VoicePanel: React.FC<Props> = ({
             padding: '0.4rem 0.55rem',
           }}
         >
-          Reconnecting to voice & video…
+          {media.switchingProvider
+            ? `Switching voice relay to ${formatVoiceProviderName(voiceProvider)}...`
+            : 'Reconnecting to voice & video…'}
         </div>
       )}
 
       {/* Primary Join / Media Controls */}
-      {!media.joined ? (
+      {textOnlyMode ? (
+        !media.joined ? (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void media.join('town-square')}
+            style={{ width: '100%', justifyContent: 'center' }}
+          >
+            <DoorOpen size={13} />
+            {isSpectator ? 'Watch Rooms (Hidden)' : 'Enter Town Square'}
+          </button>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            <div
+              style={{
+                flex: 1,
+                fontSize: '0.72rem',
+                color: '#d8ccb5',
+                background: 'rgba(212, 195, 160, 0.08)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '6px',
+                padding: '0.34rem 0.55rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                minWidth: 0,
+              }}
+            >
+              <MessageSquare size={12} color="#a5c79b" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {formatVoiceRoomLabel(media.activeRoom)}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                onFollowPlayer?.(null);
+                void media.leave();
+              }}
+              title="Leave room"
+              style={{ color: '#f2b4ab', borderColor: 'rgba(186, 60, 60, 0.45)' }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )
+      ) : !media.joined ? (
         <button
           type="button"
           className="btn btn-primary btn-sm"
@@ -260,13 +395,25 @@ export const VoicePanel: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            className={`btn btn-sm ${media.camEnabled ? 'btn-primary' : ''}`}
+            className={`btn btn-sm ${media.camEnabled || media.camPausedForNight ? 'btn-primary' : ''}`}
             onClick={() => void media.toggleCam()}
-            title={media.camEnabled ? 'Turn off camera' : 'Turn on camera'}
+            title={
+              isNight && media.activeRoom === 'town-square'
+                ? media.camPausedForNight
+                  ? 'Camera paused for Night (will resume at dawn). Click to stay off at dawn.'
+                  : 'Camera is hidden during Night in Town Square. Click to enable at dawn.'
+                : media.camEnabled
+                ? 'Turn off camera'
+                : 'Turn on camera'
+            }
             style={{ justifyContent: 'center' }}
           >
             {media.camEnabled ? <Video size={13} /> : <VideoOff size={13} />}
-            {media.camEnabled ? 'Cam On' : 'Cam Off'}
+            {media.camEnabled
+              ? 'Cam On'
+              : isNight && media.activeRoom === 'town-square' && media.camPausedForNight
+              ? 'Paused'
+              : 'Cam Off'}
           </button>
           <button
             type="button"
@@ -323,8 +470,8 @@ export const VoicePanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Camera effects: Auto-Frame Face & Background Blur (hidden for listen-only spectators) */}
-      {!isSpectator && (
+      {/* Camera effects: Auto-Frame Face & Background Blur (hidden for listen-only spectators and text-only mode) */}
+      {!textOnlyMode && !isSpectator && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.2rem 0.1rem' }}>
         <label
           style={{
@@ -383,8 +530,70 @@ export const VoicePanel: React.FC<Props> = ({
       </div>
       )}
 
+      {/* Storyteller Voice Relay Selector (Lantern vs Cloudveil) */}
+      {!textOnlyMode && isStoryteller && onSetVoiceProvider && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.3rem',
+            padding: '0.4rem 0.5rem',
+            borderRadius: '6px',
+            background: 'rgba(212, 195, 160, 0.05)',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '0.68rem',
+              color: 'var(--text-muted)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+            }}
+          >
+            <span>Voice Relay</span>
+            <span style={{ color: 'var(--text-secondary)', textTransform: 'none', letterSpacing: 0 }}>
+              {formatVoiceProviderName(voiceProvider)}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.3rem' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${voiceProvider === 'livekit' ? 'btn-primary' : ''}`}
+              disabled={voiceProviders?.livekit === false || media.switchingProvider}
+              onClick={() => onSetVoiceProvider('livekit')}
+              title={
+                voiceProviders?.livekit === false
+                  ? 'Lantern relay is not configured on this server'
+                  : 'Switch table voice relay to Lantern (default)'
+              }
+              style={{ justifyContent: 'center', fontSize: '0.72rem', padding: '0.26rem 0.4rem' }}
+            >
+              <Flame size={12} /> Lantern
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${voiceProvider === 'cloudflare' ? 'btn-primary' : ''}`}
+              disabled={voiceProviders?.cloudflare === false || media.switchingProvider}
+              onClick={() => onSetVoiceProvider('cloudflare')}
+              title={
+                voiceProviders?.cloudflare === false
+                  ? 'Cloudveil relay is not configured on this server'
+                  : 'Switch table voice relay to Cloudveil'
+              }
+              style={{ justifyContent: 'center', fontSize: '0.72rem', padding: '0.26rem 0.4rem' }}
+            >
+              <Cloud size={12} /> Cloudveil
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Push-to-Talk toggle & keybind */}
-      {!isSpectator && (
+      {!textOnlyMode && !isSpectator && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.2rem 0.1rem' }}>
         <label
           style={{
@@ -506,7 +715,20 @@ export const VoicePanel: React.FC<Props> = ({
       )}
 
       {/* Per-Player Volume Mixer (0% to 120%, default 100%) */}
-      {media.joined && remoteVoiceParticipants.length > 0 && (
+      {!textOnlyMode && media.joined && hideNightPresence && (
+        <div
+          style={{
+            paddingTop: '0.5rem',
+            borderTop: '1px solid var(--border-subtle)',
+            fontSize: '0.7rem',
+            color: 'var(--text-muted)',
+            lineHeight: 1.38,
+          }}
+        >
+          Live table presence and video are hidden during Night so Storyteller visits stay private.
+        </div>
+      )}
+      {!textOnlyMode && media.joined && !hideNightPresence && remoteVoiceParticipants.length > 0 && (
         <div
           style={{
             paddingTop: '0.5rem',
@@ -775,118 +997,82 @@ export const VoicePanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Voice Rooms */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
-        {isNight && (
+      {/* Condensed Outgoing Private Chat Invites (top of rooms list) */}
+      {outgoingInvites.length > 0 && (
+        <div
+          data-testid="voice-panel-outgoing-invites"
+          style={{
+            paddingBottom: '0.4rem',
+            borderBottom: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.24rem',
+          }}
+        >
           <div
             style={{
-              fontSize: '0.72rem',
-              color: '#dbeaff',
-              background: 'rgba(29, 44, 82, 0.45)',
-              border: '1px solid rgba(156, 192, 245, 0.42)',
-              borderRadius: '6px',
-              padding: '0.36rem 0.52rem',
-              lineHeight: 1.38,
+              fontSize: '0.65rem',
+              color: '#8ee5dc',
+              textTransform: 'uppercase',
+              letterSpacing: '0.06em',
             }}
           >
-            {isStoryteller
-              ? 'Night Phase: side rooms are closed. Start a private call with a player below (hidden from other players).'
-              : 'Night Phase: side rooms are closed. Only private whispers with the Storyteller are open and stay hidden from other players.'}
+            Pending Private Chat ({outgoingInvites.length})
           </div>
-        )}
-        {!isNight && whisperCurfewActive && !isStoryteller && (
-          <div
-            style={{
-              fontSize: '0.72rem',
-              color: '#f3cf9b',
-              background: 'rgba(153, 38, 38, 0.18)',
-              border: '1px solid var(--border-wax)',
-              borderRadius: '6px',
-              padding: '0.32rem 0.48rem',
-            }}
-          >
-            Whisper Curfew is active: private side rooms are closed until the next day.
-          </div>
-        )}
-        {(isNight || (isSpectator && !canSeeGrim) || (whisperCurfewActive && !isStoryteller)
-          ? VOICE_ROOMS.filter((room) => room.id === 'town-square')
-          : VOICE_ROOMS
-        ).map((room) => {
-          const isActive = media.activeRoom === room.id;
-          const occupants = occupantsByRoom.get(room.id) || [];
-          return (
-            <button
-              key={room.id}
-              type="button"
-              className="wt-voice-room-btn"
-              onMouseEnter={() => media.prepareConnection()}
-              onFocus={() => media.prepareConnection()}
-              onClick={() => {
-                onFollowPlayer?.(null);
-                void (media.joined ? media.switchRoom(room.id) : media.join(room.id));
-              }}
+          {outgoingInvites.map((inv) => (
+            <div
+              key={inv.id}
+              className="wt-banner-enter"
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                gap: '0.16rem',
-                padding: '0.38rem 0.55rem',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.35rem',
+                padding: '0.28rem 0.46rem',
                 borderRadius: '6px',
-                border: `1px solid ${
-                  isActive && media.joined ? 'var(--border-brass)' : 'var(--border-subtle)'
-                }`,
-                background:
-                  isActive && media.joined ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.03)',
-                color: isActive && media.joined ? '#f2e6cf' : 'var(--text-secondary)',
-                fontSize: '0.76rem',
-                textAlign: 'left',
+                border: '1px solid rgba(126, 230, 220, 0.35)',
+                background: 'rgba(26, 56, 52, 0.35)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '0.35rem' }}>
-                <span>{room.label}</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
-                  {occupants.length > 0 && (
-                    <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
-                      {occupants.length}
-                    </span>
-                  )}
-                  {isActive && media.joined && (
-                    <span style={{ fontSize: '0.64rem', color: '#a5c79b', fontWeight: 600 }}>
-                      Joined
-                    </span>
-                  )}
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.32rem',
+                  minWidth: 0,
+                  fontSize: '0.71rem',
+                  color: '#e6fffc',
+                }}
+              >
+                <BellRing size={11} style={{ color: '#7ee6dc', flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Waiting on <strong>{inv.targetName || 'player'}</strong>
                 </span>
-              </div>
-              {occupants.length > 0 && (
-                <div
-                  style={{
-                    fontSize: '0.66rem',
-                    color: 'var(--text-muted)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    width: '100%',
-                  }}
+              </span>
+              {onCancelInvite && (
+                <button
+                  type="button"
+                  data-testid="cancel-outgoing-invite-btn"
+                  className="btn btn-sm"
+                  style={{ padding: '0.12rem 0.34rem', fontSize: '0.64rem', flexShrink: 0 }}
+                  onClick={() => onCancelInvite(inv.id)}
+                  title={`Cancel private chat request to ${inv.targetName || 'player'}`}
+                  aria-label={`Cancel private chat request to ${inv.targetName || 'player'}`}
                 >
-                  {occupants.map((o) => o.name).join(', ')}
-                </div>
+                  <X size={10} />
+                </button>
               )}
-            </button>
-          );
-        })}
-      </div>
-
-      {isSpectator && !canSeeGrim && (
-        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', lineHeight: 1.35, padding: '0.1rem 0.15rem' }}>
-          Private voice rooms and Follow Player unlock once the Storyteller approves your Grimoire request.
+            </div>
+          ))}
         </div>
       )}
 
-      {/* Active Ad-Hoc Private Whispers */}
+      {/* Active Ad-Hoc Private Whispers (pinned at top of rooms list) */}
       {!(isSpectator && !canSeeGrim) && activePrivateRooms.length > 0 && (
         <div
           style={{
-            paddingTop: '0.5rem',
-            borderTop: '1px solid var(--border-subtle)',
+            paddingBottom: '0.45rem',
+            borderBottom: '1px solid var(--border-subtle)',
             display: 'flex',
             flexDirection: 'column',
             gap: '0.32rem',
@@ -937,18 +1123,73 @@ export const VoicePanel: React.FC<Props> = ({
                     <Lock size={11} style={{ flexShrink: 0 }} />
                     <span>{isHere ? 'Your Private Whisper' : 'Private Whisper'}</span>
                   </div>
-                  <div
-                    style={{
-                      fontSize: '0.67rem',
-                      color: 'var(--text-muted)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title={occupants.map((o) => o.name).join(', ')}
-                  >
-                    {occupants.map((o) => o.name).join(', ')}
-                  </div>
+                  {isStoryteller && onKickFromRoom ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.24rem',
+                        marginTop: '0.18rem',
+                      }}
+                    >
+                      {occupants.map((o) => {
+                        const canKick = o.id !== youId && !storytellerIds?.has(o.id);
+                        return (
+                          <span
+                            key={o.id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.2rem',
+                              fontSize: '0.65rem',
+                              color: 'var(--text-secondary)',
+                              background: 'rgba(16, 12, 10, 0.5)',
+                              border: '1px solid var(--border-subtle)',
+                              borderRadius: '999px',
+                              padding: '0.06rem 0.34rem',
+                            }}
+                          >
+                            <span>{o.name}</span>
+                            {canKick && (
+                              <button
+                                type="button"
+                                title={`Remove ${o.name} from private room (return to Town Square)`}
+                                aria-label={`Remove ${o.name} from private room`}
+                                onClick={() => onKickFromRoom(o.id)}
+                                style={{
+                                  display: 'inline-grid',
+                                  placeItems: 'center',
+                                  width: 13,
+                                  height: 13,
+                                  borderRadius: '999px',
+                                  border: 'none',
+                                  padding: 0,
+                                  background: 'rgba(153, 38, 38, 0.35)',
+                                  color: '#f7c5be',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <X size={9} />
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        fontSize: '0.67rem',
+                        color: 'var(--text-muted)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={occupants.map((o) => o.name).join(', ')}
+                    >
+                      {occupants.map((o) => o.name).join(', ')}
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
                   {isHere ? (
@@ -1008,15 +1249,196 @@ export const VoicePanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Start Private Call / Invite Someone to Current Room */}
-      {onInviteToRoom && inviteTargets.length > 0 && (
+      {/* Voice Rooms */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+        {isNight && (
+          <div
+            style={{
+              fontSize: '0.72rem',
+              color: '#dbeaff',
+              background: 'rgba(29, 44, 82, 0.45)',
+              border: '1px solid rgba(156, 192, 245, 0.42)',
+              borderRadius: '6px',
+              padding: '0.36rem 0.52rem',
+              lineHeight: 1.38,
+            }}
+          >
+            {isStoryteller
+              ? 'Night Phase: whisper rooms are closed. Storyteller Sanctum stays open for STs & Grimoire spectators, and you can discreetly pull players in or start a private call below.'
+              : canSeeGrim
+              ? 'Night Phase: whisper rooms are closed. Storyteller Sanctum stays open so you can listen in on Storytellers.'
+              : 'Night Phase: side rooms are closed. Only private whispers with the Storyteller are open and stay hidden from other players.'}
+          </div>
+        )}
+        {!isNight && whisperCurfewActive && !isStoryteller && (
+          <div
+            style={{
+              fontSize: '0.72rem',
+              color: '#f3cf9b',
+              background: 'rgba(153, 38, 38, 0.18)',
+              border: '1px solid var(--border-wax)',
+              borderRadius: '6px',
+              padding: '0.32rem 0.48rem',
+            }}
+          >
+            Whisper Curfew is active: private side rooms are closed until the next day.
+          </div>
+        )}
+        {VOICE_ROOMS.filter((room) => {
+          if (room.id === 'town-square') return true;
+          if (room.id === 'sanctum') {
+            // Storyteller Sanctum is always open Day & Night for STs & Grimoire-approved spectators,
+            // and only visible to a regular player if they were discreetly pulled into it.
+            return isStoryteller || canSeeGrim || (media.joined && media.activeRoom === 'sanctum');
+          }
+          if (isNight) return false;
+          if (isSpectator && !canSeeGrim) return false;
+          if (whisperCurfewActive && !isStoryteller) return false;
+          return true;
+        }).map((room) => {
+          const isActive = media.activeRoom === room.id;
+          const occupants =
+            hideNightPresence && room.id === 'town-square' ? [] : occupantsByRoom.get(room.id) || [];
+          return (
+            <button
+              key={room.id}
+              type="button"
+              className="wt-voice-room-btn"
+              onMouseEnter={() => media.prepareConnection()}
+              onFocus={() => media.prepareConnection()}
+              onClick={() => {
+                onFollowPlayer?.(null);
+                void (media.joined ? media.switchRoom(room.id) : media.join(room.id));
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.16rem',
+                padding: '0.38rem 0.55rem',
+                borderRadius: '6px',
+                border: `1px solid ${
+                  isActive && media.joined ? 'var(--border-brass)' : 'var(--border-subtle)'
+                }`,
+                background:
+                  isActive && media.joined ? 'var(--accent-brass-dim)' : 'rgba(212, 195, 160, 0.03)',
+                color: isActive && media.joined ? '#f2e6cf' : 'var(--text-secondary)',
+                fontSize: '0.76rem',
+                textAlign: 'left',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '0.35rem' }}>
+                <span>{room.label}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                  {occupants.length > 0 && (
+                    <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                      {occupants.length}
+                    </span>
+                  )}
+                  {isActive && media.joined && (
+                    <span style={{ fontSize: '0.64rem', color: '#a5c79b', fontWeight: 600 }}>
+                      Joined
+                    </span>
+                  )}
+                </span>
+              </div>
+              {occupants.length > 0 && (
+                room.id !== 'town-square' && isStoryteller && onKickFromRoom ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '0.24rem',
+                      width: '100%',
+                    }}
+                  >
+                    {occupants.map((o) => {
+                      const canKick = o.id !== youId && !storytellerIds?.has(o.id);
+                      return (
+                        <span
+                          key={o.id}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            fontSize: '0.65rem',
+                            color: 'var(--text-secondary)',
+                            background: 'rgba(16, 12, 10, 0.5)',
+                            border: '1px solid var(--border-subtle)',
+                            borderRadius: '999px',
+                            padding: '0.06rem 0.34rem',
+                          }}
+                        >
+                          <span>{o.name}</span>
+                          {canKick && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              title={`Remove ${o.name} from ${room.label} (return to Town Square)`}
+                              aria-label={`Remove ${o.name} from ${room.label}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onKickFromRoom(o.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  onKickFromRoom(o.id);
+                                }
+                              }}
+                              style={{
+                                display: 'inline-grid',
+                                placeItems: 'center',
+                                width: 13,
+                                height: 13,
+                                borderRadius: '999px',
+                                background: 'rgba(153, 38, 38, 0.35)',
+                                color: '#f7c5be',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <X size={9} />
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      fontSize: '0.66rem',
+                      color: 'var(--text-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      width: '100%',
+                    }}
+                  >
+                    {occupants.map((o) => o.name).join(', ')}
+                  </div>
+                )
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {isSpectator && !canSeeGrim && (
+        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', lineHeight: 1.35, padding: '0.1rem 0.15rem' }}>
+          Private voice rooms and Follow Player unlock once the Storyteller approves your Grimoire request.
+        </div>
+      )}
+
+      {/* Start Private Chat or Voice/Video Room: direct player dropdown + Invite */}
+      {(onInviteToRoom || onOpenInviteModal) && inviteTargets.length > 0 && (
         <div
           style={{
             paddingTop: '0.5rem',
             borderTop: '1px solid var(--border-subtle)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.32rem',
+            gap: '0.36rem',
           }}
         >
           <div
@@ -1025,50 +1447,211 @@ export const VoicePanel: React.FC<Props> = ({
               color: 'var(--text-muted)',
               textTransform: 'uppercase',
               letterSpacing: '0.06em',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.35rem',
             }}
           >
-            {isNight
-              ? isStoryteller
-                ? 'Private Night Call (Hidden)'
-                : 'Private Call with Storyteller'
-              : media.joined && media.activeRoom !== 'town-square'
-              ? 'Invite Into This Room'
-              : 'Start Private Call'}
+            <span>
+              {media.joined && media.activeRoom === 'sanctum' && isStoryteller
+                ? 'Pull Into Sanctum'
+                : isNight
+                ? isStoryteller
+                  ? textOnlyMode
+                    ? 'Private Night Chat'
+                    : 'Private Night Call'
+                  : textOnlyMode
+                  ? 'Chat with Storyteller'
+                  : 'Call Storyteller'
+                : media.joined && media.activeRoom !== 'town-square'
+                ? 'Invite to This Room'
+                : textOnlyMode
+                ? 'Start Private Chat'
+                : 'Start Private Room'}
+            </span>
+            {onOpenInviteModal && inviteTargets.length > 1 && (
+              <button
+                type="button"
+                onClick={onOpenInviteModal}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  fontSize: '0.65rem',
+                  color: 'var(--accent-brass)',
+                  cursor: 'pointer',
+                }}
+                title="Open searchable player invite modal"
+              >
+                Search all
+              </button>
+            )}
           </div>
-          <div style={{ display: 'flex', gap: '0.32rem' }}>
-            <select
-              className="input"
-              value={inviteTargetId}
-              onChange={(e) => setInviteTargetId(e.target.value)}
-              style={{ padding: '0.3rem 0.45rem', fontSize: '0.74rem', flex: 1, minWidth: 0 }}
-            >
-              <option value="">Select player…</option>
-              {inviteTargets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+          {onInviteToRoom ? (
+            <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
+              <select
+                className="input"
+                aria-label="Choose a player to invite to a private room"
+                value={
+                  inviteTargets.some((t) => t.id === selectedInviteId)
+                    ? selectedInviteId
+                    : ''
+                }
+                onChange={(e) => setSelectedInviteId(e.target.value)}
+                style={{ flex: 1, minWidth: 0, padding: '0.32rem 0.45rem', fontSize: '0.75rem' }}
+              >
+                <option value="">Choose player…</option>
+                {inviteTargets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!inviteTargets.some((t) => t.id === selectedInviteId)}
+                style={{ fontSize: '0.73rem', padding: '0.34rem 0.55rem', flexShrink: 0 }}
+                onClick={() => {
+                  const target = inviteTargets.find((t) => t.id === selectedInviteId);
+                  if (!target) return;
+                  onInviteToRoom(target.id);
+                  setSelectedInviteId('');
+                }}
+                title={
+                  textOnlyMode
+                    ? 'Invite selected player to a private text room'
+                    : 'Invite selected player to a private voice & video room'
+                }
+              >
+                <BellRing size={12} /> Invite
+              </button>
+            </div>
+          ) : onOpenInviteModal ? (
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={!inviteTargetId}
-              style={{ fontSize: '0.72rem', padding: '0.28rem 0.55rem', flexShrink: 0 }}
-              onClick={() => {
-                if (!inviteTargetId) return;
-                const chosen = inviteTargets.find((t) => t.id === inviteTargetId);
-                onInviteToRoom(inviteTargetId);
-                setInvitedFeedback(`Rang ${chosen?.name || 'player'}!`);
-                setInviteTargetId('');
-                window.setTimeout(() => setInvitedFeedback(null), 3000);
-              }}
-              title="Ring this player to join a private voice/video room"
+              style={{ width: '100%', justifyContent: 'center', fontSize: '0.75rem', padding: '0.38rem 0.6rem' }}
+              onClick={onOpenInviteModal}
+              title="Open modal to invite a player to a room"
             >
-              <BellRing size={12} /> Ring
+              <BellRing size={13} />
+              {textOnlyMode ? 'Invite to Private Chat...' : 'Invite to Private Room...'}
             </button>
+          ) : null}
+        </div>
+      )}
+
+      {/* Inline Room Text Chat when LiveKit is not configured */}
+      {textOnlyMode && media.joined && (
+        <div
+          style={{
+            paddingTop: '0.5rem',
+            borderTop: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.4rem',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '0.67rem',
+              color: 'var(--text-muted)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.06em',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+              <MessageSquare size={11} /> {formatVoiceRoomLabel(media.activeRoom)} Chat
+            </span>
+            <span>{activeRoomMessages.length}</span>
           </div>
-          {invitedFeedback && (
-            <div style={{ fontSize: '0.68rem', color: '#a5c79b' }}>{invitedFeedback}</div>
+
+          <div
+            ref={roomChatListRef}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.35rem',
+              maxHeight: '190px',
+              minHeight: '90px',
+              overflowY: 'auto',
+              padding: '0.35rem',
+              borderRadius: '6px',
+              background: 'rgba(14, 10, 8, 0.55)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            {activeRoomMessages.length === 0 ? (
+              <div
+                style={{
+                  fontSize: '0.73rem',
+                  color: 'var(--text-muted)',
+                  textAlign: 'center',
+                  padding: '0.9rem 0.4rem',
+                }}
+              >
+                No messages in {formatVoiceRoomLabel(media.activeRoom)} yet.
+              </div>
+            ) : (
+              activeRoomMessages.map((m) => {
+                const mine = m.senderId === youId;
+                return (
+                  <div
+                    key={m.id}
+                    style={{
+                      alignSelf: mine ? 'flex-end' : 'flex-start',
+                      maxWidth: '90%',
+                      padding: '0.34rem 0.5rem',
+                      borderRadius: '7px',
+                      background: mine ? 'rgba(153, 38, 38, 0.28)' : 'rgba(212, 195, 160, 0.08)',
+                      border: `1px solid ${mine ? 'var(--border-wax)' : 'var(--border-subtle)'}`,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.64rem', color: '#bfa980', marginBottom: '0.08rem' }}>
+                      {mine ? 'You' : m.senderName}
+                    </div>
+                    <div
+                      className="serif-body"
+                      style={{ fontSize: '0.82rem', lineHeight: 1.32, color: '#efe5d1', wordBreak: 'break-word' }}
+                    >
+                      {m.body}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {!isSpectator && onSendRoomChat ? (
+            <div style={{ display: 'flex', gap: '0.3rem' }}>
+              <input
+                className="input"
+                style={{ padding: '0.36rem 0.5rem', fontSize: '0.78rem' }}
+                placeholder={`Message ${formatVoiceRoomLabel(media.activeRoom)}…`}
+                value={roomChatDraft}
+                maxLength={500}
+                onChange={(e) => setRoomChatDraft(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && submitRoomChat()}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={submitRoomChat}
+                disabled={!roomChatDraft.trim()}
+                title="Send message to current room"
+              >
+                <Send size={12} />
+              </button>
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+              Spectators can read room chat only.
+            </div>
           )}
         </div>
       )}

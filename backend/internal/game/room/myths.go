@@ -24,6 +24,33 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				mythID = strings.TrimSpace(msg.Role.ID)
 			}
 			if mythID != "" {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					inShadowScript := false
+					for _, role := range r.State.Shadow.Script.Roles {
+						if role.ID == mythID && role.Team == "myth" {
+							inShadowScript = true
+							break
+						}
+					}
+					if inShadowScript {
+						found := false
+						next := make([]string, 0, len(r.State.Shadow.ActiveMyths))
+						for _, id := range r.State.Shadow.ActiveMyths {
+							if id == mythID {
+								found = true
+								continue
+							}
+							next = append(next, id)
+						}
+						if found {
+							r.State.Shadow.ActiveMyths = next
+						} else {
+							r.State.Shadow.ActiveMyths = append(next, mythID)
+						}
+						dirty = true
+						break
+					}
+				}
 				inScript := false
 				for _, role := range r.State.Script.Roles {
 					if role.ID == mythID && role.Team == "myth" {
@@ -96,7 +123,7 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	case "cast_lot":
 		if c.IsStoryteller && r.hasActiveMythLocked("grim_fair_coin") {
 			kind := strings.ToLower(strings.TrimSpace(msg.LotKind))
-			if kind != "die" {
+			if kind != "die" && kind != "rps" {
 				kind = "coin"
 			}
 			sides := 2
@@ -106,6 +133,17 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				result = cryptoIntRange(2)
 				if result == 2 {
 					outcome = "Tails"
+				}
+			} else if kind == "rps" {
+				sides = 3
+				result = cryptoIntRange(3)
+				switch result {
+				case 1:
+					outcome = "Rock"
+				case 2:
+					outcome = "Paper"
+				default:
+					outcome = "Scissors"
 				}
 			} else {
 				sides = msg.LotSides
@@ -150,6 +188,7 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			return false, true
 		}
 		kind := strings.ToLower(strings.TrimSpace(msg.TimerKind))
+		isPrivate := false
 		switch kind {
 		case "dusk":
 			if !r.hasActiveMythLocked("grim_swift_dusk") {
@@ -158,6 +197,11 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		case "recess", "debate":
 			if !r.hasActiveMythLocked("grim_hearth_keeper") {
 				return false, true
+			}
+		case "private":
+			isPrivate = true
+			if msg.IsPrivate != nil {
+				isPrivate = *msg.IsPrivate
 			}
 		default:
 			return false, true
@@ -189,6 +233,8 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 				label = "Table Recess"
 			case "debate":
 				label = "Debate Timer"
+			case "private":
+				label = "Private Timer"
 			}
 		}
 		if runes := []rune(label); len(runes) > 48 {
@@ -203,9 +249,16 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			RemainingMs: durMs,
 			StartedAt:   time.Now().UnixMilli(),
 			Paused:      false,
+			IsPrivate:   isPrivate,
 			CreatedBy:   r.displayNameForLocked(c.ID, c.Name),
 		}
 		dirty = true
+
+	case "toggle_table_timer_public":
+		if c.IsStoryteller && r.State.TableTimer != nil {
+			r.State.TableTimer.IsPrivate = !r.State.TableTimer.IsPrivate
+			dirty = true
+		}
 
 	case "pause_table_timer":
 		if c.IsStoryteller && r.State.TableTimer != nil && !r.State.TableTimer.Paused {
@@ -293,19 +346,41 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 
 	case "clear_open_grave":
-		if c.IsStoryteller && r.State.OpenGraveReveal != nil {
-			r.State.OpenGraveReveal = nil
-			dirty = true
+		if c.IsStoryteller {
+			if r.isShadowSlotLocked(msg.GameSlot) && r.State.Shadow.OpenGraveReveal != nil {
+				r.State.Shadow.OpenGraveReveal = nil
+				dirty = true
+			} else if r.State.OpenGraveReveal != nil {
+				r.State.OpenGraveReveal = nil
+				dirty = true
+			}
 		}
 
 	case "toggle_departed":
 		if c.IsStoryteller && msg.TargetID != "" {
 			if p := r.findPlayer(msg.TargetID); p != nil {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if ps.IsDeparted {
+						ps.IsDeparted = false
+						r.recomputeActiveNominationThresholdLocked("shadow")
+						dirty = true
+					} else if r.hasActiveMythLocked("grim_departed_guest") {
+						ps.IsDeparted = true
+						r.clearBlockIfPlayerRemovedLocked(p.ID, "shadow")
+						r.recomputeActiveNominationThresholdLocked("shadow")
+						dirty = true
+					}
+					break
+				}
 				if p.IsDeparted {
 					p.IsDeparted = false
+					r.recomputeActiveNominationThresholdLocked("hearth")
 					dirty = true
 				} else if r.hasActiveMythLocked("grim_departed_guest") {
 					p.IsDeparted = true
+					r.clearBlockIfPlayerRemovedLocked(p.ID, "hearth")
+					r.recomputeActiveNominationThresholdLocked("hearth")
 					dirty = true
 				}
 			}
@@ -318,6 +393,17 @@ func (r *Room) handleMythActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		}
 		if targetID != "" {
 			if p := r.findPlayer(targetID); p != nil {
+				if r.isShadowSlotLocked(msg.GameSlot) {
+					ps := r.ensureShadowPlayerLocked(p.ID)
+					if ps.IsSilentWitness {
+						ps.IsSilentWitness = false
+						dirty = true
+					} else if r.hasActiveMythLocked("grim_silent_witness") {
+						ps.IsSilentWitness = true
+						dirty = true
+					}
+					break
+				}
 				if p.IsSilentWitness {
 					p.IsSilentWitness = false
 					dirty = true

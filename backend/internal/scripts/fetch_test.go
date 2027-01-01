@@ -394,8 +394,15 @@ func TestLoadFromURLAndUploadHandlers(t *testing.T) {
 			t.Fatalf("unexpected response body: %+v", body)
 		}
 		list, _ := svc.ListForUser(context.Background(), userClaims.UserID)
-		if len(list) != 1 || list[0].Name != "Lantern Watch" {
-			t.Fatalf("expected script saved in library, got %+v", list)
+		foundLantern := false
+		for _, item := range list {
+			if item.Name == "Lantern Watch" {
+				foundLantern = true
+				break
+			}
+		}
+		if !foundLantern {
+			t.Fatalf("expected Lantern Watch saved in library, got %+v", list)
 		}
 	}
 

@@ -16,7 +16,7 @@ export const TOKEN_ART_STYLES: TokenArtStyleDef[] = [
   { id: 'engraved_svg', label: 'Engraved Line', desc: 'Crisp vector stencils' },
 ];
 
-/** Icon keys that have a generated monochrome woodcut WebP in /tokens/woodcut/<key>.webp (60 of 81 complete) */
+/** Icon keys that have a generated monochrome woodcut WebP in /images/tokens/woodcut/<key>.webp (60 of 81 complete) */
 export const WOODCUT_ICON_KEYS = new Set<string>([
   'anchor',
   'axe',
@@ -34,6 +34,8 @@ export const WOODCUT_ICON_KEYS = new Set<string>([
   'claw',
   'cloak',
   'clock',
+  'coin_heads',
+  'coin_tails',
   'compass',
   'crossbow',
   'crown',
@@ -101,7 +103,7 @@ export const WOODCUT_ICON_KEYS = new Set<string>([
   'wolf',
 ]);
 
-/** Icon keys that have a generated full-color painted WebP in /tokens/painted/<key>.webp */
+/** Icon keys that have a generated full-color painted WebP in /images/tokens/painted/<key>.webp */
 export const PAINTED_ICON_KEYS = new Set<string>([
   'anchor',
   'axe',
@@ -119,6 +121,8 @@ export const PAINTED_ICON_KEYS = new Set<string>([
   'claw',
   'cloak',
   'clock',
+  'coin_heads',
+  'coin_tails',
   'compass',
   'crossbow',
   'crown',

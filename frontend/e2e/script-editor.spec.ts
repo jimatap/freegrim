@@ -105,7 +105,7 @@ test.describe('Script Editor, Engraved Icons & AI Script Forge', () => {
     expect(silverfang.reminders).toContain('Hunted');
 
     // Save to Account Library and confirm it appears in Lobby Saved Scripts
-    await page.getByRole('button', { name: /Save to Library/i }).click();
+    await page.getByTitle('Save to your account library').click();
     await expect(page.getByText(new RegExp(`Saved "${scriptName}"`))).toBeVisible();
 
     await page.getByRole('button', { name: /^Lobby$/i }).click();

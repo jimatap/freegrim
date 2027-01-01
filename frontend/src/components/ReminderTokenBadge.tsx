@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ReminderToken, Role } from '../types/game';
+import { PAINTED_ICON_KEYS, useTokenArtStyle, WOODCUT_ICON_KEYS } from '../tokenArt';
 import { ROLE_ICONS, type TokenIconComponent } from './RoleIcon';
 import { ReminderTooltip } from './ReminderTooltip';
 
@@ -180,12 +181,90 @@ export function resolveReminderIcon(iconKey?: string, label?: string): TokenIcon
   return Bookmark;
 }
 
+/** Resolve an icon key that matches our raster artwork library (painted/woodcut) when available. */
+export function resolveReminderArtworkKey(iconKey?: string, label?: string): string | undefined {
+  if (iconKey && (PAINTED_ICON_KEYS.has(iconKey) || WOODCUT_ICON_KEYS.has(iconKey))) {
+    return iconKey;
+  }
+  const lower = (label || '').toLowerCase();
+  if (lower.includes('impair') || lower.includes('poison') || lower.includes('drunk')) return 'flask';
+  if (lower.includes('shield') || lower.includes('protect') || lower.includes('safe') || lower.includes('spare')) return 'shield';
+  if (lower.includes('dead') || lower.includes('slain') || lower.includes('kill') || lower.includes('execut') || lower.includes('die')) return 'skull';
+  if (lower.includes('decoy') || lower.includes('red') || lower.includes('false') || lower.includes('watch')) return 'eye';
+  if (lower.includes('master') || lower.includes('king') || lower.includes('royal')) return 'crown';
+  if (lower.includes('mark') || lower.includes('target') || lower.includes('pick') || lower.includes('chose')) return 'crossbow';
+  if (lower.includes('note') || lower.includes('custom')) return 'feather';
+  return undefined;
+}
+
+/** Renders the role/reminder artwork using the user's preferred painted/woodcut token art, falling back to vector icon. */
+export const ReminderArtwork: React.FC<{
+  iconKey?: string;
+  label?: string;
+  size: number;
+  tintColor?: string;
+}> = ({ iconKey, label, size, tintColor = '#fff6e6' }) => {
+  const artStyle = useTokenArtStyle();
+  const artKey = resolveReminderArtworkKey(iconKey, label);
+  const useWoodcut = Boolean(artKey && artStyle === 'woodcut' && WOODCUT_ICON_KEYS.has(artKey));
+  const usePainted = Boolean(
+    artKey && (artStyle === 'painted' || !useWoodcut) && artStyle !== 'engraved_svg' && PAINTED_ICON_KEYS.has(artKey)
+  );
+
+  if (usePainted && artKey) {
+    return (
+      <img
+        src={`/images/tokens/painted/${artKey}.webp`}
+        alt=""
+        draggable={false}
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'contain',
+          display: 'block',
+          filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72))',
+        }}
+      />
+    );
+  }
+  if (useWoodcut && artKey) {
+    return (
+      <div
+        aria-hidden="true"
+        style={{
+          width: size,
+          height: size,
+          backgroundColor: tintColor,
+          maskImage: `url(/images/tokens/woodcut/${artKey}.webp)`,
+          WebkitMaskImage: `url(/images/tokens/woodcut/${artKey}.webp)`,
+          maskSize: 'contain',
+          WebkitMaskSize: 'contain',
+          maskRepeat: 'no-repeat',
+          WebkitMaskRepeat: 'no-repeat',
+          maskPosition: 'center',
+          WebkitMaskPosition: 'center',
+          filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65))',
+        }}
+      />
+    );
+  }
+  const Icon = resolveReminderIcon(iconKey, label);
+  return (
+    <Icon
+      size={size}
+      strokeWidth={2.35}
+      style={{ filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65))' }}
+    />
+  );
+};
+
 interface Props {
   token: ReminderToken;
   role?: Role;
   /** Compact circular token for the Town Circle vs. slightly larger interactive token for panels/modals. */
   variant?: 'circle' | 'chip';
   size?: number;
+  /** Override whether to display the text label beneath a circle token (defaults to true only for custom tokens). */
   showLabel?: boolean;
   isPrivateNote?: boolean;
   /** Show rich hover tooltip explaining the reminder token (default: true). */
@@ -200,21 +279,22 @@ export const ReminderTokenBadge: React.FC<Props> = ({
   role,
   variant = 'circle',
   size,
-  showLabel = true,
+  showLabel,
   isPrivateNote = false,
   showTooltip = true,
   description,
   onRemove,
 }) => {
-  const Icon = resolveReminderIcon(token.iconKey || role?.iconKey, token.label);
+  const artIconKey = token.iconKey || role?.iconKey;
   const accent = token.color || '#b88428';
   const removeHint = onRemove ? 'Click to remove from this seat' : undefined;
   const resolvedDescription =
     description?.trim() || role?.reminderDescriptions?.[token.label]?.trim() || undefined;
+  const shouldShowLabel = showLabel ?? Boolean(token.isCustom);
 
   if (variant === 'circle') {
     const discPx = size ?? 26;
-    const iconPx = Math.max(11, Math.round(discPx * 0.52));
+    const iconPx = Math.max(14, Math.round(discPx * 0.66));
 
     const content = (
       <div
@@ -229,17 +309,18 @@ export const ReminderTokenBadge: React.FC<Props> = ({
         onClick={onRemove}
       >
         <div
-          className="wt-parchment-disc"
+          data-testid="reminder-token-disc"
           style={{
             position: 'relative',
             width: discPx,
             height: discPx,
             borderRadius: '999px',
+            background: `radial-gradient(circle at 35% 30%, ${accent}e6, #18110e)`,
             border: `2px ${isPrivateNote ? 'dashed' : 'solid'} ${accent}`,
-            boxShadow: `inset 0 0 8px ${accent}55, 0 2px 6px rgba(0, 0, 0, 0.72)`,
+            boxShadow: `inset 0 0 8px ${accent}66, 0 2px 7px rgba(0, 0, 0, 0.78)`,
             display: 'grid',
             placeItems: 'center',
-            color: accent,
+            color: '#fff6e6',
             flexShrink: 0,
           }}
         >
@@ -248,17 +329,13 @@ export const ReminderTokenBadge: React.FC<Props> = ({
               position: 'absolute',
               inset: 1.5,
               borderRadius: '999px',
-              border: `1px solid ${accent}88`,
+              border: '1px solid rgba(255, 246, 230, 0.28)',
               pointerEvents: 'none',
             }}
           />
-          <Icon
-            size={iconPx}
-            strokeWidth={2.35}
-            style={{ filter: 'drop-shadow(0 1px 0 rgba(255, 248, 232, 0.65))' }}
-          />
+          <ReminderArtwork iconKey={artIconKey} label={token.label} size={iconPx} tintColor="#fff6e6" />
         </div>
-        {showLabel && (
+        {shouldShowLabel && (
           <span
             style={{
               fontSize: '0.56rem',
@@ -321,20 +398,20 @@ export const ReminderTokenBadge: React.FC<Props> = ({
       }}
     >
       <span
-        className="wt-parchment-disc"
         style={{
           width: discPx,
           height: discPx,
           borderRadius: '999px',
+          background: `radial-gradient(circle at 35% 30%, ${accent}e6, #18110e)`,
           border: `1.5px solid ${accent}`,
           boxShadow: `inset 0 0 6px ${accent}55`,
           display: 'grid',
           placeItems: 'center',
-          color: accent,
+          color: '#fff6e6',
           flexShrink: 0,
         }}
       >
-        <Icon size={iconPx} strokeWidth={2.3} />
+        <ReminderArtwork iconKey={artIconKey} label={token.label} size={Math.max(13, Math.round(discPx * 0.68))} tintColor="#fff6e6" />
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.12 }}>
         <span style={{ fontSize: '0.76rem', fontWeight: 600 }}>{token.label}</span>

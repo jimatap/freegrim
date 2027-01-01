@@ -15,6 +15,11 @@ const DEFAULT_APP_CONFIG: PublicAppConfig = {
   umamiWebsiteId: '',
   umamiScriptUrl: '',
   selfHostedAllUnlocked: true,
+  voiceConfigured: true,
+  voiceProviders: {
+    livekit: true,
+    cloudflare: false,
+  },
 };
 
 const AppConfigContext = createContext<PublicAppConfig>(DEFAULT_APP_CONFIG);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, Moon, Send, X } from 'lucide-react';
+import { Check, Eye, Moon, Send, Sun, X } from 'lucide-react';
 import type { Player, PlayerNotice, Role } from '../types/game';
+import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { ReminderTokenBadge } from './ReminderTokenBadge';
 import { RoleIcon, TEAM_COLORS } from './RoleIcon';
@@ -10,6 +11,7 @@ interface Props {
   notice: PlayerNotice | null;
   roles: Role[];
   players: Player[];
+  hearthShadowMode?: boolean;
   onClose: () => void;
   onRespond?: (payload: {
     noticeId: string;
@@ -19,7 +21,7 @@ interface Props {
   }) => void;
 }
 
-export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onClose, onRespond }) => {
+export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, hearthShadowMode = false, onClose, onRespond }) => {
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [textReply, setTextReply] = useState('');
@@ -47,6 +49,9 @@ export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onC
   const nameRadiusPct = seatCount <= 8 ? 44.5 : 46;
   const reminderRadiusPct = seatCount <= 8 ? 20.5 : seatCount <= 12 ? 22 : 23.5;
 
+  const noticeSlot = notice.gameSlot === 'shadow' ? 'shadow' : 'hearth';
+  const slotTheme = HEARTH_SHADOW_THEMES[noticeSlot];
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -57,7 +62,7 @@ export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onC
           display: 'flex',
           flexDirection: 'column',
           gap: '0.9rem',
-          borderColor: 'var(--border-brass)',
+          borderColor: hearthShadowMode ? slotTheme.border : 'var(--border-brass)',
           maxHeight: '92vh',
           overflowY: 'auto',
         }}
@@ -66,13 +71,15 @@ export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onC
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             {notice.kind === 'grimoire' ? (
-              <Eye size={18} color="#c49852" />
+              <Eye size={18} color={hearthShadowMode ? slotTheme.accent : '#c49852'} />
+            ) : hearthShadowMode && noticeSlot === 'hearth' ? (
+              <Sun size={18} color={slotTheme.accent} />
             ) : (
-              <Moon size={18} color="#c49852" />
+              <Moon size={18} color={hearthShadowMode ? slotTheme.accent : '#c49852'} />
             )}
             <div>
-              <div style={{ fontSize: '0.68rem', color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                Private Storyteller Card · Night {notice.night}
+              <div style={{ fontSize: '0.68rem', color: hearthShadowMode ? slotTheme.bright : '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                {hearthShadowMode ? `${slotTheme.label} · ` : ''}Private Storyteller Card · Night {notice.night}
               </div>
               <h2 className="display-title" style={{ margin: 0, fontSize: '1.25rem', color: '#f2e6cf' }}>
                 {notice.title}
@@ -356,68 +363,121 @@ export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onC
           </div>
         )}
 
-        {notice.kind === 'prompt' && (() => {
+        {notice.response && (() => {
+          const respPlayers = (notice.response.playerIds || [])
+            .map((id) => playerMap.get(id))
+            .filter(Boolean) as Player[];
+          const respRoles = (notice.response.roleIds || [])
+            .map((id) => roleMap.get(id))
+            .filter(Boolean) as Role[];
+          return (
+            <div
+              style={{
+                padding: '0.7rem 0.85rem',
+                borderRadius: '8px',
+                background: 'rgba(126, 200, 126, 0.1)',
+                border: '1px solid rgba(126, 200, 126, 0.45)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.45rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', fontWeight: 700, color: '#a5e0a5' }}>
+                <Check size={14} /> Response Sent to Storyteller
+              </div>
+              {respPlayers.length > 0 && (
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {respPlayers.map((p) => (
+                    <span
+                      key={p.id}
+                      className="badge"
+                      style={{ color: '#f2e6cf', borderColor: 'var(--border-brass)', background: '#241b15', fontSize: '0.84rem' }}
+                    >
+                      {p.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {respRoles.length > 0 && (
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {respRoles.map((r) => (
+                    <span
+                      key={r.id}
+                      className="badge"
+                      style={{ color: '#f2e6cf', borderColor: 'var(--border-brass)', background: '#241b15', fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    >
+                      <RoleIcon role={r} diameter={20} />
+                      {r.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {notice.response.choice && (
+                <div className="serif-body" style={{ fontSize: '0.96rem', color: '#f2e6cf', fontWeight: 600 }}>
+                  {notice.response.choice}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {!notice.response && onRespond && notice.kind !== 'prompt' && (
+          <div
+            style={{
+              padding: '0.75rem 0.85rem',
+              borderRadius: '8px',
+              background: 'rgba(196, 152, 82, 0.08)',
+              border: '1px solid var(--border-brass)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                Reply to Storyteller
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onRespond({ noticeId: notice.id, choice: 'Got it' });
+                  onClose();
+                }}
+              >
+                <Check size={13} /> Got It
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <input
+                className="input"
+                style={{ flex: 1, fontSize: '0.88rem' }}
+                placeholder="Type a custom response..."
+                value={textReply}
+                maxLength={400}
+                onChange={(e) => setTextReply(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && textReply.trim()) {
+                    onRespond({ noticeId: notice.id, choice: textReply.trim() });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!textReply.trim()}
+                onClick={() => onRespond({ noticeId: notice.id, choice: textReply.trim() })}
+              >
+                <Send size={13} /> Send Reply
+              </button>
+            </div>
+          </div>
+        )}
+
+        {notice.kind === 'prompt' && !notice.response && (() => {
           const maxPick = Math.max(1, notice.promptCount || 1);
           const seatedPlayers = players.filter((p) => !p.isEmpty);
           const selectableRoles = roles.filter((r) => r.team !== 'myth');
-
-          if (notice.response) {
-            const respPlayers = (notice.response.playerIds || [])
-              .map((id) => playerMap.get(id))
-              .filter(Boolean) as Player[];
-            const respRoles = (notice.response.roleIds || [])
-              .map((id) => roleMap.get(id))
-              .filter(Boolean) as Role[];
-            return (
-              <div
-                style={{
-                  padding: '0.7rem 0.85rem',
-                  borderRadius: '8px',
-                  background: 'rgba(126, 200, 126, 0.1)',
-                  border: '1px solid rgba(126, 200, 126, 0.45)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.45rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', fontWeight: 700, color: '#a5e0a5' }}>
-                  <Check size={14} /> Response Sent to Storyteller
-                </div>
-                {respPlayers.length > 0 && (
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                    {respPlayers.map((p) => (
-                      <span
-                        key={p.id}
-                        className="badge"
-                        style={{ color: '#f2e6cf', borderColor: 'var(--border-brass)', background: '#241b15', fontSize: '0.84rem' }}
-                      >
-                        {p.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {respRoles.length > 0 && (
-                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    {respRoles.map((r) => (
-                      <span
-                        key={r.id}
-                        className="badge"
-                        style={{ color: '#f2e6cf', borderColor: 'var(--border-brass)', background: '#241b15', fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                      >
-                        <RoleIcon role={r} diameter={20} />
-                        {r.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {notice.response.choice && (
-                  <div className="serif-body" style={{ fontSize: '0.96rem', color: '#f2e6cf', fontWeight: 600 }}>
-                    {notice.response.choice}
-                  </div>
-                )}
-              </div>
-            );
-          }
 
           if (!onRespond) return null;
 
@@ -561,9 +621,21 @@ export const PlayerNoticeModal: React.FC<Props> = ({ notice, roles, players, onC
 
               {notice.promptKind === 'text' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    Reply to Storyteller
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      Reply to Storyteller
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        onRespond({ noticeId: notice.id, choice: 'Got it' });
+                        onClose();
+                      }}
+                    >
+                      <Check size={13} /> Got It
+                    </button>
+                  </div>
                   <div style={{ display: 'flex', gap: '0.4rem' }}>
                     <input
                       className="input"

@@ -1,4 +1,4 @@
-import type { AdminOverview, AdminUser, GameState, MembershipTier, NameplateStyleId, NameplateThemeId, PersonalStats, PointerPreference, Script, ScriptSummary, SpeakingColorId, StatsTimeRange, TableThemeId, TableVisibility, TokenArtStyle, UserSession, ViewAsMode, WaxSealColorId } from '../types/game';
+import type { AdminOverview, AdminUser, GameState, MembershipTier, NameplateStyleId, NameplateThemeId, PersonalStats, PointerPreference, Role, Script, ScriptSummary, SpeakingColorId, StatsTimeRange, TableThemeId, TableVisibility, TokenArtStyle, UserSession, ViewAsMode, WaxSealColorId } from '../types/game';
 
 const TOKEN_KEY = 'wt_auth_token';
 export const MAX_SCRIPT_BYTES = 512 * 1024; // 512 KB (matches backend scripts.MaxScriptBytes)
@@ -29,6 +29,35 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface CFPublishedTrack {
+  trackName: string;
+  kind: 'audio' | 'video';
+  mid?: string;
+}
+
+export interface CFPeerInfo {
+  identity: string;
+  name: string;
+  hidden?: boolean;
+  sessionId: string;
+  micEnabled: boolean;
+  camEnabled: boolean;
+  tracks: CFPublishedTrack[];
+  updatedAt: number;
+}
+
+export interface CFTracksResponse {
+  requiresImmediateRenegotiation?: boolean;
+  sessionDescription?: { type: string; sdp: string };
+  tracks?: {
+    trackName?: string;
+    mid?: string;
+    sessionId?: string;
+    errorCode?: string;
+    errorDescription?: string;
+  }[];
+}
+
 export interface PublicAppConfig {
   appName: string;
   baseProjectName: string;
@@ -43,6 +72,11 @@ export interface PublicAppConfig {
   umamiWebsiteId: string;
   umamiScriptUrl: string;
   selfHostedAllUnlocked: boolean;
+  voiceConfigured?: boolean;
+  voiceProviders?: {
+    livekit: boolean;
+    cloudflare: boolean;
+  };
 }
 
 export const api = {
@@ -110,6 +144,7 @@ export const api = {
     nameplateStyle?: NameplateStyleId;
     tableVisibility?: TableVisibility;
     keybinds?: Record<string, string>;
+    compactScriptDrawer?: boolean;
   }) => {
     const res = await apiFetch<{ token: string; user: UserSession }>('/api/auth/me', {
       method: 'PATCH',
@@ -117,6 +152,23 @@ export const api = {
     });
     setStoredToken(res.token);
     return res;
+  },
+
+  uploadAvatar: async (file: Blob, filename = 'avatar.webp'): Promise<{ avatarUrl: string }> => {
+    const token = getStoredToken();
+    const formData = new FormData();
+    formData.append('file', file, filename);
+    const res = await fetch('/api/auth/me/avatar', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: formData,
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return data as { avatarUrl: string };
   },
 
   verifyEmail: (token: string) =>
@@ -237,6 +289,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  scriptForgeImport: (payload: {
+    source: string;
+    filename?: string;
+    notes?: string;
+  }) =>
+    apiFetch<{ reply: string; script?: Script; model: string }>('/api/scripts/forge-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   deleteScript: (id: string) =>
     apiFetch<{ deleted: boolean }>(`/api/scripts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -285,13 +347,44 @@ export const api = {
       method: 'DELETE',
     }),
 
-  createGame: (payload: { name?: string; scriptId?: string; script?: Script; hostName?: string }) =>
+  createGame: (payload: {
+    name?: string;
+    scriptId?: string;
+    script?: Script;
+    hostName?: string;
+    secretKnock?: string;
+    secretKnockScope?: 'players' | 'all';
+  }) =>
     apiFetch<{ code: string; hostId: string; state: GameState }>('/api/games', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  getGame: (code: string) => apiFetch<{ state: GameState }>(`/api/games/${encodeURIComponent(code)}`),
+  getGame: (code: string, knock?: string, spectator?: boolean) => {
+    const params = new URLSearchParams();
+    if (knock?.trim()) params.set('knock', knock.trim());
+    if (spectator) params.set('spectator', 'true');
+    const qs = params.toString();
+    return apiFetch<{
+      state: GameState;
+      hasSecretKnock?: boolean;
+      secretKnockScope?: 'players' | 'all' | '';
+      knockValid?: boolean;
+    }>(`/api/games/${encodeURIComponent(code)}${qs ? `?${qs}` : ''}`);
+  },
+
+  listCustomCharacters: () => apiFetch<{ characters: Role[] }>('/api/custom-characters'),
+
+  saveCustomCharacter: (role: Role, overwrite: boolean) =>
+    apiFetch<{ character: Role }>('/api/custom-characters', {
+      method: 'POST',
+      body: JSON.stringify({ role, overwrite }),
+    }),
+
+  deleteCustomCharacter: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/custom-characters/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   getVoiceToken: (payload: {
     gameCode: string;
@@ -311,6 +404,99 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  cfCreateSession: (payload: {
+    gameCode: string;
+    room: string;
+    name: string;
+    spectator?: boolean;
+  }) =>
+    apiFetch<{
+      configured: boolean;
+      sessionId?: string;
+      room?: string;
+      hidden?: boolean;
+      iceServers?: RTCIceServer[];
+      peers?: CFPeerInfo[];
+      error?: string;
+    }>('/api/voice/cf/session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cfGetPeers: (gameCode: string, room: string) =>
+    apiFetch<{ peers: CFPeerInfo[] }>(
+      `/api/voice/cf/peers?gameCode=${encodeURIComponent(gameCode)}&room=${encodeURIComponent(room)}`
+    ),
+
+  cfPushTracks: (payload: {
+    gameCode: string;
+    room: string;
+    sessionId: string;
+    sessionDescription?: { type: string; sdp: string };
+    tracks: { location: 'local'; trackName: string; mid?: string; kind?: 'audio' | 'video' }[];
+    micEnabled?: boolean;
+    camEnabled?: boolean;
+  }) =>
+    apiFetch<CFTracksResponse>('/api/voice/cf/tracks/push', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cfPullTracks: (payload: {
+    gameCode: string;
+    room: string;
+    sessionId: string;
+    tracks: { location: 'remote'; sessionId: string; trackName: string }[];
+  }) =>
+    apiFetch<CFTracksResponse>('/api/voice/cf/tracks/pull', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cfRenegotiate: (payload: {
+    gameCode: string;
+    room: string;
+    sessionId: string;
+    sessionDescription: { type: string; sdp: string };
+  }) =>
+    apiFetch<Record<string, unknown>>('/api/voice/cf/renegotiate', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  cfCloseTracks: (payload: {
+    gameCode: string;
+    room: string;
+    sessionId: string;
+    tracks: { mid: string; trackName?: string }[];
+    sessionDescription?: { type: string; sdp: string };
+    force?: boolean;
+    micEnabled?: boolean;
+    camEnabled?: boolean;
+  }) =>
+    apiFetch<CFTracksResponse>('/api/voice/cf/tracks/close', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cfUpdateState: (payload: {
+    gameCode: string;
+    room: string;
+    sessionId: string;
+    micEnabled?: boolean;
+    camEnabled?: boolean;
+  }) =>
+    apiFetch<{ ok: boolean }>('/api/voice/cf/state', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cfLeaveSession: (payload: { gameCode: string; room: string; sessionId: string }) =>
+    apiFetch<{ ok: boolean }>('/api/voice/cf/leave', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function wsGameUrl(
@@ -320,7 +506,8 @@ export function wsGameUrl(
   playerId?: string,
   pronouns?: string,
   spectator?: boolean,
-  coHostToken?: string
+  coHostToken?: string,
+  secretKnock?: string
 ): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams();
@@ -330,7 +517,20 @@ export function wsGameUrl(
   if (host) params.set('host', 'true');
   if (spectator && !host) params.set('spectator', 'true');
   if (coHostToken) params.set('cost', coHostToken);
+  if (secretKnock?.trim()) params.set('knock', secretKnock.trim());
   if (playerId) params.set('playerId', playerId);
   if (pronouns) params.set('pronouns', pronouns);
+  try {
+    const npTheme = localStorage.getItem('wt_nameplate_theme');
+    const npStyle = localStorage.getItem('wt_nameplate_style');
+    const localAvatar = localStorage.getItem('wt_avatar_url');
+    if (npTheme && npTheme !== 'none') params.set('nameplateTheme', npTheme);
+    if (npStyle) params.set('nameplateStyle', npStyle);
+    if (localAvatar && localAvatar.startsWith('/images/avatars/')) {
+      params.set('avatarUrl', localAvatar);
+    }
+  } catch {
+    // ignore storage errors
+  }
   return `${proto}//${window.location.host}/ws/games/${encodeURIComponent(code)}?${params.toString()}`;
 }

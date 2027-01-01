@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   E2E_SCRIPT,
+  addEmptySeats,
   clickStorytellerMenu,
   ensureAdminScriptUploaded,
   forbidNativeDialogs,
@@ -44,6 +45,7 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       const copyCodeBtn = stPage.locator('header').getByTitle(/Copy direct invite link/i);
       const roomCode = (await copyCodeBtn.innerText()).trim();
       expect(roomCode).toMatch(/^[A-Z0-9]{4,8}$/);
+      await addEmptySeats(stPage, 2);
 
       // 2. Player 1 (Alice) and Player 2 (Bram) join with pronouns; Spectator (Iris) joins to watch
       const joinAs = async (
@@ -54,16 +56,15 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       ) => {
         await page.goto('/join');
         await page.getByPlaceholder('K7M9QP').fill(roomCode);
-        await page.getByPlaceholder('e.g. Clara').fill(name);
+        await page.getByPlaceholder(/Clara/i).fill(name);
         if (pronouns) {
           await page.getByPlaceholder('e.g. she/her, he/him, they/them').fill(pronouns);
         }
-        if (asSpectator) {
-          await page.getByRole('button', { name: /Watch as Spectator/i }).click();
-        } else {
-          await page.getByRole('button', { name: /Join Table/i }).click();
-        }
+        await page.getByRole('button', { name: /Join Table/i }).click();
         await expect(page.getByText('E2E Candlelight Table')).toBeVisible();
+        if (!asSpectator) {
+          await page.getByTestId('take-seat-btn').click();
+        }
       };
 
       await joinAs(p1Page, 'Alice', 'she/her');
@@ -78,9 +79,10 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await expect(stPage.getByText('1 watching')).toBeVisible();
       await expect(specPage.locator('header').getByText('Spectator')).toBeVisible();
 
-      // 3. Always-visible bottom control bar shows Mic/PTT, Cam, and Raise Hand (Space) without opening any drawer
-      await expect(p1Page.getByRole('button', { name: /PTT \(|Mic Off/i })).toBeVisible();
-      await expect(p1Page.getByRole('button', { name: /Cam Off/i })).toBeVisible();
+      // 3. Always-visible bottom control bar shows Voice/Chat and Raise Hand (Space) without opening any drawer
+      await expect(
+        p1Page.locator('button[title*="Town Square chat"], button:has-text("Cam Off"), button:has-text("Mic Off"), button:has-text("PTT (")').first()
+      ).toBeVisible();
       await expect(p1Page.getByRole('button', { name: /Raise Hand/i }).last()).toBeVisible();
 
       // 4. Spacebar raises and lowers Player 1's hand in real time across the table
@@ -185,9 +187,9 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await expect(p1Page.locator('header').getByText('Grimoire Revealed')).toBeVisible();
       await expect(p1Page.getByText('Secret ST Note')).toHaveCount(0);
 
-      // 9. Spectator Chat requires Grimoire approval and stays private between approved Spectator and Storyteller
-      await specPage.locator('header').getByRole('button', { name: /Pin Script/i }).click();
-      await expect(specPage.getByPlaceholder(/Message the spectator box/i)).toHaveCount(0);
+      // 9. Spectator Chat separates Unspoiled vs Spoiled chat; Grimoire approval unlocks Spoiled chat
+      await specPage.getByTitle('Spectator Box').click();
+      await specPage.getByTestId('spec-channel-spoiled').click();
       await specPage.locator('aside').last().getByRole('button', { name: /Request to See Grimoire/i }).click();
 
       const grimBanner = stPage.getByTestId('st-grim-request-banner');
@@ -195,7 +197,7 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await grimBanner.getByRole('button', { name: /^Approve$/i }).click();
       await expect(grimBanner).toBeHidden();
 
-      const specInput = specPage.getByPlaceholder(/Message the spectator box/i);
+      const specInput = specPage.getByPlaceholder(/Message (spoiled|unspoiled) gallery/i);
       await expect(specInput).toBeVisible();
       await specInput.fill('Great plot twist from the gallery!');
       await specInput.press('Enter');

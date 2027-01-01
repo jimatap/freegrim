@@ -984,6 +984,34 @@ export const TOKEN_ICON_LIBRARY: TokenIconDef[] = [
     ),
   },
   {
+    key: 'coin_heads',
+    label: 'Tavern Coin (Heads)',
+    category: 'court',
+    tags: ['coin', 'fair coin', 'lantern', 'sun', 'luck', 'tavern', 'heads'],
+    render: (sw) => (
+      <>
+        <circle cx="12" cy="12" r="9.2" strokeWidth={sw} />
+        <circle cx="12" cy="12" r="7.2" strokeWidth={sw * 0.6} strokeDasharray="1.3 1.3" />
+        <path d="M9.5 10h5l-.6 5.2h-3.8z" strokeWidth={sw * 0.85} />
+        <path d="M10.2 10l1.8-2.2 1.8 2.2M12 11.7v2" strokeWidth={sw * 0.8} />
+      </>
+    ),
+  },
+  {
+    key: 'coin_tails',
+    label: 'Tavern Coin (Tails)',
+    category: 'court',
+    tags: ['coin', 'fair coin', 'moon', 'key', 'luck', 'tavern', 'tails'],
+    render: (sw) => (
+      <>
+        <circle cx="12" cy="12" r="9.2" strokeWidth={sw} />
+        <circle cx="12" cy="12" r="7.2" strokeWidth={sw * 0.6} strokeDasharray="1.3 1.3" />
+        <path d="M12.4 7.8a4.2 4.2 0 1 0 3.4 6.7 3.4 3.4 0 1 1-3.4-6.7z" strokeWidth={sw * 0.85} />
+        <circle cx="14.6" cy="9.4" r="0.8" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
+  {
     key: 'compass',
     label: 'Compass Rose',
     category: 'court',

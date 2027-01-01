@@ -76,6 +76,7 @@ func main() {
 	scriptSvc := scripts.NewService(pool)
 	hub := game.NewHub(pool, scriptSvc)
 	hub.StartEvictionLoop(bgCtx, 5*time.Minute, 30*time.Minute)
+	hub.StartVoiceIdleLoop(bgCtx, 30*time.Second, 25*time.Minute, 30*time.Minute)
 
 	authHandler := auth.NewHandler(pool, cfg.JWTSecret, auth.PatreonConfig{
 		AppName:           cfg.AppName,
@@ -122,6 +123,13 @@ func main() {
 	allowedOrigins := buildAllowedOrigins(cfg)
 	gameHandler := game.NewHandler(hub, allowedOrigins)
 	voiceHandler := voice.NewHandler(cfg.LiveKitURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret)
+	voiceHandler.ConfigureCloudflare(voice.CloudflareConfig{
+		AppID:     cfg.CFRealtimeAppID,
+		APIToken:  cfg.CFRealtimeAPIToken,
+		TurnKeyID: cfg.CFTurnKeyID,
+		TurnToken: cfg.CFTurnAPIToken,
+	})
+	voiceHandler.SetCFUpdateNotifier(hub.BroadcastCFVoiceUpdate)
 	voiceHandler.SetAccessChecker(func(reqCtx context.Context, gameCode, identity, subroom string) voice.RoomAccess {
 		res := hub.CheckVoiceAccess(reqCtx, gameCode, identity, subroom)
 		return voice.RoomAccess{
@@ -136,6 +144,7 @@ func main() {
 		}
 	})
 	hub.SetVoiceKickHook(voiceHandler.KickParticipant)
+	hub.SetVoiceDisconnectRoomHook(voiceHandler.DisconnectRoom)
 	adminHandler := admin.NewHandler(pool, hub, voiceHandler, cfg)
 
 	umamiScriptURL := ""
@@ -174,10 +183,11 @@ func main() {
 
 	r.GET("/api/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"status":   "ok",
-			"version":  version.Version,
-			"database": pool != nil,
-			"livekit":  voiceHandler.Configured(),
+			"status":     "ok",
+			"version":    version.Version,
+			"database":   pool != nil,
+			"livekit":    voiceHandler.LiveKitConfigured(),
+			"cloudflare": voiceHandler.CloudflareConfigured(),
 		})
 	})
 
@@ -196,6 +206,11 @@ func main() {
 			"umamiWebsiteId":        umamiWebsiteID,
 			"umamiScriptUrl":        umamiScriptURL,
 			"selfHostedAllUnlocked": !cfg.PatreonConfigured(),
+			"voiceConfigured":       voiceHandler.AnyConfigured(),
+			"voiceProviders": gin.H{
+				"livekit":    voiceHandler.LiveKitConfigured(),
+				"cloudflare": voiceHandler.CloudflareConfigured(),
+			},
 		})
 	})
 
@@ -206,9 +221,12 @@ func main() {
 	tokenRedeemRL := middleware.NewRateLimiter(bgCtx, 20, 10*time.Minute)
 	scriptURLRL := middleware.NewRateLimiter(bgCtx, 20, 5*time.Minute)
 	scriptUploadRL := middleware.NewRateLimiter(bgCtx, 40, 5*time.Minute)
+	avatarUploadRL := middleware.NewRateLimiter(bgCtx, 20, 5*time.Minute)
 
 	api := r.Group("/api")
 	{
+		api.GET("/avatars/:id", authHandler.ServeAvatar)
+
 		authGroup := api.Group("/auth")
 		{
 			authGroup.POST("/register", registerRL.Middleware(), authHandler.Register)
@@ -216,6 +234,7 @@ func main() {
 			authGroup.POST("/guest", guestRL.Middleware(), authHandler.Guest)
 			authGroup.GET("/me", auth.RequireAuth(cfg.JWTSecret), authHandler.Me)
 			authGroup.PATCH("/me", auth.RequireAccount(cfg.JWTSecret), authHandler.UpdateProfile)
+			authGroup.POST("/me/avatar", avatarUploadRL.Middleware(), auth.RequireAccount(cfg.JWTSecret), authHandler.UploadAvatar)
 			authGroup.GET("/me/stats", auth.RequireAccount(cfg.JWTSecret), authHandler.GetMyStats)
 			authGroup.POST("/view-as", auth.RequireAuth(cfg.JWTSecret), authHandler.SetViewAs)
 			authGroup.POST("/verify-email", tokenRedeemRL.Middleware(), authHandler.VerifyEmail)
@@ -244,10 +263,15 @@ func main() {
 		api.GET("/scripts", scriptHandler.List)
 		api.GET("/scripts/forge-status", scriptHandler.ScriptForgeStatus)
 		api.POST("/scripts/forge-chat", scriptHandler.ScriptForgeChat)
+		api.POST("/scripts/forge-import", scriptHandler.ScriptForgeImport)
 		api.GET("/scripts/:id", scriptHandler.Get)
 		api.POST("/scripts/upload", scriptUploadRL.Middleware(), scriptHandler.Upload)
 		api.POST("/scripts/from-url", scriptURLRL.Middleware(), scriptHandler.LoadFromURL)
 		api.DELETE("/scripts/:id", scriptHandler.Delete)
+
+		api.GET("/custom-characters", scriptHandler.ListCustomCharacters)
+		api.POST("/custom-characters", scriptHandler.SaveCustomCharacter)
+		api.DELETE("/custom-characters/:id", scriptHandler.DeleteCustomCharacter)
 
 		adminGroup := api.Group("/admin", auth.RequireAdmin(cfg.JWTSecret, pool))
 		{
@@ -262,6 +286,14 @@ func main() {
 		api.POST("/games", gameHandler.Create)
 		api.GET("/games/:code", gameHandler.Get)
 		api.POST("/voice/token", voiceHandler.Token)
+		api.POST("/voice/cf/session", voiceHandler.CFSession)
+		api.GET("/voice/cf/peers", voiceHandler.CFPeers)
+		api.POST("/voice/cf/tracks/push", voiceHandler.CFTracksPush)
+		api.POST("/voice/cf/tracks/pull", voiceHandler.CFTracksPull)
+		api.PUT("/voice/cf/renegotiate", voiceHandler.CFRenegotiate)
+		api.POST("/voice/cf/tracks/close", voiceHandler.CFTracksClose)
+		api.POST("/voice/cf/state", voiceHandler.CFState)
+		api.POST("/voice/cf/leave", voiceHandler.CFLeave)
 	}
 
 	r.GET("/ws/games/:code", gameHandler.ServeWS)
