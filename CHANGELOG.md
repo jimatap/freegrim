@@ -5,6 +5,11 @@ All notable changes to FreeGrim will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2027-01-01
+
+### Fixed
+- **Reminder Token & Fan Z-Index Layering and Hover Jitter**: Replaced the blanket `.wt-seat:hover { z-index: 32 !important; }` rule with separate role-token (`wt-seat-token`) and pod (`wt-seat-pod`) hover layers (`z-index: 42` on token hover, `55` on open fan, `60` on reminder hover) and added `will-change: transform` so hovered reminder tokens and fans always stay above adjacent tokens without hover-layer oscillation or jitter.
+
 ## [0.3.0] - 2027-01-01
 ### Changed
 - **Marketing Page, Screenshots, Open Source Docs, Privacy Policy & Terms of Service**:
