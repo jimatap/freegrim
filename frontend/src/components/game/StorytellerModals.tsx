@@ -755,6 +755,37 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
               style={{ marginTop: '0.15rem' }}
             />
           </label>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              padding: '0.55rem 0.65rem',
+              borderRadius: '8px',
+              background: 'rgba(212, 195, 160, 0.045)',
+              border: '1px solid rgba(212, 195, 160, 0.14)',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                Allow Player Notebook
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '0.15rem', lineHeight: 1.38 }}>
+                Lets players use the private Notes tab to jot down claims and theories. Turn off to hide the Notebook for players (Storytellers keep their own Notes).
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              role="switch"
+              className="wt-toggle"
+              data-testid="pref-allow-player-notebook"
+              checked={visibility.allowPlayerNotebook ?? true}
+              onChange={(e) => onUpdate({ allowPlayerNotebook: e.target.checked })}
+              style={{ marginTop: '0.15rem' }}
+            />
+          </label>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginTop: '0.2rem' }}>
@@ -770,6 +801,7 @@ export const TableVisibilityModal: React.FC<TableVisibilityModalProps> = ({
                 allowNightWhispers: true,
                 blockSpoiledSeatClaim: true,
                 allowPlayerBluffs: true,
+                allowPlayerNotebook: true,
               })
             }
           >

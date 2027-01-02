@@ -293,7 +293,6 @@ export const GamePage: React.FC<Props> = ({
   const spectatorHasSeenGrim =
     isSpectator && Boolean(mySpectator?.grimApproved || mySpectator?.grimSeen);
   const spectatorGrimRequested = isSpectator && Boolean(mySpectator?.grimRequested);
-  const spectatorSpoiledChatOptIn = isSpectator && Boolean(mySpectator?.spoiledChatOptIn);
   const canSeeGrim = isStoryteller || spectatorCanSeeGrim;
   const pendingGrimRequests = isStoryteller
     ? (state?.spectators || []).filter((sp) => sp.grimRequested && !sp.grimApproved)
@@ -762,6 +761,18 @@ export const GamePage: React.FC<Props> = ({
   const seenPromptResponseIdsRef = useRef<Set<string>>(new Set());
   const promptResponseInitRef = useRef(false);
   const promptResponseTimersRef = useRef<Map<string, number[]>>(new Map());
+  const [coStSentToasts, setCoStSentToasts] = useState<
+    Array<{
+      id: string;
+      senderName: string;
+      targetName: string;
+      title: string;
+      summary: string;
+      notice: PlayerNotice;
+      fading: boolean;
+    }>
+  >([]);
+  const coStSentTimersRef = useRef<Map<string, number[]>>(new Map());
   const seenPingIdsRef = useRef<Set<string>>(new Set());
   const pingInitializedRef = useRef(false);
   const seenVoiceInviteIdsRef = useRef<Set<string>>(new Set());
@@ -869,10 +880,12 @@ export const GamePage: React.FC<Props> = ({
     if (grimResetCount > lastSeen) {
       setPlayerGuesses({});
       setPlayerReminders({});
+      setScriptInPlayMarks({});
       setGuessTarget(null);
       try {
         localStorage.removeItem(`wt_guesses_${upper}`);
         localStorage.removeItem(`wt_reminders_${upper}`);
+        localStorage.removeItem(`wt_script_inplay_${upper}`);
         localStorage.setItem(seenKey, String(grimResetCount));
       } catch {
         // ignore storage errors
@@ -899,6 +912,215 @@ export const GamePage: React.FC<Props> = ({
       }
     }
   }, [code, shadowGrimResetCount]);
+
+  // Clear local speculation tokens, private reminders, and script in-play marks when the Grimoire is revealed
+  // (or clear a seat's speculation state as soon as that individual seat is revealed).
+  const hearthGrimRevealed = Boolean(state?.grimRevealed);
+  const hearthRevealedSeatKey = state
+    ? state.players
+        .filter((p) => p.roleRevealed)
+        .map((p) => p.id)
+        .join(',')
+    : '';
+  useEffect(() => {
+    if (!code) return;
+    const upper = code.toUpperCase();
+    if (hearthGrimRevealed) {
+      setPlayerGuesses((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        try {
+          localStorage.removeItem(`wt_guesses_${upper}`);
+        } catch {
+          // ignore storage errors
+        }
+        return {};
+      });
+      setPlayerReminders((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        try {
+          localStorage.removeItem(`wt_reminders_${upper}`);
+        } catch {
+          // ignore storage errors
+        }
+        return {};
+      });
+      setScriptInPlayMarks((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        try {
+          localStorage.removeItem(`wt_script_inplay_${upper}`);
+        } catch {
+          // ignore storage errors
+        }
+        return {};
+      });
+      setGuessTarget(null);
+      return;
+    }
+    if (!hearthRevealedSeatKey) return;
+    const revealedIds = new Set(hearthRevealedSeatKey.split(','));
+    setPlayerGuesses((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of revealedIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(`wt_guesses_${upper}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    setPlayerReminders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of revealedIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(`wt_reminders_${upper}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [code, hearthGrimRevealed, hearthRevealedSeatKey]);
+
+  const shadowGrimRevealed = Boolean(state?.shadow?.grimRevealed);
+  const shadowRevealedSeatKey = state?.shadow?.players
+    ? Object.entries(state.shadow.players)
+        .filter(([, ps]) => ps.roleRevealed)
+        .map(([id]) => id)
+        .join(',')
+    : '';
+  useEffect(() => {
+    if (!code) return;
+    const upper = code.toUpperCase();
+    if (shadowGrimRevealed) {
+      setShadowGuesses((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        try {
+          localStorage.removeItem(`wt_guesses_${upper}_shadow`);
+        } catch {
+          // ignore storage errors
+        }
+        return {};
+      });
+      setShadowReminders((prev) => {
+        if (Object.keys(prev).length === 0) return prev;
+        try {
+          localStorage.removeItem(`wt_reminders_${upper}_shadow`);
+        } catch {
+          // ignore storage errors
+        }
+        return {};
+      });
+      setGuessTarget(null);
+      return;
+    }
+    if (!shadowRevealedSeatKey) return;
+    const revealedIds = new Set(shadowRevealedSeatKey.split(','));
+    setShadowGuesses((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of revealedIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(`wt_guesses_${upper}_shadow`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    setShadowReminders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of revealedIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(`wt_reminders_${upper}_shadow`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [code, shadowGrimRevealed, shadowRevealedSeatKey]);
+
+  // Clear a player's self-assigned speculation token when their real role arrives or changes,
+  // while preserving intentional self-overrides made after receiving their real role.
+  const prevSelfHearthRoleRef = useRef<{ code: string; roleId: string } | null>(null);
+  const selfHearthSeat = state?.players.find((p) => p.id === youId);
+  const selfHearthRoleId = selfHearthSeat ? (selfHearthSeat.roleId || '') : undefined;
+  useEffect(() => {
+    if (!code || !youId || selfHearthRoleId === undefined) return;
+    const upper = code.toUpperCase();
+    const prevEntry = prevSelfHearthRoleRef.current;
+    const roleChanged =
+      prevEntry !== null && prevEntry.code === upper && prevEntry.roleId !== selfHearthRoleId;
+    prevSelfHearthRoleRef.current = { code: upper, roleId: selfHearthRoleId };
+    setPlayerGuesses((prev) => {
+      const selfGuess = prev[youId];
+      if (!selfGuess) return prev;
+      const staleBase =
+        selfGuess.baseRoleId !== undefined && selfGuess.baseRoleId !== selfHearthRoleId;
+      if (!roleChanged && !staleBase) return prev;
+      const next = { ...prev };
+      delete next[youId];
+      try {
+        localStorage.setItem(`wt_guesses_${upper}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [code, youId, selfHearthRoleId]);
+
+  const prevSelfShadowRoleRef = useRef<{ code: string; roleId: string } | null>(null);
+  const selfShadowRoleId =
+    state?.hearthShadowMode && state?.shadow && selfHearthSeat
+      ? (state.shadow.players?.[youId]?.roleId || '')
+      : undefined;
+  useEffect(() => {
+    if (!code || !youId || selfShadowRoleId === undefined) return;
+    const upper = code.toUpperCase();
+    const prevEntry = prevSelfShadowRoleRef.current;
+    const roleChanged =
+      prevEntry !== null && prevEntry.code === upper && prevEntry.roleId !== selfShadowRoleId;
+    prevSelfShadowRoleRef.current = { code: upper, roleId: selfShadowRoleId };
+    setShadowGuesses((prev) => {
+      const selfGuess = prev[youId];
+      if (!selfGuess) return prev;
+      const staleBase =
+        selfGuess.baseRoleId !== undefined && selfGuess.baseRoleId !== selfShadowRoleId;
+      if (!roleChanged && !staleBase) return prev;
+      const next = { ...prev };
+      delete next[youId];
+      try {
+        localStorage.setItem(`wt_guesses_${upper}_shadow`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [code, youId, selfShadowRoleId]);
 
   // Reset active slot when Hearth & Shadow mode is turned off.
   useEffect(() => {
@@ -1051,6 +1273,54 @@ export const GamePage: React.FC<Props> = ({
     }
   }, [isSpectator, spectatorCanSeeGrim, media.joined, media.activeRoom, media.connecting, media.switchRoom]);
 
+  // Auto-return spectators to Town Square when Storytellers leave Sanctum or after ~2.5s in any empty breakout room.
+  useEffect(() => {
+    if (!isSpectator || !media.joined || media.connecting || media.activeRoom === 'town-square' || !state) {
+      return;
+    }
+    const room = media.activeRoom;
+    const stIds = new Set<string>();
+    if (state.hostUserId) stIds.add(state.hostUserId);
+    for (const ch of state.coHosts && state.coHosts.length > 0 ? state.coHosts : state.coHost ? [state.coHost] : []) {
+      if (ch.id) stIds.add(ch.id);
+    }
+    const playerIds = new Set<string>();
+    for (const p of state.players) {
+      if (!p.isEmpty && p.id) playerIds.add(p.id);
+    }
+    const presence = state.voicePresence || {};
+    const hasParticipantMatching = (matcher: (id: string) => boolean) => {
+      for (const [id, r] of Object.entries(presence)) {
+        if (id !== youId && r === room && matcher(id)) return true;
+      }
+      for (const p of media.participants) {
+        if (!p.isLocal && p.identity !== youId && matcher(p.identity)) return true;
+      }
+      return false;
+    };
+
+    const hasRelevantOccupant =
+      room === 'sanctum'
+        ? hasParticipantMatching((id) => stIds.has(id))
+        : hasParticipantMatching((id) => stIds.has(id) || playerIds.has(id));
+
+    if (hasRelevantOccupant) return;
+
+    const timer = window.setTimeout(() => {
+      void media.switchRoom('town-square');
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [
+    isSpectator,
+    media.joined,
+    media.connecting,
+    media.activeRoom,
+    media.participants,
+    media.switchRoom,
+    state,
+    youId,
+  ]);
+
   // Automatically follow the selected player or Storyteller into whichever voice/chat room they occupy.
   useEffect(() => {
     if (!canFollowAnyTarget || !followedPlayerId || !followedPlayerRoom) return;
@@ -1083,7 +1353,17 @@ export const GamePage: React.FC<Props> = ({
     }
   }, [youId, state?.players]);
 
-  // Auto-open incoming private Storyteller night cards / Grimoire reveals for seated players.
+  const dismissCoStSentToast = (id: string) => {
+    const timers = coStSentTimersRef.current.get(id);
+    if (timers) {
+      for (const t of timers) window.clearTimeout(t);
+      coStSentTimersRef.current.delete(id);
+    }
+    setCoStSentToasts((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  // Auto-open incoming private Storyteller night cards / Grimoire reveals for seated players,
+  // and broadcast a sync toast to Co-Storytellers when another Storyteller sends info or cards.
   useEffect(() => {
     const list = state?.notices || [];
     if (list.length === 0) return;
@@ -1100,15 +1380,61 @@ export const GamePage: React.FC<Props> = ({
       }
       return;
     }
+    const roleNameById = new Map((state?.script?.roles || []).map((r) => [r.id, r.name]));
+    const playerNameById = new Map((state?.players || []).map((p) => [p.id, p.name]));
+    let addedCoStToast = false;
     for (const n of list) {
       if (!seenNoticeIdsRef.current.has(n.id)) {
         seenNoticeIdsRef.current.add(n.id);
         if (!isStoryteller && !isSpectator && n.targetId === youId) {
           setActiveNotice(n);
+        } else if (isStoryteller && n.sentById && n.sentById !== youId) {
+          const roleNames = (n.roleIds || [])
+            .map((id) => roleNameById.get(id))
+            .filter((name): name is string => Boolean(name));
+          const playerNames = (n.playerIds || [])
+            .map((id) => playerNameById.get(id))
+            .filter((name): name is string => Boolean(name));
+          const parts = [
+            n.message?.trim() || '',
+            roleNames.length > 0 ? `Roles: ${roleNames.join(', ')}` : '',
+            playerNames.length > 0 ? `Players: ${playerNames.join(', ')}` : '',
+          ].filter(Boolean);
+          const summary = parts.join(' · ');
+          addedCoStToast = true;
+          setCoStSentToasts((prev) => [
+            ...prev.filter((item) => item.id !== n.id).slice(-4),
+            {
+              id: n.id,
+              senderName: n.sentByName || 'Co-Storyteller',
+              targetName: n.targetName || 'Player',
+              title: n.title || 'Night Information',
+              summary,
+              notice: n,
+              fading: false,
+            },
+          ]);
+          const existingTimers = coStSentTimersRef.current.get(n.id);
+          if (existingTimers) {
+            for (const t of existingTimers) window.clearTimeout(t);
+          }
+          const fadeTimer = window.setTimeout(() => {
+            setCoStSentToasts((prev) =>
+              prev.map((item) => (item.id === n.id ? { ...item, fading: true } : item))
+            );
+          }, 8500);
+          const removeTimer = window.setTimeout(() => {
+            coStSentTimersRef.current.delete(n.id);
+            setCoStSentToasts((prev) => prev.filter((item) => item.id !== n.id));
+          }, 10000);
+          coStSentTimersRef.current.set(n.id, [fadeTimer, removeTimer]);
         }
       }
     }
-  }, [state?.notices, youId, isStoryteller, isSpectator]);
+    if (addedCoStToast) {
+      playStorytellerPingChime();
+    }
+  }, [state?.notices, state?.script?.roles, state?.players, youId, isStoryteller, isSpectator]);
 
   // Keep currently open PlayerNoticeModal synced with updated state (e.g., after submitting a prompt response)
   useEffect(() => {
@@ -1134,6 +1460,10 @@ export const GamePage: React.FC<Props> = ({
         for (const t of timers) window.clearTimeout(t);
       }
       promptResponseTimersRef.current.clear();
+      for (const timers of coStSentTimersRef.current.values()) {
+        for (const t of timers) window.clearTimeout(t);
+      }
+      coStSentTimersRef.current.clear();
     };
   }, []);
 
@@ -1273,7 +1603,7 @@ export const GamePage: React.FC<Props> = ({
 
       const code = e.code;
       if (activeKeybinds.raiseHand && code === activeKeybinds.raiseHand) {
-        if (isStoryteller || isSpectator || !youId) return;
+        if (isSpectator || !youId) return;
         e.preventDefault();
         send({ type: 'toggle_hand' });
         return;
@@ -1880,6 +2210,13 @@ export const GamePage: React.FC<Props> = ({
     }
   }, [state, youId, rightPanelPinned, rightPanelTempOpen, rightPanelHovered, rightPanelFocused, sideTab, unreadSpecCount]);
 
+  const notebookAllowed = isStoryteller || (state?.visibility?.allowPlayerNotebook ?? true);
+  useEffect(() => {
+    if (!notebookAllowed && sideTab === 'notes') {
+      setSideTab('sheet');
+    }
+  }, [notebookAllowed, sideTab]);
+
   if (kickedReason) {
     return (
       <div
@@ -2207,6 +2544,8 @@ export const GamePage: React.FC<Props> = ({
     showNightOrder: state.visibility?.showNightOrder ?? true,
     allowNightWhispers: state.visibility?.allowNightWhispers ?? true,
     blockSpoiledSeatClaim: state.visibility?.blockSpoiledSeatClaim ?? true,
+    allowPlayerBluffs: state.visibility?.allowPlayerBluffs ?? true,
+    allowPlayerNotebook: state.visibility?.allowPlayerNotebook ?? true,
   };
   const updateTableVisibility = (patch: Partial<TableVisibility>) => {
     const next: TableVisibility = { ...tableVisibility, ...patch };
@@ -2241,10 +2580,11 @@ export const GamePage: React.FC<Props> = ({
       send({ type: 'toggle_reveal_seat', targetId: p.id, gameSlot: effectiveSlot });
       return;
     }
-    setSelectedPlayerId(p.id);
     if (isStoryteller) {
+      setSelectedPlayerId(p.id);
       return;
     } else if (p.isEmpty) {
+      setSelectedPlayerId(p.id);
       const spoiledSeatBlocked =
         isSpectator &&
         spectatorHasSeenGrim &&
@@ -2295,10 +2635,16 @@ export const GamePage: React.FC<Props> = ({
         },
       });
     } else if (isSpectator) {
+      setSelectedPlayerId(p.id);
       if (spectatorCanSeeGrim) {
         setFollowedPlayerId((prev) => (prev === p.id ? null : p.id));
       }
     } else {
+      const targetRole = p.roleId ? roleMap.get(p.roleId) : undefined;
+      if (targetRole?.team === 'wanderer') {
+        return;
+      }
+      setSelectedPlayerId(p.id);
       setGuessTarget(p);
     }
   };
@@ -2307,9 +2653,13 @@ export const GamePage: React.FC<Props> = ({
     const isShadow = effectiveSlot === 'shadow';
     const setter = isShadow ? setShadowGuesses : setPlayerGuesses;
     const key = isShadow ? `wt_guesses_${code.toUpperCase()}_shadow` : `wt_guesses_${code.toUpperCase()}`;
+    const nextGuess =
+      guess && targetId === youId
+        ? { ...guess, baseRoleId: you?.roleId || '' }
+        : guess;
     setter((prev) => {
       const next = { ...prev };
-      if (guess) next[targetId] = guess;
+      if (nextGuess) next[targetId] = nextGuess;
       else delete next[targetId];
       localStorage.setItem(key, JSON.stringify(next));
       return next;
@@ -2562,16 +2912,7 @@ export const GamePage: React.FC<Props> = ({
   })();
 
   const handleInviteToRoom = (targetId: string) => {
-    const isNight = state.phase === 'night';
-    const targetIsST = isStorytellerTargetId(targetId);
-    const inPrivate = media.joined && media.activeRoom.startsWith('private-');
-    const inSanctum = media.joined && media.activeRoom === 'sanctum';
-    const hasOtherPlayerInRoom =
-      (inPrivate || inSanctum) &&
-      currentRoomOccupantIds.some((id) => id !== targetId && !isStorytellerTargetId(id));
-    const useCurrent = isNight
-      ? (inPrivate || (inSanctum && isStoryteller)) && (targetIsST || !hasOtherPlayerInRoom)
-      : media.joined && media.activeRoom !== 'town-square';
+    const useCurrent = media.joined && media.activeRoom !== 'town-square';
     const roomId: VoiceRoomId = useCurrent ? media.activeRoom : createPrivateRoomId();
     const label = formatVoiceRoomLabel(roomId);
     // Send invite only; the sender stays in Town Square until the recipient accepts
@@ -2706,6 +3047,8 @@ export const GamePage: React.FC<Props> = ({
       ? media.connectionQualities[state.hostUserId]
       : undefined,
     hostVoiceRoom: state.hostUserId ? state.voicePresence?.[state.hostUserId] : undefined,
+    hostHandRaised: Boolean(state.hostHandRaised),
+    hostIsBrb: Boolean(state.hostIsBrb),
     coHost: state.coHost,
     coHosts: allCoHosts,
     coSpeakingIds: media.speakingIds,
@@ -2854,7 +3197,7 @@ export const GamePage: React.FC<Props> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <button className="btn btn-sm" onClick={() => setShowLeaveConfirm(true)}>
+          <button className="btn btn-ghost btn-sm" onClick={() => setShowLeaveConfirm(true)}>
             <ArrowLeft size={14} /> Lobby
           </button>
           <div>
@@ -2862,9 +3205,25 @@ export const GamePage: React.FC<Props> = ({
               <span className="display-title" style={{ fontWeight: 700, fontSize: '1.05rem', color: '#f2e6cf' }}>
                 {state.name}
               </span>
-              <span className="badge" style={{ color: wsStatus === 'connected' ? '#a5c79b' : '#f2b4ab' }}>
-                {wsStatus}
-              </span>
+              {wsStatus === 'connected' ? (
+                <span
+                  title="Connected"
+                  aria-label="Connected"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '999px',
+                    background: '#7ea874',
+                    boxShadow: '0 0 6px rgba(126, 168, 116, 0.55)',
+                    display: 'inline-block',
+                    flexShrink: 0,
+                  }}
+                />
+              ) : (
+                <span className="badge" style={{ color: '#f2b4ab' }}>
+                  {wsStatus}
+                </span>
+              )}
               {isStoryteller && (
                 <span className="badge" style={{ color: '#f2b8ad', background: 'var(--accent-wax-dim)', borderColor: 'var(--border-wax)' }}>
                   {stTitle}
@@ -3172,7 +3531,7 @@ export const GamePage: React.FC<Props> = ({
 
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-ghost btn-sm"
                 onClick={() => send({ type: 'recall_to_town' })}
                 title="Toll the clocktower bell and call everyone back to Town Square"
               >
@@ -3185,14 +3544,14 @@ export const GamePage: React.FC<Props> = ({
               <div style={{ position: 'relative' }}>
                 <button
                   type="button"
-                  className={`btn btn-sm ${openNavMenu === 'table' ? 'btn-brass' : ''}`}
+                  className={`btn btn-sm ${openNavMenu === 'table' ? 'btn-brass' : 'btn-ghost'}`}
                   aria-expanded={openNavMenu === 'table'}
                   onClick={() => {
                     setShowAmbience(false);
                     setOpenNavMenu((v) => (v === 'table' ? null : 'table'));
                   }}
                 >
-                  <BookOpen size={13} /> Table <ChevronDown size={12} />
+                  Table <ChevronDown size={12} />
                 </button>
 
                 {openNavMenu === 'table' && (
@@ -3807,13 +4166,29 @@ export const GamePage: React.FC<Props> = ({
             </>
           )}
 
+          {isStoryteller && (() => {
+            const stSelfCo = allCoHosts.find((ch) => ch.id === youId);
+            const stIsBrb = stSelfCo ? Boolean(stSelfCo.isBrb) : Boolean(state.hostIsBrb);
+            return (
+              <button
+                type="button"
+                data-testid="toggle-brb-btn"
+                className={`btn btn-sm ${stIsBrb ? 'btn-brass' : ''}`}
+                onClick={() => send({ type: 'toggle_brb' })}
+                title={stIsBrb ? 'Clear your BRB status' : 'Mark yourself as Be Right Back'}
+              >
+                <Coffee size={13} /> {stIsBrb ? 'Back' : 'BRB'}
+              </button>
+            );
+          })()}
+
           <div className="nav-divider" />
 
           {/* Compact Utility Cluster */}
           <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-ghost btn-sm"
               data-testid="copy-invite-btn"
               onClick={() => void copyInviteLink()}
               title={
@@ -3828,7 +4203,7 @@ export const GamePage: React.FC<Props> = ({
             {isStoryteller && state.secretKnock && (
               <button
                 type="button"
-                className={`btn btn-sm btn-icon ${showSecretKnockPopover ? 'btn-brass' : ''}`}
+                className={`btn btn-sm btn-icon ${showSecretKnockPopover ? 'btn-brass' : 'btn-ghost'}`}
                 data-testid="toggle-secret-knock-popover-btn"
                 onClick={() => {
                   setOpenNavMenu(null);
@@ -3971,7 +4346,7 @@ export const GamePage: React.FC<Props> = ({
           <div style={{ position: 'relative' }}>
             <button
               type="button"
-              className={`btn btn-sm btn-icon ${ambience.anyLoopActive ? 'btn-brass' : ''}`}
+              className={`btn btn-sm btn-icon ${ambience.anyLoopActive ? 'btn-brass' : 'btn-ghost'}`}
               onClick={() => {
                 setOpenNavMenu(null);
                 setShowAmbience((v) => !v);
@@ -4004,7 +4379,7 @@ export const GamePage: React.FC<Props> = ({
 
           <button
             type="button"
-            className="btn btn-sm btn-icon"
+            className="btn btn-ghost btn-sm btn-icon"
             onClick={() => {
               setOpenNavMenu(null);
               setShowAmbience(false);
@@ -4082,6 +4457,7 @@ export const GamePage: React.FC<Props> = ({
           >
             <div
               style={{
+                flexShrink: 0,
                 opacity: leftPanelOpen ? 1 : 0,
                 transform: leftPanelOpen ? 'translateY(0)' : 'translateY(-6px)',
                 transition: 'opacity 0.24s ease, transform 0.24s ease',
@@ -4098,6 +4474,7 @@ export const GamePage: React.FC<Props> = ({
 
             <div
               style={{
+                flexShrink: 0,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -4350,6 +4727,64 @@ export const GamePage: React.FC<Props> = ({
             </div>
           )}
 
+          {(isStoryteller || (spectatorCanSeeGrim && activeState.bluffs && activeState.bluffs.length > 0)) && (
+            <div
+              className="card"
+              style={{
+                padding: '0.9rem',
+                borderColor: hearthShadowMode ? activeSlotTheme.border : undefined,
+                background: hearthShadowMode ? activeSlotTheme.bgTint : undefined,
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.55rem' }}>
+                <div style={{ fontSize: '0.72rem', color: hearthShadowMode ? activeSlotTheme.bright : '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  {hearthShadowMode ? `${activeSlotTheme.label} Fiend Bluffs` : 'Fiend Bluffs'}
+                </div>
+                {isStoryteller && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
+                      onClick={() => setShowNightOrder(true)}
+                      title="Open First Night to send auto-generated Fiend & Accomplice intro cards"
+                    >
+                      <Users size={11} /> Evil Intro
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
+                      onClick={() => setShowBluffPicker(true)}
+                    >
+                      <Send size={11} /> {activeState.bluffs && activeState.bluffs.length > 0 ? 'Edit / Send' : 'Choose'}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {activeState.bluffs && activeState.bluffs.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  {activeState.bluffs.map((id) => {
+                    const r = roleMap.get(id);
+                    if (!r) return null;
+                    return (
+                      <RoleTooltip key={id} role={r} showStorytellerMeta={isStoryteller}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', cursor: 'help' }}>
+                          <RoleIcon role={r} size={16} />
+                          <span>{r.name}</span>
+                        </div>
+                      </RoleTooltip>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.76rem', color: '#9d8a6d' }}>
+                  No bluffs selected yet. Click Choose to pick and send bluffs to the Fiend.
+                </div>
+              )}
+            </div>
+          )}
+
           {!isStoryteller &&
             (!isSpectator || spectatorCanSeeGrim) &&
             state.notices &&
@@ -4429,64 +4864,6 @@ export const GamePage: React.FC<Props> = ({
                 >
                   <Eye size={13} /> Request to See Grimoire
                 </button>
-              )}
-            </div>
-          )}
-
-          {(isStoryteller || (spectatorCanSeeGrim && activeState.bluffs && activeState.bluffs.length > 0)) && (
-            <div
-              className="card"
-              style={{
-                padding: '0.9rem',
-                borderColor: hearthShadowMode ? activeSlotTheme.border : undefined,
-                background: hearthShadowMode ? activeSlotTheme.bgTint : undefined,
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.55rem' }}>
-                <div style={{ fontSize: '0.72rem', color: hearthShadowMode ? activeSlotTheme.bright : '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  {hearthShadowMode ? `${activeSlotTheme.label} Fiend Bluffs` : 'Fiend Bluffs'}
-                </div>
-                {isStoryteller && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
-                      onClick={() => setShowNightOrder(true)}
-                      title="Open First Night to send auto-generated Fiend & Accomplice intro cards"
-                    >
-                      <Users size={11} /> Evil Intro
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ fontSize: '0.72rem', padding: '0.26rem 0.5rem', whiteSpace: 'nowrap', width: '100%' }}
-                      onClick={() => setShowBluffPicker(true)}
-                    >
-                      <Send size={11} /> {activeState.bluffs && activeState.bluffs.length > 0 ? 'Edit / Send' : 'Choose'}
-                    </button>
-                  </div>
-                )}
-              </div>
-              {activeState.bluffs && activeState.bluffs.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  {activeState.bluffs.map((id) => {
-                    const r = roleMap.get(id);
-                    if (!r) return null;
-                    return (
-                      <RoleTooltip key={id} role={r} showStorytellerMeta={isStoryteller}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', cursor: 'help' }}>
-                          <RoleIcon role={r} size={16} />
-                          <span>{r.name}</span>
-                        </div>
-                      </RoleTooltip>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div style={{ fontSize: '0.76rem', color: '#9d8a6d' }}>
-                  No bluffs selected yet. Click Choose to pick and send bluffs to the Fiend.
-                </div>
               )}
             </div>
           )}
@@ -5392,6 +5769,35 @@ export const GamePage: React.FC<Props> = ({
                     handleEditPlayerReminder(targetId, reminderId, nextLabel)
                 : undefined
             }
+            onQuickSetAlignment={
+              isStoryteller
+                ? (targetId, alignment) =>
+                    send({ type: 'set_alignment', gameSlot: effectiveSlot, targetId, alignment })
+                : !isSpectator
+                ? (targetId, alignment) => {
+                    const existing = activePlayerGuesses[targetId];
+                    if (alignment === '') {
+                      handleSaveGuess(targetId, existing?.roleId ? { roleId: existing.roleId } : null);
+                    } else {
+                      handleSaveGuess(targetId, {
+                        ...(existing?.roleId ? { roleId: existing.roleId } : {}),
+                        alignment,
+                      });
+                    }
+                  }
+                : undefined
+            }
+            onQuickGrimoirePeek={
+              isStoryteller
+                ? (targetId) =>
+                    send({
+                      type: 'send_grimoire_reveal',
+                      gameSlot: effectiveSlot,
+                      targetId,
+                      title: `${hearthShadowMode ? `${activeSlotTheme.label} ` : ''}Grimoire Peek · Night ${activeState.dayNumber}`,
+                    })
+                : undefined
+            }
             videoTracks={inBreakoutRoom || hideNightTableVideo ? {} : media.videoTracks}
             speakingIds={media.speakingIds}
             connectedVoiceIds={hideNightTablePresence ? undefined : media.connectedIds}
@@ -5741,6 +6147,40 @@ export const GamePage: React.FC<Props> = ({
               </span>
             )}
 
+            {isStoryteller && (() => {
+              const stSelfCo = allCoHosts.find((ch) => ch.id === youId);
+              const stHandActive = stSelfCo ? Boolean(stSelfCo.handRaised) : Boolean(state.hostHandRaised);
+              return (
+                <>
+                  <span style={{ width: 1, height: 22, background: 'var(--border-subtle)' }} />
+                  <button
+                    type="button"
+                    data-testid="st-toggle-hand-btn"
+                    className={`btn btn-sm ${stHandActive ? 'btn-primary' : ''}`}
+                    onClick={() => send({ type: 'toggle_hand' })}
+                    title="Raise or lower your hand (Spacebar)"
+                    style={{ borderRadius: '999px', padding: '0.42rem 0.9rem' }}
+                  >
+                    <Hand size={15} />
+                    <span>{stHandActive ? 'Lower Hand' : 'Raise Hand'}</span>
+                    <kbd
+                      style={{
+                        fontSize: '0.64rem',
+                        padding: '0.06rem 0.34rem',
+                        borderRadius: '4px',
+                        background: 'rgba(0, 0, 0, 0.35)',
+                        border: '1px solid rgba(230, 207, 163, 0.32)',
+                        color: '#e6cfa3',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      Space
+                    </kbd>
+                  </button>
+                </>
+              );
+            })()}
+
             {!isStoryteller && !isSpectator && you && (() => {
               const nom = state.nomination?.active ? state.nomination : null;
               const inSweep = !!nom && (nom.voteStatus === 'running' || nom.voteStatus === 'paused');
@@ -5818,7 +6258,7 @@ export const GamePage: React.FC<Props> = ({
               </button>
             )}
 
-            {media.joined && (
+            {media.joined && !(isSpectator && media.configured) && (
               <button
                 type="button"
                 className="btn btn-sm"
@@ -5954,19 +6394,21 @@ export const GamePage: React.FC<Props> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              data-testid="right-tab-notes"
-              className={`wt-binder-tab wt-binder-tab-right ${rightPanelOpen && sideTab === 'notes' && !isPanelUndocked('right:notes') ? 'is-active' : ''}`}
-              style={isPanelUndocked('right:notes') ? { borderStyle: 'dashed', borderColor: 'var(--border-brass)' } : undefined}
-              onClick={() => (isPanelUndocked('right:notes') ? focusOrRestorePanel('right:notes') : setSideTab('notes'))}
-              title={isPanelUndocked('right:notes') ? 'Floating (click to focus)' : 'Private Notebook'}
-            >
-              <span className="wt-binder-tab-inner">
-                <Feather size={13} />
-                <span>Notes</span>
-              </span>
-            </button>
+            {notebookAllowed && (
+              <button
+                type="button"
+                data-testid="right-tab-notes"
+                className={`wt-binder-tab wt-binder-tab-right ${rightPanelOpen && sideTab === 'notes' && !isPanelUndocked('right:notes') ? 'is-active' : ''}`}
+                style={isPanelUndocked('right:notes') ? { borderStyle: 'dashed', borderColor: 'var(--border-brass)' } : undefined}
+                onClick={() => (isPanelUndocked('right:notes') ? focusOrRestorePanel('right:notes') : setSideTab('notes'))}
+                title={isPanelUndocked('right:notes') ? 'Floating (click to focus)' : 'Private Notebook'}
+              >
+                <span className="wt-binder-tab-inner">
+                  <Feather size={13} />
+                  <span>Notes</span>
+                </span>
+              </button>
+            )}
 
             {!isStoryteller && (tableVisibility.allowPlayerBluffs ?? true) && (
               <button
@@ -6115,7 +6557,7 @@ export const GamePage: React.FC<Props> = ({
               </div>
             )}
 
-            {(sideTab === 'notes' || isPanelUndocked('right:notes')) && wrapDockablePanel('right:notes', (
+            {notebookAllowed && (sideTab === 'notes' || isPanelUndocked('right:notes')) && wrapDockablePanel('right:notes', (
               <div key="notes" className="wt-tab-content" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
                   <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
@@ -6368,15 +6810,9 @@ export const GamePage: React.FC<Props> = ({
                   spectators={state.spectators || []}
                   messages={state.spectatorChat || []}
                   canSeeGrim={canSeeGrim}
-                  spoiledChatOptIn={spectatorSpoiledChatOptIn}
                   grimRequested={spectatorGrimRequested}
                   onRequestGrim={isSpectator ? () => send({ type: 'request_grim' }) : undefined}
-                  onToggleSpoiledChatOptIn={
-                    isSpectator
-                      ? (optIn) => send({ type: 'set_spoiled_chat_opt_in', optIn })
-                      : undefined
-                  }
-                  onSend={(body, channel) => send({ type: 'send_spectator_chat', body, channel })}
+                  onSend={(body) => send({ type: 'send_spectator_chat', body })}
                 />
               </div>
             ))}
@@ -6987,6 +7423,9 @@ export const GamePage: React.FC<Props> = ({
         pendingGrimRequests={pendingGrimRequests}
         promptResponseToasts={promptResponseToasts}
         onDismissPromptResponseToast={dismissPromptResponseToast}
+        coStSentToasts={coStSentToasts}
+        onDismissCoStSentToast={dismissCoStSentToast}
+        onViewCoStSentNotice={(notice) => setActiveNotice(notice)}
         townRecallBanner={townRecallBanner}
         onDismissTownRecall={() => setTownRecallBanner(false)}
         canReturnToTown={media.joined && media.activeRoom !== 'town-square'}
@@ -7055,6 +7494,7 @@ export const GamePage: React.FC<Props> = ({
         bluffs={activeState.bluffs || []}
         notices={(state.notices || []).filter((n) => (n.gameSlot === 'shadow' ? 'shadow' : 'hearth') === effectiveSlot)}
         nightCompletedSteps={activeState.nightCompletedSteps}
+        customNightSteps={activeState.customNightSteps}
         dayNumber={activeState.dayNumber}
         isStoryteller={isStoryteller}
         canSeeGrim={canSeeGrim}
@@ -7071,6 +7511,28 @@ export const GamePage: React.FC<Props> = ({
             roleId,
             night,
             completed,
+          })
+        }
+        onUpsertCustomNightStep={(customNightStep) =>
+          send({
+            type: 'upsert_custom_night_step',
+            gameSlot: effectiveSlot,
+            customNightStep,
+          })
+        }
+        onRemoveCustomNightStep={(stepId) =>
+          send({
+            type: 'remove_custom_night_step',
+            gameSlot: effectiveSlot,
+            stepId,
+          })
+        }
+        onReorderCustomNightStep={(stepId, stepOrder) =>
+          send({
+            type: 'reorder_custom_night_step',
+            gameSlot: effectiveSlot,
+            stepId,
+            stepOrder,
           })
         }
         onSendNotice={(payload) =>
@@ -7108,14 +7570,17 @@ export const GamePage: React.FC<Props> = ({
         players={activeNotice?.gameSlot === 'shadow' && shadowStateProjected ? shadowStateProjected.players : state.players}
         hearthShadowMode={hearthShadowMode}
         onClose={() => setActiveNotice(null)}
-        onRespond={(payload) =>
-          send({
-            type: 'respond_player_notice',
-            noticeId: payload.noticeId,
-            playerIds: payload.playerIds,
-            roleIds: payload.roleIds,
-            choice: payload.choice,
-          })
+        onRespond={
+          !isSpectator && !isStoryteller && activeNotice?.targetId === youId
+            ? (payload) =>
+                send({
+                  type: 'respond_player_notice',
+                  noticeId: payload.noticeId,
+                  playerIds: payload.playerIds,
+                  roleIds: payload.roleIds,
+                  choice: payload.choice,
+                })
+            : undefined
         }
       />
       <UserPreferencesModal
@@ -7317,14 +7782,9 @@ export const GamePage: React.FC<Props> = ({
               ...(externalRole ? { role: externalRole } : {}),
             })
           }
-          onSetAlignment={(targetId, alignment) =>
-            send({ type: 'set_alignment', gameSlot: effectiveSlot, targetId, alignment })
-          }
           onSetPerceivedRole={(targetId, perceivedRoleId) =>
             send({ type: 'set_perceived_role', gameSlot: effectiveSlot, targetId, perceivedRoleId })
           }
-          onToggleDead={(targetId) => send({ type: 'toggle_dead', gameSlot: effectiveSlot, targetId })}
-          onToggleGhostVote={(targetId) => send({ type: 'toggle_ghost_vote', gameSlot: effectiveSlot, targetId })}
           onToggleDeparted={(targetId) => send({ type: 'toggle_departed', gameSlot: effectiveSlot, targetId })}
           onToggleSilentWitness={(targetId) => send({ type: 'toggle_silent_witness', gameSlot: effectiveSlot, targetId })}
           onToggleRevealSeat={(target) => {
@@ -7436,18 +7896,6 @@ export const GamePage: React.FC<Props> = ({
               },
             });
           }}
-          canInviteToRoom={Boolean(
-            selectedPlayer &&
-              !selectedPlayer.isEmpty &&
-              roomVideoInviteTargets.some((t) => t.id === selectedPlayer.id)
-          )}
-          inviteRoomLabel={
-            media.joined && media.activeRoom !== 'town-square'
-              ? formatVoiceRoomLabel(media.activeRoom)
-              : undefined
-          }
-          onInviteToRoom={handleInviteToRoom}
-          onWhisperPlayer={handleWhisperPlayer}
         />
       )}
       <RoleGuessModal

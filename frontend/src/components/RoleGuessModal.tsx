@@ -193,18 +193,33 @@ export const RoleGuessModal: React.FC<Props> = ({
               >
                 {currentGuess?.roleId ? 'Set Alignment: Evil (Red)' : 'Mark as Evil (Red)'}
               </button>
-              {currentGuess && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ marginLeft: 'auto' }}
-                  onClick={() => {
-                    onSave(player.id, null);
-                    onClose();
-                  }}
-                >
-                  <Eraser size={13} /> Clear Mark
-                </button>
+              {(currentGuess?.alignment || currentGuess?.roleId) && (
+                <div style={{ display: 'flex', gap: '0.4rem', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {currentGuess?.alignment && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        onSave(player.id, currentGuess.roleId ? { roleId: currentGuess.roleId } : null);
+                        onClose();
+                      }}
+                    >
+                      <Eraser size={13} /> Clear Mark
+                    </button>
+                  )}
+                  {currentGuess?.roleId && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        onSave(player.id, currentGuess.alignment ? { alignment: currentGuess.alignment } : null);
+                        onClose();
+                      }}
+                    >
+                      <X size={13} /> Clear Token
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -280,20 +295,9 @@ export const RoleGuessModal: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              const preserveFlippedAlign =
-                                currentGuess?.alignment &&
-                                !currentGuess?.roleId &&
-                                ((isGood && currentGuess.alignment === 'evil') ||
-                                  (isEvil && currentGuess.alignment === 'good'));
                               onSave(player.id, {
                                 roleId: r.id,
-                                alignment: preserveFlippedAlign
-                                  ? currentGuess.alignment
-                                  : isEvil
-                                  ? 'evil'
-                                  : isGood
-                                  ? 'good'
-                                  : currentGuess?.alignment,
+                                ...(currentGuess?.alignment ? { alignment: currentGuess.alignment } : {}),
                               });
                               onClose();
                             }}

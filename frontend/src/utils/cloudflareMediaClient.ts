@@ -23,7 +23,7 @@ export interface CFMediaSnapshot {
 interface CFClientCallbacks {
   onSnapshot: (snap: CFMediaSnapshot) => void;
   onReconnecting: (reconnecting: boolean) => void;
-  onDisconnected: () => void;
+  onDisconnected: (unexpected?: boolean) => void;
   onEffectsState: (state: VideoEffectsState) => void;
   getParticipantVolume: (identity: string) => number; // 0.0..1.0
 }
@@ -80,6 +80,8 @@ export class CloudflareMediaClient {
   private qualities = new Map<string, ParticipantConnectionQuality>();
   private statsInterval: number | null = null;
   private pollInterval: number | null = null;
+  private iceDisconnectTimer: number | null = null;
+  private unexpectedDropFired = false;
   private lastOutboundPacketsLost = 0;
   private lastOutboundPacketsSent = 0;
 
@@ -99,6 +101,21 @@ export class CloudflareMediaClient {
     this.hidden = opts.hidden;
     this.effectsConfig = { ...opts.effectsConfig };
     this.callbacks = opts.callbacks;
+  }
+
+  private clearIceDisconnectTimer(): void {
+    if (this.iceDisconnectTimer !== null) {
+      window.clearTimeout(this.iceDisconnectTimer);
+      this.iceDisconnectTimer = null;
+    }
+  }
+
+  private triggerUnexpectedDisconnect(reason: string): void {
+    if (this.closed || this.unexpectedDropFired) return;
+    this.unexpectedDropFired = true;
+    this.clearIceDisconnectTimer();
+    console.warn(`[Cloudveil] Session dropped (${reason}); requesting recovery.`);
+    this.callbacks.onDisconnected(true);
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -164,27 +181,42 @@ export class CloudflareMediaClient {
       const st = pc.iceConnectionState;
       if (st === 'disconnected') {
         this.callbacks.onReconnecting(true);
+        if (this.iceDisconnectTimer === null) {
+          this.iceDisconnectTimer = window.setTimeout(() => {
+            this.iceDisconnectTimer = null;
+            if (this.closed || this.pc !== pc) return;
+            const current = pc.iceConnectionState;
+            if (current === 'disconnected' || current === 'failed') {
+              this.triggerUnexpectedDisconnect(`ice-${current}-timeout`);
+            }
+          }, 5000);
+        }
       } else if (st === 'connected' || st === 'completed') {
+        this.clearIceDisconnectTimer();
         this.callbacks.onReconnecting(false);
         this.emitSnapshot();
       } else if (st === 'failed') {
         this.callbacks.onReconnecting(true);
-        try {
-          pc.restartIce();
-        } catch {
-          // ignore
-        }
+        // Cloudflare Realtime SFU requires a full session/renegotiation recovery on ICE failure.
+        this.triggerUnexpectedDisconnect('ice-failed');
       }
     };
 
     pc.onconnectionstatechange = () => {
       if (this.closed || this.pc !== pc) return;
       if (pc.connectionState === 'connected') {
+        this.clearIceDisconnectTimer();
         this.callbacks.onReconnecting(false);
       } else if (pc.connectionState === 'disconnected') {
         this.callbacks.onReconnecting(true);
+      } else if (pc.connectionState === 'failed') {
+        this.callbacks.onReconnecting(true);
+        this.triggerUnexpectedDisconnect('connection-failed');
       } else if (pc.connectionState === 'closed') {
-        this.callbacks.onDisconnected();
+        this.clearIceDisconnectTimer();
+        if (!this.unexpectedDropFired) {
+          this.callbacks.onDisconnected(false);
+        }
       }
     };
 
@@ -410,51 +442,78 @@ export class CloudflareMediaClient {
     }
 
     this.localMicTrack = track;
-    this.localMicEnabled = true;
 
     await this.enqueue(async () => {
       const pc = this.pc;
       const sessionId = this.sessionId;
-      if (this.closed || !pc || !sessionId) return;
+      if (this.closed || !pc || !sessionId) {
+        track.stop();
+        if (this.localMicTrack === track) this.localMicTrack = null;
+        return;
+      }
 
       const transceiver = pc.addTransceiver(track, { direction: 'sendonly' });
       this.localMicTransceiver = transceiver;
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
 
-      const mid = transceiver.mid || '';
-      const trackName = `audio-${this.identity}`;
-      const resp = await api.cfPushTracks({
-        gameCode: this.gameCode,
-        room: this.roomId,
-        sessionId,
-        sessionDescription: {
-          type: offer.type,
-          sdp: offer.sdp || '',
-        },
-        tracks: [
-          {
-            location: 'local',
-            trackName,
-            mid: mid || undefined,
-            kind: 'audio',
+        const mid = transceiver.mid || '';
+        const trackName = `audio-${this.identity}`;
+        const resp = await api.cfPushTracks({
+          gameCode: this.gameCode,
+          room: this.roomId,
+          sessionId,
+          sessionDescription: {
+            type: offer.type,
+            sdp: offer.sdp || '',
           },
-        ],
-        micEnabled: true,
-      });
-      if (this.closed || this.pc !== pc) return;
+          tracks: [
+            {
+              location: 'local',
+              trackName,
+              mid: mid || undefined,
+              kind: 'audio',
+            },
+          ],
+          micEnabled: true,
+        });
+        if (this.closed || this.pc !== pc) return;
 
-      if (resp.sessionDescription) {
-        await pc.setRemoteDescription(
-          new RTCSessionDescription({
-            type: resp.sessionDescription.type as RTCSdpType,
-            sdp: resp.sessionDescription.sdp,
-          })
-        );
+        if (resp.sessionDescription) {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({
+              type: resp.sessionDescription.type as RTCSdpType,
+              sdp: resp.sessionDescription.sdp,
+            })
+          );
+        }
+        this.localMicPublished = true;
+        this.localMicEnabled = true;
+        this.emitSnapshot();
+      } catch (err) {
+        if (pc.signalingState === 'have-local-offer') {
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // ignore rollback errors
+          }
+        }
+        try {
+          await transceiver.sender.replaceTrack(null);
+          transceiver.direction = 'inactive';
+        } catch {
+          // ignore cleanup errors
+        }
+        track.stop();
+        if (this.localMicTrack === track) this.localMicTrack = null;
+        if (this.localMicTransceiver === transceiver) this.localMicTransceiver = null;
+        this.localMicPublished = false;
+        this.localMicEnabled = false;
+        this.emitSnapshot();
+        throw err;
       }
-      this.localMicPublished = true;
-      this.emitSnapshot();
     });
   }
 
@@ -494,12 +553,16 @@ export class CloudflareMediaClient {
       return;
     }
     this.localCamTrack = outboundTrack;
-    this.localCamEnabled = true;
 
     await this.enqueue(async () => {
       const pc = this.pc;
       const sessionId = this.sessionId;
-      if (this.closed || !pc || !sessionId) return;
+      if (this.closed || !pc || !sessionId) {
+        rawTrack.stop();
+        if (this.localRawCamTrack === rawTrack) this.localRawCamTrack = null;
+        if (this.localCamTrack === outboundTrack) this.localCamTrack = null;
+        return;
+      }
 
       const transceiver = pc.addTransceiver(outboundTrack, {
         direction: 'sendonly',
@@ -507,55 +570,88 @@ export class CloudflareMediaClient {
       });
       this.localCamTransceiver = transceiver;
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      const mid = transceiver.mid || '';
-      const trackName = `video-${this.identity}-${Date.now()}`;
-      const resp = await api.cfPushTracks({
-        gameCode: this.gameCode,
-        room: this.roomId,
-        sessionId,
-        sessionDescription: {
-          type: offer.type,
-          sdp: offer.sdp || '',
-        },
-        tracks: [
-          {
-            location: 'local',
-            trackName,
-            mid: mid || undefined,
-            kind: 'video',
-          },
-        ],
-        camEnabled: true,
-      });
-      if (this.closed || this.pc !== pc) return;
-
-      if (resp.sessionDescription) {
-        await pc.setRemoteDescription(
-          new RTCSessionDescription({
-            type: resp.sessionDescription.type as RTCSdpType,
-            sdp: resp.sessionDescription.sdp,
-          })
-        );
-      }
-
-      // Enforce 300 kbps cap via sender parameters as well.
       try {
-        const params = transceiver.sender.getParameters();
-        if (!params.encodings || params.encodings.length === 0) {
-          params.encodings = [{}];
-        }
-        params.encodings[0].maxBitrate = VIDEO_MAX_BITRATE;
-        params.encodings[0].maxFramerate = 20;
-        await transceiver.sender.setParameters(params);
-      } catch {
-        // Some browsers reject setParameters when no encodings are active yet.
-      }
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
 
-      this.localCamPublished = true;
-      this.emitSnapshot();
+        const mid = transceiver.mid || '';
+        const trackName = `video-${this.identity}-${Date.now()}`;
+        const resp = await api.cfPushTracks({
+          gameCode: this.gameCode,
+          room: this.roomId,
+          sessionId,
+          sessionDescription: {
+            type: offer.type,
+            sdp: offer.sdp || '',
+          },
+          tracks: [
+            {
+              location: 'local',
+              trackName,
+              mid: mid || undefined,
+              kind: 'video',
+            },
+          ],
+          camEnabled: true,
+        });
+        if (this.closed || this.pc !== pc) return;
+
+        if (resp.sessionDescription) {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({
+              type: resp.sessionDescription.type as RTCSdpType,
+              sdp: resp.sessionDescription.sdp,
+            })
+          );
+        }
+
+        // Enforce 300 kbps cap via sender parameters as well.
+        try {
+          const params = transceiver.sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].maxBitrate = VIDEO_MAX_BITRATE;
+          params.encodings[0].maxFramerate = 20;
+          await transceiver.sender.setParameters(params);
+        } catch {
+          // Some browsers reject setParameters when no encodings are active yet.
+        }
+
+        this.localCamPublished = true;
+        this.localCamEnabled = true;
+        this.emitSnapshot();
+      } catch (err) {
+        if (pc.signalingState === 'have-local-offer') {
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // ignore rollback errors
+          }
+        }
+        try {
+          await transceiver.sender.replaceTrack(null);
+          transceiver.direction = 'inactive';
+        } catch {
+          // ignore cleanup errors
+        }
+        if (this.processor) {
+          try {
+            await this.processor.destroy();
+          } catch {
+            // ignore
+          }
+          this.processor = null;
+        }
+        rawTrack.stop();
+        if (this.localRawCamTrack === rawTrack) this.localRawCamTrack = null;
+        if (this.localCamTrack === outboundTrack) this.localCamTrack = null;
+        if (this.localCamTransceiver === transceiver) this.localCamTransceiver = null;
+        this.localCamPublished = false;
+        this.localCamEnabled = false;
+        this.emitSnapshot();
+        throw err;
+      }
     });
   }
 
@@ -844,6 +940,7 @@ export class CloudflareMediaClient {
   async disconnect(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.clearIceDisconnectTimer();
 
     if (this.statsInterval !== null) {
       window.clearInterval(this.statsInterval);

@@ -155,10 +155,18 @@ export const WhisperPanel: React.FC<Props> = ({
     return m;
   }, [isStoryteller, youId, allStorytellers]);
 
-  // Lookup map for Storyteller initiating a new DM to any seated player or spectator.
+  const otherStorytellers = useMemo(
+    () => allStorytellers.filter((st) => st.id !== youId),
+    [allStorytellers, youId]
+  );
+
+  // Lookup map for Storyteller initiating a new DM to any seated player, spectator, or fellow Storyteller.
   const directTargetByKey = useMemo(() => {
     const m = new Map<string, { id: string; name: string }>();
     if (!isStoryteller || !youId) return m;
+    for (const st of otherStorytellers) {
+      m.set(makeThreadKey(youId, st.id), { id: st.id, name: `${st.name} (ST)` });
+    }
     for (const p of players) {
       if (p.id !== youId) m.set(makeThreadKey(youId, p.id), { id: p.id, name: p.name });
     }
@@ -166,7 +174,7 @@ export const WhisperPanel: React.FC<Props> = ({
       if (sp.id !== youId) m.set(makeThreadKey(youId, sp.id), { id: sp.id, name: sp.name });
     }
     return m;
-  }, [isStoryteller, players, spectators, youId]);
+  }, [isStoryteller, otherStorytellers, players, spectators, youId]);
 
   const liveNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -822,11 +830,42 @@ export const WhisperPanel: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Storyteller: start a new DM with any seated player */}
-      {isStoryteller && players.length > 0 && (
+      {/* Storyteller: quick-whisper fellow Storytellers */}
+      {isStoryteller && otherStorytellers.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-            Direct Message Player
+            Whisper Co-Storyteller
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+            {otherStorytellers.map((st) => {
+              const key = makeThreadKey(youId, st.id);
+              const isSelected = activeKey === key;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  data-testid="whisper-co-st-btn"
+                  className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
+                  onClick={() => {
+                    selectPrivateThread(key);
+                    window.setTimeout(() => inputRef.current?.focus(), 40);
+                  }}
+                  style={{ fontSize: '0.74rem', padding: '0.24rem 0.52rem' }}
+                >
+                  <Lock size={11} />
+                  <span>{st.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Storyteller: start a new DM with any seated player or fellow Storyteller */}
+      {isStoryteller && (players.length > 0 || otherStorytellers.length > 0) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Direct Message
           </div>
           <select
             className="input"
@@ -839,12 +878,25 @@ export const WhisperPanel: React.FC<Props> = ({
               }
             }}
           >
-            <option value="">Select player to DM</option>
-            {players.map((p) => (
-              <option key={p.id} value={makeThreadKey(youId, p.id)}>
-                {p.name}
-              </option>
-            ))}
+            <option value="">Select recipient to DM</option>
+            {otherStorytellers.length > 0 && (
+              <optgroup label="Storytellers">
+                {otherStorytellers.map((st) => (
+                  <option key={st.id} value={makeThreadKey(youId, st.id)}>
+                    {st.name} (ST)
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {players.length > 0 && (
+              <optgroup label="Players">
+                {players.map((p) => (
+                  <option key={p.id} value={makeThreadKey(youId, p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
       )}

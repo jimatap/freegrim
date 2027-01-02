@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Crown, ExternalLink, Eye, Feather, KeyRound, Link2, Mail, Pencil, Play, RefreshCw, Shield, SlidersHorizontal, Sparkles, Trash2, Upload, UserPlus, Users } from 'lucide-react';
+import { BookOpen, Crown, ExternalLink, Eye, Feather, KeyRound, Link2, Mail, Pencil, Play, RefreshCw, Shield, SlidersHorizontal, Trash2, Upload, Users } from 'lucide-react';
 import { MAX_SCRIPT_BYTES, api, setStoredToken } from '../api/client';
 import { isBaseAvatarUrl, loadLocalBaseAvatarUrl, saveLocalBaseAvatarUrl } from '../baseAvatars';
 import { ConfirmModal, type ConfirmConfig } from '../components/ConfirmModal';
@@ -821,18 +821,18 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
             <SiteUserStatus user={user} onOpenPreferences={openPreferencesModal} />
           ) : (
             <>
-              <button className="btn btn-sm" onClick={() => setAuthModal('login')}>
-                <KeyRound size={14} /> Sign In
+              <button className="btn btn-ghost btn-sm" onClick={() => setAuthModal('login')}>
+                Sign In
               </button>
               <button className="btn btn-primary btn-sm" onClick={() => setAuthModal('register')}>
-                <UserPlus size={14} /> Create Free Account
+                Create Free Account
               </button>
             </>
           )}
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-ghost btn-sm"
             onClick={openPreferencesModal}
             aria-label="Preferences"
             title="Update your display name, pronouns, appearance, and shortcuts"
@@ -861,19 +861,13 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
         </div>
       </header>
 
-      {/* Hero */}
-      <section className="card-enter" style={{ textAlign: 'center', maxWidth: '720px', margin: '0 auto 2.5rem' }}>
-        <span className="badge" style={{ marginBottom: '0.9rem', color: '#e6cfa3', background: 'var(--accent-brass-dim)', borderColor: 'var(--border-brass)' }}>
-          <Sparkles size={12} /> Real-Time Grimoire &amp; Voting
-        </span>
-        <h1 className="display-title" style={{ fontSize: 'clamp(2rem, 4.8vw, 3.2rem)', margin: '0 0 0.75rem', lineHeight: 1.12, color: '#f4e8d2' }}>
-          Gather the Circle.
-          <br />
-          Keep Your Secrets.
+      {/* Lobby Header */}
+      <section className="card-enter" style={{ textAlign: 'center', maxWidth: '640px', margin: '0 auto 1.85rem' }}>
+        <h1 className="display-title" style={{ fontSize: 'clamp(1.75rem, 3.8vw, 2.5rem)', margin: '0 0 0.5rem', lineHeight: 1.15, color: '#f4e8d2' }}>
+          Gather the Circle. Keep Your Secrets.
         </h1>
-        <p className="serif-body" style={{ color: 'var(--text-secondary)', fontSize: '1.16rem', lineHeight: 1.5, margin: 0 }}>
-          Host social deduction nights with a real-time Storyteller Grimoire, private whisper chat,
-          live voting clocks, and your own saved script library.
+        <p className="serif-body" style={{ color: 'var(--text-secondary)', fontSize: '1.08rem', lineHeight: 1.5, margin: 0 }}>
+          Host a table with a live Storyteller Grimoire, built-in voice and video, private whispers, and your saved scripts.
         </p>
       </section>
 
@@ -996,10 +990,10 @@ export const HomePage: React.FC<Props> = ({ user, initialJoinCode = '', initialC
               </p>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => setAuthModal('login')}>
-                  <KeyRound size={15} /> Sign In
+                  Sign In
                 </button>
                 <button className="btn" style={{ flex: 1 }} onClick={() => setAuthModal('register')}>
-                  <UserPlus size={15} /> Create Free Account
+                  Create Free Account
                 </button>
                 {patreonInfo.campaignUrl && (
                   <a

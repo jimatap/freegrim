@@ -107,7 +107,15 @@ func (r *Room) handleSeatActionLocked(c *Client, msg ActionMessage) (bool, bool)
 		if c.IsStoryteller && strings.TrimSpace(msg.TargetID) != "" {
 			targetID = strings.TrimSpace(msg.TargetID)
 		}
-		if p := r.findPlayer(targetID); p != nil && !p.IsEmpty {
+		if c.IsStoryteller && r.State.HostUserID != "" && targetID == r.State.HostUserID {
+			r.State.HostIsBRB = !r.State.HostIsBRB
+			dirty = true
+		} else if c.IsStoryteller && r.State.FindCoHost(targetID) != nil {
+			ch := r.State.FindCoHost(targetID)
+			ch.IsBRB = !ch.IsBRB
+			r.State.NormalizeCoHosts()
+			dirty = true
+		} else if p := r.findPlayer(targetID); p != nil && !p.IsEmpty {
 			p.IsBRB = !p.IsBRB
 			dirty = true
 		}

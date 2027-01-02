@@ -698,7 +698,7 @@ export const RoomVideoGrid: React.FC<Props> = ({
           >
             {enrichedParticipants.length === 0 ? (
               <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Waiting for others to join…
+                {media.connecting ? 'Entering room…' : 'Waiting for others to join…'}
               </span>
             ) : (
               enrichedParticipants.map((p) => (
@@ -876,7 +876,10 @@ export const RoomVideoGrid: React.FC<Props> = ({
         {visible.map((p, idx) => {
           const isLastCentered = Boolean(layout.centerLast && idx === visible.length - 1);
           const seat = p.seat;
-          const canClickSeatToken = Boolean(seat && onSelectPlayer && (!isSpectator || isStoryteller));
+          const isWandererSeat = p.displayRole?.team === 'wanderer';
+          const canClickSeatToken = Boolean(
+            seat && onSelectPlayer && (!isSpectator || isStoryteller) && (isStoryteller || !isWandererSeat)
+          );
           const shouldShowTokenBadge = Boolean(
             seat && (p.displayRole || p.alignmentGuess || canClickSeatToken)
           );
@@ -1058,9 +1061,10 @@ export const RoomVideoGrid: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Upper-right connection quality warning badge */}
+              {/* Upper-right candle connection quality meter */}
               <ConnectionQualityBadge
                 quality={p.connectionQuality}
+                inVoice
                 size="md"
                 style={{ position: 'absolute', top: 8, right: 8, zIndex: 4 }}
               />

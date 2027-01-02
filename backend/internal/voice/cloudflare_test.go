@@ -228,3 +228,86 @@ func TestCloudflareSessionPushPeersAndLeave(t *testing.T) {
 		t.Fatalf("expected 0 peers after Alice left, got %+v", peersResp.Peers)
 	}
 }
+
+func TestCloudflareTracksPushRetriesTransient500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	var pushAttempts int32
+	h := NewHandler("", "", "")
+	h.httpClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch {
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sessions/new"):
+				return jsonResponse(http.StatusOK, map[string]any{"sessionId": "cf-retry-sess"}), nil
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tracks/new"):
+				if atomic.AddInt32(&pushAttempts, 1) == 1 {
+					resp := jsonResponse(http.StatusInternalServerError, map[string]any{
+						"errorCode":        "internal_error",
+						"errorDescription": "Backend error",
+					})
+					resp.Header.Set("Cf-Ray", "test-ray-500")
+					return resp, nil
+				}
+				return jsonResponse(http.StatusOK, map[string]any{
+					"sessionDescription": map[string]any{"type": "answer", "sdp": "v=0\r\nmock-answer"},
+					"tracks":             []map[string]any{{"location": "local", "trackName": "audio-u1", "mid": "0"}},
+				}), nil
+			default:
+				return jsonResponse(http.StatusNotFound, map[string]any{"error": "not found"}), nil
+			}
+		}),
+	}
+	h.ConfigureCloudflare(CloudflareConfig{
+		AppID:      "app-retry",
+		APIToken:   "token-retry",
+		SFUBaseURL: "https://mock-sfu.local/v1/apps",
+	})
+	h.SetAccessChecker(func(_ context.Context, _, _, _ string) RoomAccess {
+		return RoomAccess{RoomExists: true, Member: true, CanJoinSubroom: true}
+	})
+
+	jwtSecret := "test-secret-key-for-cf-retry-tests"
+	tok, err := auth.SignToken(jwtSecret, auth.Claims{UserID: "u1", DisplayName: "Alice", Role: "player"}, time.Hour)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+
+	router := gin.New()
+	authMW := auth.RequireAuth(jwtSecret)
+	router.POST("/api/voice/cf/session", authMW, h.CFSession)
+	router.POST("/api/voice/cf/tracks/push", authMW, h.CFTracksPush)
+
+	doJSON := func(path string, body any) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := doJSON("/api/voice/cf/session", map[string]any{"gameCode": "RTRY", "room": "town-square", "name": "Alice"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on session, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	recPush := doJSON("/api/voice/cf/tracks/push", map[string]any{
+		"gameCode":  "RTRY",
+		"room":      "town-square",
+		"sessionId": "cf-retry-sess",
+		"sessionDescription": map[string]any{
+			"type": "offer",
+			"sdp":  "v=0\r\nmock-offer",
+		},
+		"tracks": []map[string]any{
+			{"location": "local", "trackName": "audio-u1", "mid": "0", "kind": "audio"},
+		},
+	})
+	if recPush.Code != http.StatusOK {
+		t.Fatalf("expected 200 after retry on transient 500, got %d: %s", recPush.Code, recPush.Body.String())
+	}
+	if pushAttempts != 2 {
+		t.Fatalf("expected 2 push attempts (1 transient 500 + 1 retry), got %d", pushAttempts)
+	}
+}

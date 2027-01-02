@@ -294,7 +294,7 @@ export const ReminderTokenBadge: React.FC<Props> = ({
 
   if (variant === 'circle') {
     const discPx = size ?? 26;
-    const iconPx = Math.max(14, Math.round(discPx * 0.66));
+    const iconPx = Math.max(14, Math.round(discPx * 0.56));
 
     const content = (
       <div
@@ -302,7 +302,6 @@ export const ReminderTokenBadge: React.FC<Props> = ({
           display: 'inline-flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: '1px',
           pointerEvents: showTooltip || onRemove ? 'auto' : 'none',
           cursor: onRemove ? 'pointer' : showTooltip ? 'help' : 'default',
         }}
@@ -315,9 +314,9 @@ export const ReminderTokenBadge: React.FC<Props> = ({
             width: discPx,
             height: discPx,
             borderRadius: '999px',
-            background: `radial-gradient(circle at 35% 30%, ${accent}e6, #18110e)`,
+            background: `radial-gradient(circle at 35% 30%, ${accent}ee, #18110e)`,
             border: `2px ${isPrivateNote ? 'dashed' : 'solid'} ${accent}`,
-            boxShadow: `inset 0 0 8px ${accent}66, 0 2px 7px rgba(0, 0, 0, 0.78)`,
+            boxShadow: `inset 0 0 8px ${accent}66, 0 3px 8px rgba(0, 0, 0, 0.82)`,
             display: 'grid',
             placeItems: 'center',
             color: '#fff6e6',
@@ -335,28 +334,38 @@ export const ReminderTokenBadge: React.FC<Props> = ({
           />
           <ReminderArtwork iconKey={artIconKey} label={token.label} size={iconPx} tintColor="#fff6e6" />
         </div>
-        {shouldShowLabel && (
-          <span
-            style={{
-              fontSize: '0.56rem',
-              fontWeight: 700,
-              lineHeight: 1.1,
-              color: '#f5ebd8',
-              background: 'rgba(18, 13, 10, 0.92)',
-              border: `1px solid ${accent}aa`,
-              borderRadius: '999px',
-              padding: '0.04rem 0.28rem',
-              maxWidth: '64px',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 1px 4px rgba(0, 0, 0, 0.7)',
-              letterSpacing: '0.01em',
-            }}
-          >
-            {token.label}
-          </span>
-        )}
+        {shouldShowLabel && (() => {
+          const isLongLabel = token.label.length > 13;
+          return (
+            <span
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                marginTop: '-6px',
+                fontSize: isLongLabel ? '0.6rem' : '0.67rem',
+                fontWeight: 700,
+                lineHeight: 1.14,
+                color: '#f5ebd8',
+                background: 'rgba(16, 11, 9, 0.95)',
+                border: `1px solid ${accent}cc`,
+                borderRadius: isLongLabel ? '8px' : '999px',
+                padding: isLongLabel ? '0.1rem 0.34rem' : '0.07rem 0.36rem',
+                maxWidth: '84px',
+                textAlign: 'center',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                boxShadow: '0 2px 5px rgba(0, 0, 0, 0.85)',
+                letterSpacing: '0.01em',
+              }}
+            >
+              {token.label}
+            </span>
+          );
+        })()}
       </div>
     );
 
@@ -388,12 +397,15 @@ export const ReminderTokenBadge: React.FC<Props> = ({
         display: 'inline-flex',
         alignItems: 'center',
         gap: '0.38rem',
+        maxWidth: '100%',
+        minWidth: 0,
         padding: '0.18rem 0.48rem 0.18rem 0.22rem',
-        borderRadius: '999px',
+        borderRadius: '16px',
         background: 'linear-gradient(180deg, rgba(38, 29, 23, 0.96), rgba(24, 18, 14, 0.98))',
         border: `1.5px ${isPrivateNote ? 'dashed' : 'solid'} ${accent}`,
         boxShadow: `0 2px 6px rgba(0, 0, 0, 0.45)`,
         color: '#f2e6cf',
+        textAlign: 'left',
         cursor: onRemove ? 'pointer' : showTooltip ? 'help' : 'default',
       }}
     >
@@ -413,14 +425,31 @@ export const ReminderTokenBadge: React.FC<Props> = ({
       >
         <ReminderArtwork iconKey={artIconKey} label={token.label} size={Math.max(13, Math.round(discPx * 0.68))} tintColor="#fff6e6" />
       </span>
-      <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.12 }}>
-        <span style={{ fontSize: '0.76rem', fontWeight: 600 }}>{token.label}</span>
+      <span
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          lineHeight: 1.15,
+          minWidth: 0,
+        }}
+      >
+        <span
+          style={{
+            fontSize: '0.76rem',
+            fontWeight: 600,
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-word',
+          }}
+        >
+          {token.label}
+        </span>
         {role && (
           <span style={{ fontSize: '0.62rem', color: 'var(--text-secondary)' }}>{role.name}</span>
         )}
       </span>
       {onRemove && (
-        <X size={12} style={{ color: 'var(--text-secondary)', marginLeft: '0.1rem' }} />
+        <X size={12} style={{ color: 'var(--text-secondary)', marginLeft: '0.1rem', flexShrink: 0 }} />
       )}
     </button>
   );

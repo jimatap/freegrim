@@ -164,9 +164,10 @@ test.describe('Live Multiplayer Table, Hands, Pointer, Voting & Reveals', () => 
       await expect(stPage.locator('.wt-vote-clock')).toBeHidden();
       await expect(stPage.locator('[data-pointer-visible="false"]')).toHaveCSS('opacity', '0');
 
-      // 7. Single-seat Reveal Token uses themed ConfirmModal (no native dialog) and reveals Bram's role to Alice
+      // 7. Single-seat Reveal Token (in Seat tab) uses themed ConfirmModal (no native dialog) and reveals Bram's role to Alice
       await stPage.getByRole('button', { name: /\bBram\b/ }).first().click();
       await expect(seatModal).toBeVisible();
+      await seatModal.getByRole('button', { name: /^Seat$/i }).click();
       await seatModal.getByRole('button', { name: /Reveal Token/i }).click();
       const seatConfirm = stPage.locator('.modal-panel', { hasText: /Reveal Bram/i });
       await expect(seatConfirm).toBeVisible();

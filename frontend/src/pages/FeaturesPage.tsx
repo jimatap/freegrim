@@ -7,15 +7,13 @@ import {
   Feather,
   Flame,
   Gavel,
-  KeyRound,
   Keyboard,
   Lock,
-  Maximize2,
   MessageSquare,
   Moon,
   Palette,
   Shield,
-  Sparkles,
+  SlidersHorizontal,
   Users,
   Video,
   Volume2,
@@ -63,7 +61,7 @@ interface PersonalizationShowcase extends LightboxItem {
   icon: React.ReactNode;
 }
 
-const SCREENSHOT_REV = '14';
+const SCREENSHOT_REV = '15';
 
 const ART_PREVIEW_ROLES: Role[] = [
   {
@@ -111,107 +109,107 @@ const SHOWCASES: FeatureShowcase[] = [
   {
     id: 'grimoire',
     eyebrow: 'Storyteller Grimoire',
-    title: 'A Candlelit Tabletop Built for Up to 4 Storytellers',
+    title: 'Run the Circle Solo or With Up to 4 Co-Storytellers',
     description:
-      'Run the whole circle from one clear view, solo or with up to 3 Co-Storytellers. Deal or assign roles, drop reminder tokens straight onto the circle with a radial quick-add fan, mark fallen players with death-phase badges, and unveil roles one by one in Blank Canvas reveal mode.',
+      'Deal or assign roles, drop reminder tokens straight onto seats with a radial fan, mark dead players with phase badges (D2/N3), and reveal roles one by one in Blank Canvas mode.',
     highlights: [
-      'Parchment role tokens in Woodcut, Painted, or Engraved art styles with on-Grim Radial Fan reminders',
-      'Up to 4 Storytellers with shared Night Logs, broadcast chat, and stealth Sanctum access',
-      'Death shrouds, Grim-only death phase badges (D2/N3), one-click ghost votes, and Blank Canvas reveals',
+      'Parchment role tokens in Woodcut, Painted, or Engraved styles with quick radial reminders',
+      'Up to 4 Storytellers sharing live Night Logs, broadcast notes, and stealth Sanctum access',
+      'Death shrouds, Grim-only death phase badges, one-click ghost votes, and Blank Canvas reveals',
     ],
     imageSrc: `/features/grimoire-circle.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Storyteller Grimoire showing seated players, etched woodcut parchment role tokens, reminder badges, and death shrouds around the Town Circle',
-    icon: <Crown size={18} color="#c49852" />,
+    icon: <Crown size={16} color="#c49852" />,
   },
   {
     id: 'voting',
     eyebrow: 'Nominations & Voting',
-    title: 'A Live Vote Clock Built for Tense Final Days',
+    title: 'A Live Vote Clock for Every Nomination',
     description:
-      'Keep nominations dramatic and easy to follow. Call a vote from any seat, track who is On the Block with dynamic vote thresholds, run Wanderer exiles, or toggle Secret Vote mode to hide raised hands and tallies from town.',
+      'Call a vote from any seat, track who is On the Block with automatic thresholds, run Wanderer exiles, or switch on Secret Vote mode to hide raised hands and tallies from town.',
     highlights: [
-      'Live On the Block tracking with dynamic thresholds and automatic Wanderer exile rules',
-      'Choose from Clock Hands, Axe & Mace, or Twin Daggers pointers with configurable dial speeds',
-      'Optional Secret Vote mode that hides raised hands and tallies from players while Storytellers see all',
+      'Live On the Block tracking with automatic vote thresholds and Wanderer exile rules',
+      'Clock Hands, Axe & Mace, or Twin Daggers pointers with adjustable dial speeds',
+      'Optional Secret Vote mode that hides raised hands and tallies while Storytellers see all',
     ],
     imageSrc: `/features/vote-clock.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Live nomination showing the Vote Clock, rotating pointer, cast crimson wax vote seals, and majority threshold',
-    icon: <Gavel size={18} color="#c49852" />,
+    icon: <Gavel size={16} color="#c49852" />,
   },
   {
     id: 'night',
     eyebrow: 'Guided Night Phase',
-    title: 'Step-by-Step Night Order, Evil Intros & Live Card Previews',
+    title: 'Step-by-Step Night Order and Card Previews',
     description:
-      'Dim the table for nightfall and move smoothly through First Night and Other Nights. Auto-stage Opening Evil Team Intros, preview every private card before sending, and hover GrimPeek to glance at the live circle underneath.',
+      'Move cleanly through First Night and Other Nights. Auto-stage Opening Evil Team Intros, preview every private card before sending it, and hover GrimPeek to glance at the circle underneath.',
     highlights: [
-      'Auto-generated Opening Evil Team Intro cards with clickable player chips and bluff toggles',
-      'Live Player Preview for Info cards, interactive prompts, and one-click Grimoire peeks',
-      'Synced checkmarks and shared Night Log across all Storytellers, with automatic Night camera pause',
+      'Auto-staged Opening Evil Team Intro cards with clickable player chips and bluff toggles',
+      'Live Player Preview for info cards, interactive prompts, and one-click Grimoire peeks',
+      'Synced checkmarks and shared Night Log across Storytellers, plus automatic night camera pause',
     ],
     imageSrc: `/features/night-sheet.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Guided Night Sheet modal during Night phase showing step-by-step night order and private info card composer',
-    icon: <Moon size={18} color="#c49852" />,
+    icon: <Moon size={16} color="#c49852" />,
   },
   {
     id: 'hearth-shadow',
     eyebrow: 'Hearth & Shadow Mode',
-    title: 'Run Two Simultaneous Scripts Around One Circle',
+    title: 'Two Simultaneous Scripts Around One Circle',
     description:
-      'Double the intrigue without splitting the group. Load a second Shadow script onto any table and flip between the warm Hearth board and cool Shadow board with a tap of Tab while keeping both games cleanly separated.',
+      'Load a second Shadow script onto any table and flip between the warm Hearth board and cool Shadow board with Tab. Roles, reminders, bluffs, and vote history stay separated per board.',
     highlights: [
-      'Companion twin-token badges on every seat so players and Storytellers track both games at a glance',
+      'Companion mini-tokens on every seat so players and Storytellers track both boards at once',
       'Isolated roles, reminders, bluffs, night privacy, ghost votes, and vote history per script',
-      'Shared seats and voice rooms with automatic board switching whenever a nomination starts',
+      'Shared seats and voice rooms with automatic board switching when a nomination opens',
     ],
     imageSrc: `/features/hearth-shadow.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Hearth and Shadow dual-script mode showing the centered Hearth and Shadow board switcher, cool Shadow Town Circle, and warm Hearth companion mini-tokens on each seat',
-    icon: <Flame size={18} color="#c49852" />,
+    icon: <Flame size={16} color="#c49852" />,
   },
   {
     id: 'streaming-privacy',
     eyebrow: 'Streaming Safety & Workspace',
-    title: 'Streaming-Safe Rooms, Secret Knocks & Floating Panels',
+    title: 'Secret Knocks, Stream Guards & Floating Panels',
     description:
-      'Built for live broadcasts and multi-monitor tables alike. Protect entry with a Secret Knock link that strips itself from the address bar, hide any player camera locally, or undock any drawer tab into a draggable floating window with GrimPeek.',
+      'Protect rooms with a Secret Knock link that strips itself from the address bar, hide any camera locally, or undock drawer tabs into draggable floating windows with GrimPeek.',
     highlights: [
-      'Secret Knock streaming protection with one-click invite links and a stream-guard reveal confirmation',
-      'Undockable floating tabs (Script, Whispers, Bluffs, Notes, Votes) with hover or Alt GrimPeek transparency',
+      'Secret Knock room protection with one-click invite links and a reveal confirmation guard',
+      'Undockable floating panels (Script, Whispers, Bluffs, Notes, Votes) with hover or Alt GrimPeek',
       'Per-player Hide Portrait/Camera toggle, Secret Vote mode, and one-click BRB seat status',
     ],
     imageSrc: `/features/streaming-workspace.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Streaming-safe table showing the Secret Knock lock indicator, stream-guard confirmation popover, and an undocked floating Script drawer with GrimPeek controls',
-    icon: <Lock size={18} color="#c49852" />,
+    icon: <Lock size={16} color="#c49852" />,
   },
   {
     id: 'player-privacy',
     eyebrow: 'Player Experience',
-    title: 'Private Roles, Notebook, Whispers & Deduction Tools',
+    title: 'Private Roles, Notebook & Neighbor Whispers',
     description:
-      'Players only see their own role and private notes, keeping every secret safe. Track theories with role guesses, a private Notebook, self-token overrides, in-play script marks, and animated privacy-safe Whisper Trails.',
+      'Players only see their own role and private notes. Track theories with role guesses, a private Notebook, self-token overrides, in-play script marks, and privacy-safe Whisper Trails.',
     highlights: [
       'Private per-table Notebook, optional Player Bluffs tab, and clickable In Play / Out script marks',
-      'Animated Whisper Trails between neighbors alongside split Public Chat and Private Whispers tabs',
-      'Private self-token override, base character counts (T shortcut), and one-click private room invites',
+      'Whisper Trails between neighbors alongside split Public Chat and Private Whispers tabs',
+      'Private self-token override, base character counts (T shortcut), and quick private room invites',
     ],
     imageSrc: `/features/player-view.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Player perspective showing secret assigned role, private neighbor whispers, and hidden neighbor tokens',
-    icon: <Eye size={18} color="#c49852" />,
+    icon: <Eye size={16} color="#c49852" />,
   },
   {
     id: 'script-editor',
     eyebrow: 'Script Editor & Script Forge',
-    title: 'Build Custom Scripts & Reusable Characters in the Browser',
+    title: 'Build Custom Scripts & Characters in the Browser',
     description:
-      'Design full scripts or tweak a single role mid-game with the Mini Character Editor. Preview every token across all three art styles, save reusable custom characters, import ParlorSpec JSON, or draft ideas faster with Script Forge.',
+      'Design full scripts or tweak a role mid-game with the Mini Character Editor. Preview tokens in all three art styles, save reusable characters, import ParlorSpec JSON, or draft faster with Script Forge.',
     highlights: [
-      'Over 80 illustrated icons in Woodcut, Painted, and Engraved styles with inline hover help tips',
-      'Reusable Custom Characters library and in-game Mini Character Editor for on-the-fly tweaks',
+      'Over 80 illustrated icons in Woodcut, Painted, and Engraved styles',
+      'Reusable Custom Characters library and in-game Mini Character Editor for mid-game tweaks',
       'Import or share ParlorSpec v0.3 JSON scripts, plus Script Forge included for Supporters',
     ],
     imageSrc: `/features/script-editor.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Script Editor showing the live parchment token preview, icon picker, role roster, and Script Forge panel',
-    icon: <Feather size={18} color="#c49852" />,
+    icon: <Feather size={16} color="#c49852" />,
   },
 ];
 
@@ -221,10 +219,10 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
     eyebrow: 'Personalization',
     title: '30+ Pride, Heritage & Nature Outlines',
     description:
-      'Frame your seat or Storyteller card with 30+ free Pride, Heritage, Wellness, and Nature gradients in Full Pod, Halo Pill, or Top Bar styles, plus Static Colors and Reduced Motion accessibility options.',
+      'Frame your seat or Storyteller card with 30+ free Pride, Heritage, Wellness, and Nature gradients in Full Pod, Halo Pill, or Top Bar styles, plus Static Colors and Reduced Motion options.',
     imageSrc: `/features/prefs-pride.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Preferences Appearance tab showing Trans Flag Full Pod, Classic Rainbow Halo Pill, and Progress Pride Top Bar nameplate styles with custom speaking glow colors',
-    icon: <Sparkles size={15} color="#c49852" />,
+    icon: <SlidersHorizontal size={15} color="#c49852" />,
   },
   {
     id: 'prefs-themes',
@@ -249,9 +247,9 @@ const PERSONALIZATION_SHOWCASES: PersonalizationShowcase[] = [
   {
     id: 'prefs-spectator',
     eyebrow: 'Personalization',
-    title: 'Table Ambience & Unspoiled/Spoiled Spectator Box',
+    title: 'Table Ambience & Spectator Box',
     description:
-      'Layer cozy Hearth Fire and Evening Rain soundscapes with Clocktower bells, alongside a Spectator Box split into Unspoiled and Spoiled chats with opt-in spoiler protection and one-click seat claiming.',
+      'Layer cozy Hearth Fire and Evening Rain soundscapes with Clocktower bells, alongside a unified Spectator Box chat with live unspoiled-spectator warnings and one-click seat claiming.',
     imageSrc: `/features/prefs-spectator.png?v=${SCREENSHOT_REV}`,
     imageAlt: 'Table Ambience audio controls with Clocktower Bell, Hearth Fire, and Evening Rain alongside the live Spectator Box chat drawer',
     icon: <Volume2 size={15} color="#c49852" />,
@@ -334,8 +332,8 @@ export const FeaturesPage: React.FC<Props> = ({
             <SiteUserStatus user={user} onOpenPreferences={() => setPrefsOpen(true)} />
           ) : (
             onOpenSignIn && (
-              <button type="button" className="btn btn-sm" onClick={onOpenSignIn}>
-                <KeyRound size={14} /> Sign In
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSignIn}>
+                Sign In
               </button>
             )
           )}
@@ -349,7 +347,7 @@ export const FeaturesPage: React.FC<Props> = ({
               onOpenJoin();
             }}
           >
-            <Users size={14} /> Join / Host a Table
+            Join / Host a Table
           </a>
 
           <SiteMenu
@@ -410,26 +408,24 @@ export const FeaturesPage: React.FC<Props> = ({
       )}
 
       {/* Hero */}
-      <section style={{ textAlign: 'center', maxWidth: '760px', margin: '0 auto 3rem' }}>
+      <section style={{ textAlign: 'center', maxWidth: '740px', margin: '0 auto 2.25rem' }}>
         <div
-          className="badge"
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            marginBottom: '0.85rem',
-            color: '#e6cfa3',
-            background: 'var(--accent-brass-dim)',
-            borderColor: 'var(--border-brass)',
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            letterSpacing: '0.12em',
+            color: 'var(--accent-brass)',
+            marginBottom: '0.55rem',
           }}
         >
-          <Sparkles size={12} /> Online Social Deduction Tabletop
+          Online Social Deduction Tabletop
         </div>
-        <h1 className="display-title" style={{ margin: '0 0 0.75rem', fontSize: 'clamp(1.9rem, 4vw, 2.75rem)', lineHeight: 1.15 }}>
-          Your Candlelit Social Deduction Table.
+        <h1 className="display-title" style={{ margin: '0 0 0.7rem', fontSize: 'clamp(1.95rem, 4.2vw, 2.85rem)', lineHeight: 1.14 }}>
+          Gather the Circle. Keep Your Secrets.
         </h1>
-        <p className="serif-body" style={{ margin: '0 auto 1.4rem', fontSize: '1.15rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-          Gather the Circle. Keep Your Secrets. Run atmospheric social deduction nights with a live Storyteller Grimoire, built-in voice and video, private whispers, and custom scripts - shown below from a live game of <em>Lanterns of Turnip Hollow</em>.
+        <p className="serif-body" style={{ margin: '0 auto 1.35rem', fontSize: '1.12rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          Run social deduction nights in the browser with a live Storyteller Grimoire, built-in voice and video, private whispers, and custom scripts.
         </p>
         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <a
@@ -441,29 +437,104 @@ export const FeaturesPage: React.FC<Props> = ({
               onOpenJoin();
             }}
           >
-            <Users size={15} /> Host or Join a Table
+            Host or Join a Table
           </a>
           {onOpenScriptEditor && (
             <button type="button" className="btn" onClick={onOpenScriptEditor}>
-              <Feather size={15} color="#c49852" /> Try the Script Editor
+              Try the Script Editor
             </button>
           )}
         </div>
       </section>
 
+      {/* Lead Tabletop Showcase */}
+      {SHOWCASES[0] && (
+        <section style={{ marginBottom: '3.25rem' }}>
+          <button
+            type="button"
+            onClick={() => setLightbox(SHOWCASES[0])}
+            title="Click to inspect full-size screenshot"
+            style={{
+              display: 'block',
+              width: '100%',
+              padding: 0,
+              border: '1px solid var(--border-brass)',
+              borderRadius: '10px',
+              overflow: 'hidden',
+              background: '#120e0b',
+              boxShadow: '0 18px 44px rgba(0, 0, 0, 0.6)',
+              cursor: 'zoom-in',
+            }}
+          >
+            <img
+              src={SHOWCASES[0].imageSrc}
+              alt={SHOWCASES[0].imageAlt}
+              loading="eager"
+              style={{
+                display: 'block',
+                width: '100%',
+                height: 'auto',
+                aspectRatio: '16 / 10',
+                objectFit: 'cover',
+              }}
+            />
+          </button>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '1.25rem',
+              marginTop: '1.25rem',
+              padding: '0 0.25rem',
+              alignItems: 'start',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--accent-brass)', fontWeight: 700, marginBottom: '0.3rem' }}>
+                {SHOWCASES[0].eyebrow}
+              </div>
+              <h2 className="display-title" style={{ margin: '0 0 0.45rem', fontSize: '1.38rem', lineHeight: 1.22 }}>
+                {SHOWCASES[0].title}
+              </h2>
+              <p className="serif-body" style={{ margin: 0, fontSize: '1.02rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                {SHOWCASES[0].description}
+              </p>
+            </div>
+            <ul style={{ margin: '0.2rem 0 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {SHOWCASES[0].highlights.map((h) => (
+                <li
+                  key={h}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '0.5rem',
+                    fontSize: '0.86rem',
+                    color: '#efe5d1',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <Check size={14} color="#c49852" style={{ marginTop: '0.2rem', flexShrink: 0 }} />
+                  <span>{h}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {/* Feature Showcases */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem', marginBottom: '3.5rem' }}>
-        {SHOWCASES.map((item, idx) => {
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '2.75rem', marginBottom: '3.5rem' }}>
+        {SHOWCASES.slice(1).map((item, idx) => {
           const reversed = idx % 2 === 1;
           return (
             <article
               key={item.id}
-              className="card"
               style={{
-                padding: '1.35rem',
+                borderTop: '1px solid var(--border-subtle)',
+                paddingTop: '2.5rem',
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
-                gap: '1.5rem',
+                gap: '2rem',
                 alignItems: 'center',
               }}
             >
@@ -473,21 +544,20 @@ export const FeaturesPage: React.FC<Props> = ({
                   order: reversed ? 2 : 1,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '0.75rem',
-                  padding: '0.25rem 0.35rem',
+                  gap: '0.7rem',
+                  padding: '0.2rem 0',
                 }}
               >
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.09em', color: '#e6cfa3', fontWeight: 700 }}>
-                  {item.icon}
-                  <span>{item.eyebrow}</span>
+                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--accent-brass)', fontWeight: 700 }}>
+                  {item.eyebrow}
                 </div>
-                <h2 className="display-title" style={{ margin: 0, fontSize: '1.4rem', lineHeight: 1.22 }}>
+                <h2 className="display-title" style={{ margin: 0, fontSize: '1.38rem', lineHeight: 1.22 }}>
                   {item.title}
                 </h2>
                 <p className="serif-body" style={{ margin: 0, fontSize: '1.02rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                   {item.description}
                 </p>
-                <ul style={{ margin: '0.25rem 0 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <ul style={{ margin: '0.2rem 0 0', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                   {item.highlights.map((h) => (
                     <li
                       key={h}
@@ -497,7 +567,7 @@ export const FeaturesPage: React.FC<Props> = ({
                         gap: '0.5rem',
                         fontSize: '0.84rem',
                         color: '#efe5d1',
-                        lineHeight: 1.4,
+                        lineHeight: 1.42,
                       }}
                     >
                       <Check size={14} color="#c49852" style={{ marginTop: '0.18rem', flexShrink: 0 }} />
@@ -518,18 +588,18 @@ export const FeaturesPage: React.FC<Props> = ({
                     display: 'block',
                     width: '100%',
                     padding: 0,
-                    border: '1px solid var(--border-brass)',
-                    borderRadius: '10px',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: '8px',
                     overflow: 'hidden',
                     background: '#120e0b',
-                    boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+                    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.5)',
                     cursor: 'zoom-in',
                   }}
                 >
                   <img
                     src={item.imageSrc}
                     alt={item.imageAlt}
-                    loading={idx < 2 ? 'eager' : 'lazy'}
+                    loading={idx < 1 ? 'eager' : 'lazy'}
                     style={{
                       display: 'block',
                       width: '100%',
@@ -538,24 +608,6 @@ export const FeaturesPage: React.FC<Props> = ({
                       objectFit: 'cover',
                     }}
                   />
-                  <span
-                    style={{
-                      position: 'absolute',
-                      right: 10,
-                      bottom: 10,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.3rem',
-                      padding: '0.28rem 0.55rem',
-                      borderRadius: '999px',
-                      background: 'rgba(21, 16, 13, 0.85)',
-                      border: '1px solid var(--border-brass)',
-                      color: '#efe5d1',
-                      fontSize: '0.7rem',
-                    }}
-                  >
-                    <Maximize2 size={11} /> Inspect
-                  </span>
                 </button>
               </div>
             </article>
@@ -572,20 +624,18 @@ export const FeaturesPage: React.FC<Props> = ({
           marginBottom: '3rem',
         }}
       >
-        <div style={{ textAlign: 'center', maxWidth: '700px', margin: '0 auto 1.75rem' }}>
+        <div style={{ textAlign: 'center', maxWidth: '680px', margin: '0 auto 1.75rem' }}>
           <div
-            className="badge"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              marginBottom: '0.65rem',
-              color: '#e6cfa3',
-              background: 'var(--accent-brass-dim)',
-              borderColor: 'var(--border-brass)',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.12em',
+              color: 'var(--accent-brass)',
+              marginBottom: '0.45rem',
             }}
           >
-            <Video size={12} /> Built-In Video &amp; Voice
+            Built-In Video &amp; Voice
           </div>
           <h2 className="display-title" style={{ margin: '0 0 0.55rem', fontSize: 'clamp(1.35rem, 2.8vw, 1.85rem)', lineHeight: 1.2 }}>
             Face-to-Face Video Chat, Right Around the Circle
@@ -651,18 +701,16 @@ export const FeaturesPage: React.FC<Props> = ({
       >
         <div style={{ textAlign: 'center', maxWidth: '680px', margin: '0 auto 1.75rem' }}>
           <div
-            className="badge"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              marginBottom: '0.65rem',
-              color: '#e6cfa3',
-              background: 'var(--accent-brass-dim)',
-              borderColor: 'var(--border-brass)',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.12em',
+              color: 'var(--accent-brass)',
+              marginBottom: '0.45rem',
             }}
           >
-            <Palette size={12} /> Free for Every Player
+            Free for Every Player
           </div>
           <h2 className="display-title" style={{ margin: '0 0 0.5rem', fontSize: '1.65rem' }}>
             Three Token Art Styles
@@ -803,24 +851,6 @@ export const FeaturesPage: React.FC<Props> = ({
                     objectFit: 'cover',
                   }}
                 />
-                <span
-                  style={{
-                    position: 'absolute',
-                    right: 8,
-                    bottom: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.28rem',
-                    padding: '0.24rem 0.5rem',
-                    borderRadius: '999px',
-                    background: 'rgba(21, 16, 13, 0.85)',
-                    border: '1px solid var(--border-brass)',
-                    color: '#efe5d1',
-                    fontSize: '0.68rem',
-                  }}
-                >
-                  <Maximize2 size={10} /> Inspect
-                </span>
               </button>
             </div>
           ))}
@@ -878,7 +908,7 @@ export const FeaturesPage: React.FC<Props> = ({
               onOpenJoin();
             }}
           >
-            <MessageSquare size={15} /> Go to Join / Host Lobby
+            Go to Join / Host Lobby
           </a>
           {effectivePatreonUrl && (
             <a
@@ -888,7 +918,7 @@ export const FeaturesPage: React.FC<Props> = ({
               className="btn"
               style={{ textDecoration: 'none' }}
             >
-              <ExternalLink size={15} color="#c49852" /> Support on Patreon
+              <ExternalLink size={14} color="#c49852" /> Support on Patreon
             </a>
           )}
         </div>
@@ -910,7 +940,7 @@ export const FeaturesPage: React.FC<Props> = ({
               onOpenJoin();
             }}
           >
-            <MessageSquare size={15} /> Go to Join / Host Lobby
+            Go to Join / Host Lobby
           </a>
         </section>
       )}

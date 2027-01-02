@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
-  BellRing,
   Bookmark,
   Check,
   ChevronLeft,
@@ -13,16 +12,12 @@ import {
   EyeOff,
   Feather,
   Gavel,
-  Ghost,
-  MessageSquare,
   Moon,
   Pencil,
   RotateCcw,
-  Scale,
   Search,
   Settings,
   Shuffle,
-  Skull,
   Sparkles,
   Sun,
   Trash2,
@@ -54,10 +49,7 @@ interface Props {
   onClose: () => void;
   onSelectPlayerId: (playerId: string) => void;
   onAssignRole: (targetId: string, roleId: string, externalRole?: Role) => void;
-  onSetAlignment: (targetId: string, alignment: 'good' | 'evil' | '') => void;
   onSetPerceivedRole: (targetId: string, perceivedRoleId: string) => void;
-  onToggleDead: (targetId: string) => void;
-  onToggleGhostVote: (targetId: string) => void;
   onToggleDeparted: (targetId: string) => void;
   onToggleSilentWitness: (targetId: string) => void;
   onToggleRevealSeat: (player: Player) => void;
@@ -70,10 +62,6 @@ interface Props {
   onRemoveSeat: (player: Player) => void;
   onKickBan: (player: Player) => void;
   onPromoteCoStoryteller: (player: Player) => void;
-  onWhisperPlayer?: (player: Player) => void;
-  canInviteToRoom?: boolean;
-  inviteRoomLabel?: string;
-  onInviteToRoom?: (playerId: string) => void;
   hearthShadowMode?: boolean;
   activeGameSlot?: GameSlot;
   onChangeGameSlot?: (slot: GameSlot) => void;
@@ -100,10 +88,7 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   onClose,
   onSelectPlayerId,
   onAssignRole,
-  onSetAlignment,
   onSetPerceivedRole,
-  onToggleDead,
-  onToggleGhostVote,
   onToggleDeparted,
   onToggleSilentWitness,
   onToggleRevealSeat,
@@ -116,10 +101,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   onRemoveSeat,
   onKickBan,
   onPromoteCoStoryteller,
-  onWhisperPlayer,
-  canInviteToRoom = false,
-  inviteRoomLabel,
-  onInviteToRoom,
   hearthShadowMode = false,
   activeGameSlot = 'hearth',
   onChangeGameSlot,
@@ -134,7 +115,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   const [disguiseSearch, setDisguiseSearch] = useState('');
   const [seatNomineeDraft, setSeatNomineeDraft] = useState('');
   const [seatNominatorDraft, setSeatNominatorDraft] = useState('');
-  const [invitedToRoom, setInvitedToRoom] = useState(false);
   const [renamingRoleId, setRenamingRoleId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameSaveAccount, setRenameSaveAccount] = useState(canSaveAliasesToAccount);
@@ -155,7 +135,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
       setRoleSearch('');
       setDisguiseSearch('');
       setShowDisguisePicker(false);
-      setInvitedToRoom(false);
       setRenamingRoleId(null);
       wasOpenRef.current = true;
     } else if (player.isEmpty && tab === 'nominate') {
@@ -163,7 +142,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
     } else {
       setShowDisguisePicker(false);
       setDisguiseSearch('');
-      setInvitedToRoom(false);
     }
   }, [player?.id, player?.isEmpty]);
 
@@ -237,14 +215,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
   const isAlignmentFlipped = Boolean(
     defaultTeamAlignment && player.alignment && player.alignment !== defaultTeamAlignment
   );
-  const handleToggleAlignment = () => {
-    const nextAlign: 'good' | 'evil' = effectiveAlignment === 'evil' ? 'good' : 'evil';
-    if (!isWanderer && defaultTeamAlignment && nextAlign === defaultTeamAlignment) {
-      onSetAlignment(player.id, '');
-    } else {
-      onSetAlignment(player.id, nextAlign);
-    }
-  };
   const showDisguisePanel = Boolean(assignedRole && (isDisguisedRole || perceivedRole || showDisguisePicker));
 
   const currentIdx = players.findIndex((p) => p.id === player.id);
@@ -525,6 +495,20 @@ export const StorytellerSeatModal: React.FC<Props> = ({
                 {player.isDead && (
                   <span style={{ color: '#f29b96', fontWeight: 600 }}>· Dead</span>
                 )}
+                {isNightMaskedDeadChange && (
+                  <span
+                    className="badge"
+                    style={{
+                      fontSize: '0.66rem',
+                      color: '#e6cfa3',
+                      background: 'var(--accent-brass-dim)',
+                      borderColor: 'var(--border-brass)',
+                    }}
+                    title="This death or revival change is hidden from players until you click Dawn"
+                  >
+                    Hidden until Dawn
+                  </span>
+                )}
                 {reminderCount > 0 && (
                   <span style={{ color: 'var(--text-muted)' }}>
                     · {reminderCount} reminder{reminderCount === 1 ? '' : 's'}
@@ -681,162 +665,6 @@ export const StorytellerSeatModal: React.FC<Props> = ({
             </form>
           );
         })()}
-        {/* Always-available Storyteller quick actions bar */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'flex-start',
-            gap: '0.32rem',
-            padding: '0.45rem 0.55rem',
-            borderRadius: '8px',
-            background: 'rgba(16, 11, 9, 0.52)',
-            border: '1px solid rgba(212, 195, 160, 0.14)',
-          }}
-        >
-          {!player.isEmpty && onWhisperPlayer && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="st-seat-whisper-btn"
-              style={{
-                padding: '0.28rem 0.58rem',
-                fontSize: '0.74rem',
-                borderColor: 'var(--border-brass)',
-                background: 'var(--accent-brass-dim)',
-                color: '#f3d89c',
-              }}
-              title={`Open private whisper thread with ${player.name}`}
-              onClick={() => {
-                onWhisperPlayer(player);
-                onClose();
-              }}
-            >
-              <MessageSquare size={12} /> Whisper
-            </button>
-          )}
-          {!player.isEmpty && canInviteToRoom && onInviteToRoom && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{
-                padding: '0.28rem 0.58rem',
-                fontSize: '0.72rem',
-                borderColor: invitedToRoom ? 'rgba(126, 168, 116, 0.55)' : 'var(--border-brass)',
-                background: invitedToRoom ? 'var(--accent-sage-dim)' : 'var(--accent-brass-dim)',
-                color: invitedToRoom ? '#a5c79b' : '#f3d89c',
-              }}
-              disabled={invitedToRoom}
-              onClick={() => {
-                onInviteToRoom(player.id);
-                setInvitedToRoom(true);
-              }}
-              title={inviteRoomLabel ? `Invite ${player.name} to ${inviteRoomLabel}` : `Invite ${player.name} to a voice/video room`}
-            >
-              {invitedToRoom ? <Check size={12} /> : <BellRing size={12} />}
-              {invitedToRoom ? 'Invited!' : inviteRoomLabel ? `Invite to ${inviteRoomLabel}` : 'Invite to Room'}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`btn btn-sm ${player.isDead ? 'btn-danger' : ''}`}
-            style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-            onClick={() => onToggleDead(player.id)}
-          >
-            <Skull size={12} /> {player.isDead ? 'Revive' : 'Mark Dead'}
-          </button>
-          {isNightMaskedDeadChange && (
-            <span
-              className="badge"
-              style={{
-                color: '#e6cfa3',
-                background: 'var(--accent-brass-dim)',
-                borderColor: 'var(--border-brass)',
-              }}
-              title="This death or revival change is hidden from players until you click Dawn"
-            >
-              Hidden until Dawn
-            </span>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-            onClick={() => onToggleGhostVote(player.id)}
-          >
-            <Ghost size={12} /> {player.hasGhostVote ? 'Spend Ghost Vote' : 'Restore Vote'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            style={{
-              padding: '0.28rem 0.5rem',
-              fontSize: '0.74rem',
-              borderColor:
-                effectiveAlignment === 'evil'
-                  ? 'rgba(98, 164, 224, 0.5)'
-                  : 'rgba(224, 96, 88, 0.5)',
-              color: effectiveAlignment === 'evil' ? '#b8e0fa' : '#f5b8b4',
-              background:
-                effectiveAlignment === 'evil'
-                  ? 'rgba(42, 102, 160, 0.2)'
-                  : 'rgba(168, 42, 46, 0.2)',
-            }}
-            title={`Switch ${displayName}'s secret alignment to ${effectiveAlignment === 'evil' ? 'Good' : 'Evil'}`}
-            onClick={handleToggleAlignment}
-          >
-            <Scale size={12} /> {effectiveAlignment === 'evil' ? 'Change to Good' : 'Change to Evil'}
-          </button>
-          {(activeMythIds.has('grim_departed_guest') || player.isDeparted) && (
-            <button
-              type="button"
-              className={`btn btn-sm ${player.isDeparted ? 'btn-primary' : ''}`}
-              style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-              title="Publicly mark this seat as Departed without revealing their role"
-              onClick={() => onToggleDeparted(player.id)}
-            >
-              <DoorOpen size={12} /> {player.isDeparted ? 'Clear Departed' : 'Mark Departed'}
-            </button>
-          )}
-          {(activeMythIds.has('grim_silent_witness') || player.isSilentWitness) && (
-            <button
-              type="button"
-              className={`btn btn-sm ${player.isSilentWitness ? 'btn-primary' : ''}`}
-              style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-              title="Show a public Silent Witness feather badge on this seat"
-              onClick={() => onToggleSilentWitness(player.id)}
-            >
-              <Feather size={12} /> {player.isSilentWitness ? 'Clear Text-Only' : 'Text-Only'}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`btn btn-sm ${player.roleRevealed ? 'btn-primary' : ''}`}
-            style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-            title={
-              player.roleRevealed
-                ? "Hide this player's role token from the table"
-                : "Flip and reveal this player's role token to everyone"
-            }
-            onClick={() => onToggleRevealSeat(player)}
-          >
-            {player.roleRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
-            {player.roleRevealed ? 'Hide Token' : 'Reveal Token'}
-          </button>
-          {!player.isEmpty && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: '0.28rem 0.5rem', fontSize: '0.74rem' }}
-              title="Send a private snapshot of the current Grimoire to this player"
-              onClick={() => onSendGrimoirePeek(player.id)}
-            >
-              <Eye size={12} /> Grimoire Peek
-            </button>
-          )}
-        </div>
-
         {/* Mode tabs (Nominate default for seated players) */}
         <div
           style={{
@@ -1290,6 +1118,75 @@ export const StorytellerSeatModal: React.FC<Props> = ({
 
           {tab === 'seat' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div
+                style={{
+                  padding: '0.85rem',
+                  borderRadius: '9px',
+                  background: 'rgba(212, 195, 160, 0.045)',
+                  border: '1px solid rgba(212, 195, 160, 0.14)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.55rem',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: '#e6cfa3',
+                  }}
+                >
+                  Visibility &amp; Seat Modifiers
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${player.roleRevealed ? 'btn-primary' : ''}`}
+                    title={
+                      player.roleRevealed
+                        ? "Hide this player's role token from the table"
+                        : "Flip and reveal this player's role token to everyone"
+                    }
+                    onClick={() => onToggleRevealSeat(player)}
+                  >
+                    {player.roleRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                    {player.roleRevealed ? 'Hide Token' : 'Reveal Token'}
+                  </button>
+                  {!player.isEmpty && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title="Send a private snapshot of the current Grimoire to this player"
+                      onClick={() => onSendGrimoirePeek(player.id)}
+                    >
+                      <Eye size={13} /> Grimoire Peek
+                    </button>
+                  )}
+                  {(activeMythIds.has('grim_departed_guest') || player.isDeparted) && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${player.isDeparted ? 'btn-primary' : ''}`}
+                      title="Publicly mark this seat as Departed without revealing their role"
+                      onClick={() => onToggleDeparted(player.id)}
+                    >
+                      <DoorOpen size={13} /> {player.isDeparted ? 'Clear Departed' : 'Mark Departed'}
+                    </button>
+                  )}
+                  {(activeMythIds.has('grim_silent_witness') || player.isSilentWitness) && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${player.isSilentWitness ? 'btn-primary' : ''}`}
+                      title="Show a public Silent Witness feather badge on this seat"
+                      onClick={() => onToggleSilentWitness(player.id)}
+                    >
+                      <Feather size={13} /> {player.isSilentWitness ? 'Clear Text-Only' : 'Text-Only'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {player.isEmpty ? (
                 <div
                   style={{

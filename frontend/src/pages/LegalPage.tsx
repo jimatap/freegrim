@@ -162,8 +162,8 @@ const PrivacyContent: React.FC<{ appName: string; onOpenContact?: () => void }> 
         <li>
           <strong>Game, Script &amp; Chat Content:</strong> We store custom JSON scripts and reusable custom characters
           you save to your account, as well as active game room state (display names, optional pronouns, seating,
-          Hearth &amp; Shadow dual-script sessions, votes, night notices, room text chat, whispers, Unspoiled and
-          Spoiled Spectator Box messages, and optional Secret Knock room passphrases) so tables can run in real time.
+          Hearth &amp; Shadow dual-script sessions, votes, night notices, room text chat, whispers, Spectator Box
+          messages, and optional Secret Knock room passphrases) so tables can run in real time.
         </li>
         <li>
           <strong>Voice, Video &amp; On-Device Camera Effects:</strong> Real-time audio and video streams are routed

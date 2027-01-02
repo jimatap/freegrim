@@ -226,6 +226,8 @@ type CoStoryteller struct {
 	NameplateStyle string `json:"nameplateStyle,omitempty"`
 	SupporterTier  string `json:"supporterTier,omitempty"`
 	Connected      bool   `json:"connected"`
+	HandRaised     bool   `json:"handRaised,omitempty"`
+	IsBRB          bool   `json:"isBrb,omitempty"`
 }
 
 type NightMask struct {
@@ -266,6 +268,57 @@ type OpenGraveReveal struct {
 	Timestamp  int64  `json:"timestamp"`
 }
 
+type CustomNightStep struct {
+	ID              string   `json:"id"`
+	Title           string   `json:"title"`
+	SourceRoleID    string   `json:"sourceRoleId,omitempty"`
+	TargetPlayerID  string   `json:"targetPlayerId,omitempty"`
+	Schedule        string   `json:"schedule"` // "tonight" | "first" | "other" | "all"
+	Order           float64  `json:"order"`
+	Reminder        string   `json:"reminder,omitempty"`
+	ActionKind      string   `json:"actionKind,omitempty"` // "show_info" | "pick_players" | "pick_roles" | "yes_no"
+	ActionCount     int      `json:"actionCount,omitempty"`
+	Message         string   `json:"message,omitempty"`
+	AttachRoleIDs   []string `json:"attachRoleIds,omitempty"`
+	AttachPlayerIDs []string `json:"attachPlayerIds,omitempty"`
+	CreatedBy       string   `json:"createdBy,omitempty"`
+}
+
+func cloneCustomNightSteps(src []CustomNightStep) []CustomNightStep {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]CustomNightStep, len(src))
+	for i, s := range src {
+		cp := s
+		if len(s.AttachRoleIDs) > 0 {
+			cp.AttachRoleIDs = append([]string(nil), s.AttachRoleIDs...)
+		}
+		if len(s.AttachPlayerIDs) > 0 {
+			cp.AttachPlayerIDs = append([]string(nil), s.AttachPlayerIDs...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func pruneTonightCustomSteps(src []CustomNightStep) []CustomNightStep {
+	if len(src) == 0 {
+		return nil
+	}
+	kept := make([]CustomNightStep, 0, len(src))
+	for _, s := range src {
+		if s.Schedule == "tonight" {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
 type TableVisibility struct {
 	ShowVoteHistory          bool `json:"showVoteHistory"`
 	ShowVoterNames           bool `json:"showVoterNames"`
@@ -274,6 +327,7 @@ type TableVisibility struct {
 	AllowNightWhispers       bool `json:"allowNightWhispers"`
 	BlockSpoiledSeatClaim    bool `json:"blockSpoiledSeatClaim"`
 	AllowPlayerBluffs        bool `json:"allowPlayerBluffs"`
+	AllowPlayerNotebook      bool `json:"allowPlayerNotebook"`
 }
 
 func DefaultTableVisibility() TableVisibility {
@@ -285,6 +339,7 @@ func DefaultTableVisibility() TableVisibility {
 		AllowNightWhispers:       true,
 		BlockSpoiledSeatClaim:    true,
 		AllowPlayerBluffs:        true,
+		AllowPlayerNotebook:      true,
 	}
 }
 
@@ -318,6 +373,7 @@ type ShadowGameState struct {
 	OpenGraveReveal     *OpenGraveReveal            `json:"openGraveReveal,omitempty"`
 	NightMasks          map[string]NightMask        `json:"nightMasks,omitempty"`
 	NightCompletedSteps map[string]string           `json:"nightCompletedSteps,omitempty"`
+	CustomNightSteps    []CustomNightStep           `json:"customNightSteps,omitempty"`
 	GrimResetCount      int                         `json:"grimResetCount,omitempty"`
 }
 
@@ -334,6 +390,8 @@ type State struct {
 	HostSupporterTier   string               `json:"hostSupporterTier,omitempty"`
 	HostConnected       bool                 `json:"hostConnected"`
 	HostVacant          bool                 `json:"hostVacant,omitempty"`
+	HostHandRaised      bool                 `json:"hostHandRaised,omitempty"`
+	HostIsBRB           bool                 `json:"hostIsBrb,omitempty"`
 	CoHost              *CoStoryteller       `json:"coHost,omitempty"`
 	CoHosts             []*CoStoryteller     `json:"coHosts,omitempty"`
 	CoHostInviteToken   string               `json:"coHostInviteToken,omitempty"`
@@ -381,6 +439,7 @@ type State struct {
 	TownRecallAt        int64                `json:"townRecallAt,omitempty"`
 	NightMasks          map[string]NightMask `json:"nightMasks,omitempty"`
 	NightCompletedSteps map[string]string    `json:"nightCompletedSteps,omitempty"`
+	CustomNightSteps    []CustomNightStep    `json:"customNightSteps,omitempty"`
 	Visibility          *TableVisibility     `json:"visibility,omitempty"`
 	GatedNotice         string               `json:"gatedNotice,omitempty"`
 	GrimResetCount      int                  `json:"grimResetCount,omitempty"`
@@ -637,6 +696,7 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 	if !canSeeGrim {
 		cp.NightMasks = nil
 		cp.NightCompletedSteps = nil
+		cp.CustomNightSteps = nil
 	} else {
 		if len(s.NightMasks) > 0 {
 			masks := make(map[string]NightMask, len(s.NightMasks))
@@ -651,6 +711,9 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 				steps[k] = v
 			}
 			cp.NightCompletedSteps = steps
+		}
+		if len(s.CustomNightSteps) > 0 {
+			cp.CustomNightSteps = cloneCustomNightSteps(s.CustomNightSteps)
 		}
 	}
 	coHosts := s.AllCoHosts()
@@ -718,6 +781,19 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			cp.TableTimer = nil
 		} else {
 			tt := *s.TableTimer
+			if !tt.Paused && tt.StartedAt > 0 {
+				nowMs := time.Now().UnixMilli()
+				elapsed := nowMs - tt.StartedAt
+				if elapsed < 0 {
+					elapsed = 0
+				}
+				rem := tt.RemainingMs - elapsed
+				if rem < 0 {
+					rem = 0
+				}
+				tt.RemainingMs = rem
+				tt.StartedAt = nowMs
+			}
 			cp.TableTimer = &tt
 		}
 	}
@@ -740,27 +816,12 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 		copy(bluffs, s.Bluffs)
 		cp.Bluffs = bluffs
 	}
-	canSeeSpoiledSpecChat := isStoryteller || (spec && s.SpectatorCanSeeSpoiledChat(viewerID))
 	if !isStoryteller && !spec {
 		cp.SpectatorChat = nil
 	} else if len(s.SpectatorChat) > 0 {
-		if canSeeSpoiledSpecChat {
-			chat := make([]SpectatorMessage, len(s.SpectatorChat))
-			copy(chat, s.SpectatorChat)
-			cp.SpectatorChat = chat
-		} else {
-			filtered := make([]SpectatorMessage, 0, len(s.SpectatorChat))
-			for _, m := range s.SpectatorChat {
-				if m.Channel == "unspoiled" {
-					filtered = append(filtered, m)
-				}
-			}
-			if len(filtered) > 0 {
-				cp.SpectatorChat = filtered
-			} else {
-				cp.SpectatorChat = nil
-			}
-		}
+		chat := make([]SpectatorMessage, len(s.SpectatorChat))
+		copy(chat, s.SpectatorChat)
+		cp.SpectatorChat = chat
 	}
 	if !isStoryteller {
 		cp.BannedIDs = nil
@@ -992,6 +1053,7 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 			sh.Bluffs = nil
 			sh.NightMasks = nil
 			sh.NightCompletedSteps = nil
+			sh.CustomNightSteps = nil
 		} else {
 			vh := make([]VoteRecord, len(s.Shadow.VoteHistory))
 			copy(vh, s.Shadow.VoteHistory)
@@ -1012,6 +1074,9 @@ func (s *State) ViewFor(viewerID string, isStoryteller bool, isSpectator ...bool
 					steps[k] = v
 				}
 				sh.NightCompletedSteps = steps
+			}
+			if len(s.Shadow.CustomNightSteps) > 0 {
+				sh.CustomNightSteps = cloneCustomNightSteps(s.Shadow.CustomNightSteps)
 			}
 		}
 		if len(s.Shadow.ActiveMyths) > 0 {

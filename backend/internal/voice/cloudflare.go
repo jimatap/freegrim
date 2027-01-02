@@ -213,36 +213,92 @@ func (h *Handler) cfDoSFU(ctx context.Context, method, path string, payload any)
 		return nil, http.StatusServiceUnavailable, fmt.Errorf("Cloudflare Realtime SFU is not configured")
 	}
 
-	var body io.Reader
+	var payloadBytes []byte
 	if payload != nil {
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return nil, http.StatusInternalServerError, err
 		}
-		body = bytes.NewReader(b)
+		payloadBytes = b
 	}
 
 	endpoint := fmt.Sprintf("%s/%s%s", cfg.SFUBaseURL, cfg.AppID, path)
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return nil, http.StatusInternalServerError, err
-	}
-	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
-	if method == http.MethodPost || method == http.MethodPut || payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	retryDelays := []time.Duration{200 * time.Millisecond, 500 * time.Millisecond}
+	maxAttempts := 1 + len(retryDelays)
+
+	var lastBody []byte
+	var lastStatus int
+	var lastErr error
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			delay := retryDelays[attempt-1]
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				if lastErr != nil {
+					return nil, http.StatusBadGateway, lastErr
+				}
+				return lastBody, lastStatus, nil
+			case <-timer.C:
+			}
+		}
+
+		var body io.Reader
+		if payloadBytes != nil {
+			body = bytes.NewReader(payloadBytes)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+		if err != nil {
+			return nil, http.StatusInternalServerError, err
+		}
+		req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+		if method == http.MethodPost || method == http.MethodPut || payloadBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+
+		resp, err := h.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			log.Printf("[voice/cf] %s %s attempt %d/%d transport error: %v", method, path, attempt+1, maxAttempts, err)
+			continue
+		}
+
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		cfRay := resp.Header.Get("Cf-Ray")
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			log.Printf("[voice/cf] %s %s attempt %d/%d read error (cf-ray=%s): %v", method, path, attempt+1, maxAttempts, cfRay, readErr)
+			continue
+		}
+
+		lastBody = respBody
+		lastStatus = resp.StatusCode
+		lastErr = nil
+
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return respBody, resp.StatusCode, nil
+		}
+
+		snippet := strings.TrimSpace(string(respBody))
+		if len(snippet) > 256 {
+			snippet = snippet[:256] + "..."
+		}
+		log.Printf("[voice/cf] %s %s attempt %d/%d failed status=%d cf-ray=%s body=%s", method, path, attempt+1, maxAttempts, resp.StatusCode, cfRay, snippet)
+
+		// Only retry transient 5xx responses from Cloudflare SFU; return 4xx immediately.
+		if resp.StatusCode < 500 {
+			return respBody, resp.StatusCode, nil
+		}
 	}
 
-	resp, err := h.httpClient.Do(req)
-	if err != nil {
-		return nil, http.StatusBadGateway, err
+	if lastErr != nil {
+		return nil, http.StatusBadGateway, lastErr
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return nil, http.StatusBadGateway, err
-	}
-	return respBody, resp.StatusCode, nil
+	return lastBody, lastStatus, nil
 }
 
 type iceServerEntry struct {
@@ -486,7 +542,7 @@ func (h *Handler) CFTracksPush(c *gin.Context) {
 		payload["sessionDescription"] = req.SessionDescription
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 
 	raw, status, err := h.cfDoSFU(ctx, http.MethodPost, "/sessions/"+sessionID+"/tracks/new", payload)
@@ -587,7 +643,7 @@ func (h *Handler) CFTracksPull(c *gin.Context) {
 		"tracks": sfuTracks,
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 
 	raw, status, err := h.cfDoSFU(ctx, http.MethodPost, "/sessions/"+sessionID+"/tracks/new", payload)

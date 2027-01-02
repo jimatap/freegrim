@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Check,
   ChevronLeft,
@@ -8,13 +10,27 @@ import {
   Eye,
   MessageSquare,
   Moon,
+  Pencil,
+  Plus,
   Send,
   Skull,
   Sparkles,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { GameSlot, Jinx, NightAction, NoticePromptKind, Player, PlayerNotice, Role } from '../types/game';
+import type {
+  CustomNightActionKind,
+  CustomNightSchedule,
+  CustomNightStep,
+  GameSlot,
+  Jinx,
+  NightAction,
+  NoticePromptKind,
+  Player,
+  PlayerNotice,
+  Role,
+} from '../types/game';
 import { HEARTH_SHADOW_THEMES } from '../utils/hearthShadow';
 import { DeadVoteBadge, GravestoneMarker } from './DeadTokenMarkers';
 import { EvilTeamIntroPanel } from './EvilTeamIntroPanel';
@@ -68,6 +84,63 @@ function defaultPromptMessage(promptKind: NoticePromptKind, promptCount: number)
   return 'Reply to the Storyteller.';
 }
 
+function customScheduleLabel(schedule: CustomNightSchedule): string {
+  switch (schedule) {
+    case 'tonight':
+      return 'Tonight Only';
+    case 'first':
+      return 'First Night';
+    case 'all':
+      return 'All Nights';
+    default:
+      return 'Other Nights';
+  }
+}
+
+const CUSTOM_STEP_PRESETS: {
+  label: string;
+  title: string;
+  actionKind: CustomNightActionKind;
+  actionCount?: number;
+  schedule: CustomNightSchedule;
+  message: string;
+  reminder: string;
+}[] = [
+  {
+    label: 'Role Change',
+    title: 'Role Change Notice',
+    actionKind: 'show_info',
+    schedule: 'tonight',
+    message: 'Your role has changed. Check the attached character token.',
+    reminder: 'Wake player to confirm their new role and update their seat in the Grimoire.',
+  },
+  {
+    label: 'Alignment Shift',
+    title: 'Alignment Changed',
+    actionKind: 'show_info',
+    schedule: 'tonight',
+    message: 'Your alignment has changed. Keep your current role ability.',
+    reminder: 'Notify player of their alignment change before Dawn.',
+  },
+  {
+    label: 'Custom Player Pick',
+    title: 'Custom Night Choice',
+    actionKind: 'pick_players',
+    actionCount: 1,
+    schedule: 'other',
+    message: 'Choose 1 player for tonight.',
+    reminder: 'Wait for player selection, then apply any reminder tokens.',
+  },
+  {
+    label: 'Yes / No Question',
+    title: 'Storyteller Question',
+    actionKind: 'yes_no',
+    schedule: 'tonight',
+    message: 'Would you like to use this ability tonight?',
+    reminder: 'Record the player response before advancing night order.',
+  },
+];
+
 interface Props {
   open: boolean;
   roles: Role[];
@@ -76,11 +149,15 @@ interface Props {
   bluffs?: string[];
   notices?: PlayerNotice[];
   nightCompletedSteps?: Record<string, string>;
+  customNightSteps?: CustomNightStep[];
   dayNumber: number;
   isStoryteller: boolean;
   canSeeGrim?: boolean;
   onClose: () => void;
   onToggleNightStepCompleted?: (roleId: string, night: number, completed: boolean) => void;
+  onUpsertCustomNightStep?: (step: CustomNightStep) => void;
+  onRemoveCustomNightStep?: (stepId: string) => void;
+  onReorderCustomNightStep?: (stepId: string, stepOrder: number) => void;
   onSendNotice?: (payload: {
     targetId: string;
     roleId?: string;
@@ -107,11 +184,15 @@ export const NightOrderModal: React.FC<Props> = ({
   bluffs = [],
   notices = [],
   nightCompletedSteps,
+  customNightSteps = [],
   dayNumber,
   isStoryteller,
   canSeeGrim = isStoryteller,
   onClose,
   onToggleNightStepCompleted,
+  onUpsertCustomNightStep,
+  onRemoveCustomNightStep,
+  onReorderCustomNightStep,
   onSendNotice,
   onSendGrimoireReveal,
   hearthShadowMode = false,
@@ -138,6 +219,19 @@ export const NightOrderModal: React.FC<Props> = ({
   const [promptBody, setPromptBody] = useState('');
   const [grimBody, setGrimBody] = useState('');
   const [sentFlash, setSentFlash] = useState('');
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingStepId, setEditingStepId] = useState<string>('');
+  const [builderTitle, setBuilderTitle] = useState('');
+  const [builderSourceRoleId, setBuilderSourceRoleId] = useState('');
+  const [builderTargetId, setBuilderTargetId] = useState('');
+  const [builderSchedule, setBuilderSchedule] = useState<CustomNightSchedule>('tonight');
+  const [builderInsertIndex, setBuilderInsertIndex] = useState<number>(0);
+  const [builderActionKind, setBuilderActionKind] = useState<CustomNightActionKind>('show_info');
+  const [builderActionCount, setBuilderActionCount] = useState<number>(1);
+  const [builderMessage, setBuilderMessage] = useState('');
+  const [builderReminder, setBuilderReminder] = useState('');
+  const [builderAttachRoleId, setBuilderAttachRoleId] = useState('');
+  const [builderAttachPlayerId, setBuilderAttachPlayerId] = useState('');
   const grimPeek = useGrimPeek(open, isStoryteller);
 
   useEffect(() => {
@@ -145,6 +239,8 @@ export const NightOrderModal: React.FC<Props> = ({
     setTab(dayNumber <= 1 ? 'first' : 'other');
     setStepIdx(0);
     setSentFlash('');
+    setBuilderOpen(false);
+    setEditingStepId('');
   }, [open, dayNumber]);
 
   useEffect(() => {
@@ -167,31 +263,93 @@ export const NightOrderModal: React.FC<Props> = ({
 
   const roleMap = useMemo(() => new Map(roles.map((r) => [r.id, r])), [roles]);
 
+  const customStepMap = useMemo(() => {
+    const map = new Map<string, CustomNightStep>();
+    for (const cs of customNightSteps) {
+      map.set(cs.id, cs);
+    }
+    return map;
+  }, [customNightSteps]);
+
   const list = useMemo(() => {
     const base = roles
       .filter((r) => (tab === 'first' ? r.firstNight > 0 : r.otherNight > 0))
       .sort((a, b) => (tab === 'first' ? a.firstNight - b.firstNight : a.otherNight - b.otherNight));
 
-    if (canSeeGrim && inPlayOnly && inPlayRoleIds.size > 0) {
-      return base.filter((r) => inPlayRoleIds.has(r.id));
+    const filteredBase =
+      canSeeGrim && inPlayOnly && inPlayRoleIds.size > 0
+        ? base.filter((r) => inPlayRoleIds.has(r.id))
+        : base;
+
+    if (!canSeeGrim || customNightSteps.length === 0) {
+      return filteredBase;
     }
-    return base;
-  }, [roles, tab, canSeeGrim, inPlayOnly, inPlayRoleIds]);
+
+    const matchingCustom: Role[] = customNightSteps
+      .filter((cs) => {
+        if (cs.schedule === 'all') return true;
+        if (cs.schedule === 'first') return tab === 'first';
+        if (cs.schedule === 'other') return tab === 'other';
+        // "tonight" appears in First Night when dayNumber <= 1, otherwise Other Nights
+        return tab === (dayNumber <= 1 ? 'first' : 'other');
+      })
+      .map((cs) => {
+        const src = cs.sourceRoleId ? roleMap.get(cs.sourceRoleId) : undefined;
+        const kind = cs.actionKind || 'show_info';
+        const action: NightAction | undefined =
+          kind === 'pick_players' || kind === 'pick_roles' || kind === 'yes_no'
+            ? {
+                kind,
+                count: cs.actionCount || 1,
+                prompt: cs.message || undefined,
+              }
+            : undefined;
+        return {
+          id: cs.id,
+          name: cs.title,
+          team: src?.team || 'citizen',
+          ability: cs.reminder || cs.message || 'Custom Storyteller night order step.',
+          reminders: src?.reminders || [],
+          setup: false,
+          iconKey: src?.iconKey || 'sparkles',
+          firstNight: cs.order,
+          firstNightReminder: cs.reminder || 'Custom Storyteller night step.',
+          firstNightAction: action,
+          otherNight: cs.order,
+          otherNightReminder: cs.reminder || 'Custom Storyteller night step.',
+          otherNightAction: action,
+        };
+      });
+
+    return [...filteredBase, ...matchingCustom].sort((a, b) =>
+      tab === 'first' ? a.firstNight - b.firstNight : a.otherNight - b.otherNight
+    );
+  }, [roles, tab, canSeeGrim, inPlayOnly, inPlayRoleIds, customNightSteps, dayNumber, roleMap]);
 
   const activeRole = list[Math.min(stepIdx, Math.max(list.length - 1, 0))] || null;
+  const activeCustomStep = activeRole ? customStepMap.get(activeRole.id) || null : null;
   const activeAction: NightAction | undefined = activeRole
     ? tab === 'first'
       ? activeRole.firstNightAction
       : activeRole.otherNightAction
     : undefined;
 
-  const activeHolders = useMemo(
-    () =>
-      activeRole
-        ? players.filter((p) => p.roleId === activeRole.id || p.perceivedRoleId === activeRole.id)
-        : [],
-    [activeRole, players]
-  );
+  const activeHolders = useMemo(() => {
+    if (!activeRole) return [];
+    if (activeCustomStep) {
+      if (activeCustomStep.targetPlayerId) {
+        const target = players.find((p) => p.id === activeCustomStep.targetPlayerId);
+        if (target) return [target];
+      }
+      if (activeCustomStep.sourceRoleId) {
+        return players.filter(
+          (p) => p.roleId === activeCustomStep.sourceRoleId || p.perceivedRoleId === activeCustomStep.sourceRoleId
+        );
+      }
+      return [];
+    }
+    return players.filter((p) => p.roleId === activeRole.id || p.perceivedRoleId === activeRole.id);
+  }, [activeRole, activeCustomStep, players]);
 
   // Auto-select holder and sensible initial draft mode/title when stepping through roles
   useEffect(() => {
@@ -199,6 +357,28 @@ export const NightOrderModal: React.FC<Props> = ({
       setTargetPlayerId(activeHolders[0].id);
     } else if (players.length > 0 && !players.some((p) => p.id === targetPlayerId)) {
       setTargetPlayerId(players[0].id);
+    }
+    if (activeCustomStep) {
+      const kind = activeCustomStep.actionKind || 'show_info';
+      setCardTitle(activeCustomStep.title);
+      if (kind === 'pick_players' || kind === 'pick_roles' || kind === 'yes_no') {
+        const count = activeCustomStep.actionCount || 1;
+        setDraftMode('prompt');
+        setPromptKind(kind);
+        setPromptCount(count);
+        setPromptBody(activeCustomStep.message?.trim() || defaultPromptMessage(kind, count));
+        setMsgBody('');
+        setPickedRoleIds([]);
+        setPickedPlayerIds([]);
+      } else {
+        setDraftMode('info');
+        setMsgBody(activeCustomStep.message || '');
+        setPickedRoleIds(activeCustomStep.attachRoleIds || []);
+        setPickedPlayerIds(activeCustomStep.attachPlayerIds || []);
+      }
+      setGrimBody(`Shown during ${activeCustomStep.title}.`);
+      setSentFlash('');
+      return;
     }
     if (activeRole) {
       const action = tab === 'first' ? activeRole.firstNightAction : activeRole.otherNightAction;
@@ -226,7 +406,7 @@ export const NightOrderModal: React.FC<Props> = ({
     setPickedRoleIds([]);
     setPickedPlayerIds([]);
     setSentFlash('');
-  }, [activeRole?.id, tab, dayNumber]);
+  }, [activeRole?.id, activeCustomStep, tab, dayNumber]);
 
   if (!open) return null;
 
@@ -425,10 +605,149 @@ export const NightOrderModal: React.FC<Props> = ({
     setTargetPlayerId(n.targetId);
     setShowNightLog(false);
   };
-  const previewRoles = pickedRoleIds.map((id) => roleMap.get(id)).filter(Boolean) as Role[];
-  const previewPlayers = pickedPlayerIds.map((id) => playerMap.get(id)).filter(Boolean) as Player[];
   const seatedPlayers = players.filter((p) => !p.isEmpty);
   const selectableRoles = roles.filter((r) => r.team !== 'myth');
+  const sortedBuilderRoles = [...selectableRoles].sort((a, b) => {
+    const aWakes = tab === 'first' ? a.firstNight > 0 : a.otherNight > 0;
+    const bWakes = tab === 'first' ? b.firstNight > 0 : b.otherNight > 0;
+    if (aWakes !== bWakes) return aWakes ? 1 : -1; // Non-waking roles first
+    return a.name.localeCompare(b.name);
+  });
+
+  const orderForRole = (r: Role): number => (tab === 'first' ? r.firstNight : r.otherNight);
+
+  const computeInsertOrder = (insertIdx: number, excludeId?: string): number => {
+    const items = excludeId ? list.filter((item) => item.id !== excludeId) : list;
+    if (items.length === 0) return 10;
+    if (insertIdx <= 0) return orderForRole(items[0]) - 0.5;
+    if (insertIdx >= items.length) return orderForRole(items[items.length - 1]) + 1;
+    const prevOrder = orderForRole(items[insertIdx - 1]);
+    const nextOrder = orderForRole(items[insertIdx]);
+    if (prevOrder === nextOrder) return prevOrder + 0.01;
+    return (prevOrder + nextOrder) / 2;
+  };
+
+  const openNewCustomBuilder = () => {
+    setEditingStepId('');
+    setBuilderTitle('Role Change Notice');
+    setBuilderSourceRoleId('');
+    setBuilderTargetId(seatedPlayers[0]?.id || '');
+    setBuilderSchedule('tonight');
+    setBuilderInsertIndex(Math.min(stepIdx + 1, list.length));
+    setBuilderActionKind('show_info');
+    setBuilderActionCount(1);
+    setBuilderMessage('Your role has changed. Check the attached character token.');
+    setBuilderReminder('Custom Storyteller wake step.');
+    setBuilderAttachRoleId('');
+    setBuilderAttachPlayerId('');
+    setBuilderOpen(true);
+    setSentFlash('');
+  };
+
+  const openEditCustomBuilder = (cs: CustomNightStep) => {
+    const currentIdx = list.findIndex((item) => item.id === cs.id);
+    setEditingStepId(cs.id);
+    setBuilderTitle(cs.title);
+    setBuilderSourceRoleId(cs.sourceRoleId || '');
+    setBuilderTargetId(cs.targetPlayerId || seatedPlayers[0]?.id || '');
+    setBuilderSchedule(cs.schedule || 'tonight');
+    setBuilderInsertIndex(currentIdx >= 0 ? currentIdx : list.length);
+    setBuilderActionKind(cs.actionKind || 'show_info');
+    setBuilderActionCount(cs.actionCount || 1);
+    setBuilderMessage(cs.message || '');
+    setBuilderReminder(cs.reminder || '');
+    setBuilderAttachRoleId(cs.attachRoleIds?.[0] || '');
+    setBuilderAttachPlayerId(cs.attachPlayerIds?.[0] || '');
+    setBuilderOpen(true);
+    setSentFlash('');
+  };
+
+  const handleSaveCustomStep = () => {
+    if (!onUpsertCustomNightStep) return;
+    const trimmedTitle = builderTitle.trim();
+    const srcRole = builderSourceRoleId ? roleMap.get(builderSourceRoleId) : undefined;
+    const finalTitle = trimmedTitle || (srcRole ? `${srcRole.name} (Custom)` : 'Custom Night Step');
+    const existing = editingStepId ? customStepMap.get(editingStepId) : undefined;
+    const existingIdx = existing ? list.findIndex((item) => item.id === existing.id) : -1;
+    const nextOrder =
+      existing && existingIdx === builderInsertIndex
+        ? existing.order
+        : computeInsertOrder(builderInsertIndex, editingStepId || undefined);
+
+    const step: CustomNightStep = {
+      id: editingStepId || `custom_night_${Date.now()}`,
+      title: finalTitle,
+      sourceRoleId: builderSourceRoleId || undefined,
+      targetPlayerId: builderTargetId || undefined,
+      schedule: builderSchedule,
+      order: nextOrder,
+      reminder: builderReminder.trim() || 'Custom Storyteller wake step.',
+      actionKind: builderActionKind,
+      actionCount: builderActionKind === 'pick_players' || builderActionKind === 'pick_roles' ? builderActionCount : 1,
+      message: builderMessage.trim() || undefined,
+      attachRoleIds: builderActionKind === 'show_info' && builderAttachRoleId ? [builderAttachRoleId] : undefined,
+      attachPlayerIds: builderActionKind === 'show_info' && builderAttachPlayerId ? [builderAttachPlayerId] : undefined,
+    };
+    onUpsertCustomNightStep(step);
+    if (builderSchedule === 'first' && tab !== 'first') setTab('first');
+    if (builderSchedule === 'other' && tab !== 'other') setTab('other');
+    setStepIdx(Math.max(0, Math.min(builderInsertIndex, list.length)));
+    setBuilderOpen(false);
+    setEditingStepId('');
+  };
+
+  const handleMoveCustomStep = (cs: CustomNightStep, delta: -1 | 1) => {
+    if (!onReorderCustomNightStep) return;
+    const idx = list.findIndex((item) => item.id === cs.id);
+    if (idx < 0) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    const others = list.filter((item) => item.id !== cs.id);
+    const nextOrder =
+      targetIdx <= 0
+        ? orderForRole(others[0]) - 0.5
+        : targetIdx >= others.length
+        ? orderForRole(others[others.length - 1]) + 1
+        : (orderForRole(others[targetIdx - 1]) + orderForRole(others[targetIdx])) / 2;
+    onReorderCustomNightStep(cs.id, nextOrder);
+    setStepIdx(targetIdx);
+  };
+
+  const previewTargetPlayer = builderOpen
+    ? players.find((p) => p.id === builderTargetId) || null
+    : recipient;
+  const previewDraftMode: DraftMode = builderOpen
+    ? builderActionKind === 'show_info'
+      ? 'info'
+      : 'prompt'
+    : draftMode;
+  const previewEffectiveTitle = builderOpen
+    ? builderTitle.trim() || 'Custom Night Step'
+    : effectiveTitle;
+  const previewMsgBody = builderOpen ? builderMessage : msgBody;
+  const previewPromptKind: NoticePromptKind = builderOpen
+    ? builderActionKind === 'pick_roles'
+      ? 'pick_roles'
+      : builderActionKind === 'yes_no'
+      ? 'yes_no'
+      : 'pick_players'
+    : promptKind;
+  const previewPromptCount = builderOpen ? builderActionCount : promptCount;
+  const previewEffectivePromptBody = builderOpen
+    ? builderMessage.trim() || defaultPromptMessage(previewPromptKind, previewPromptCount)
+    : effectivePromptBody;
+  const previewRoles = (
+    builderOpen ? (builderActionKind === 'show_info' && builderAttachRoleId ? [builderAttachRoleId] : []) : pickedRoleIds
+  )
+    .map((id) => roleMap.get(id))
+    .filter(Boolean) as Role[];
+  const previewPlayers = (
+    builderOpen ? (builderActionKind === 'show_info' && builderAttachPlayerId ? [builderAttachPlayerId] : []) : pickedPlayerIds
+  )
+    .map((id) => playerMap.get(id))
+    .filter(Boolean) as Player[];
+  const previewHasInfoContent =
+    previewMsgBody.trim().length > 0 || previewRoles.length > 0 || previewPlayers.length > 0;
 
   return (
     <div className="modal-backdrop" style={grimPeek.backdropStyle} onClick={onClose}>
@@ -509,6 +828,17 @@ export const NightOrderModal: React.FC<Props> = ({
               />
             )}
             <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap', ...grimPeek.contentStyle }}>
+            {isStoryteller && onUpsertCustomNightStep && (
+              <button
+                type="button"
+                className={`btn btn-sm ${builderOpen ? 'btn-primary' : ''}`}
+                onClick={() => (builderOpen ? setBuilderOpen(false) : openNewCustomBuilder())}
+                data-testid="add-custom-night-step-btn"
+                title="Add a custom wake step for a non-waking role, role change, or bespoke night info"
+              >
+                <Plus size={13} /> Custom Step
+              </button>
+            )}
             {isStoryteller && (
               <button
                 type="button"
@@ -571,9 +901,18 @@ export const NightOrderModal: React.FC<Props> = ({
             onSendNotice={onSendNotice}
           />
         )}
-        {list.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', padding: '1rem 0' }}>
-            No roles wake up on this night{inPlayOnly && isStoryteller ? ' among roles currently in play' : ''}.
+        {list.length === 0 && !(isStoryteller && builderOpen) ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem', padding: '1rem 0', display: 'flex', flexDirection: 'column', gap: '0.65rem', alignItems: 'flex-start' }}>
+            <span>No roles wake up on this night{inPlayOnly && isStoryteller ? ' among roles currently in play' : ''}.</span>
+            {isStoryteller && onUpsertCustomNightStep && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={openNewCustomBuilder}
+              >
+                <Plus size={13} /> Add Custom Night Step
+              </button>
+            )}
           </div>
         ) : !isStoryteller ? (
           /* Read-only Night Order reference for Players & Spectators (Grim-approved spectators see holders & Dead status) */
@@ -681,10 +1020,17 @@ export const NightOrderModal: React.FC<Props> = ({
             {/* Column 1: Clickable Night Order Checklist */}
             <div className="wt-night-step-rail">
               {list.map((r, i) => {
-                const isActive = i === Math.min(stepIdx, list.length - 1);
+                const cs = customStepMap.get(r.id);
+                const isActive = !builderOpen && i === Math.min(stepIdx, list.length - 1);
                 const done = isRoleCompleted(r.id);
                 const doneBy = completedByLabel(r.id);
-                const holders = players.filter((p) => p.roleId === r.id || p.perceivedRoleId === r.id);
+                const holders = cs
+                  ? cs.targetPlayerId
+                    ? players.filter((p) => p.id === cs.targetPlayerId)
+                    : cs.sourceRoleId
+                    ? players.filter((p) => p.roleId === cs.sourceRoleId || p.perceivedRoleId === cs.sourceRoleId)
+                    : []
+                  : players.filter((p) => p.roleId === r.id || p.perceivedRoleId === r.id);
                 const allHoldersDead = holders.length > 0 && holders.every((h) => h.isDead);
                 const holderIds = new Set(holders.map((h) => h.id));
                 const stepNotices = noticesThisNight.filter(
@@ -694,10 +1040,21 @@ export const NightOrderModal: React.FC<Props> = ({
                 const hasWaitingPrompt = stepNotices.some((n) => n.kind === 'prompt' && !n.response);
                 const hasSent = stepNotices.length > 0;
                 return (
-                  <button
+                  <div
                     key={r.id}
-                    type="button"
-                    onClick={() => setStepIdx(i)}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setBuilderOpen(false);
+                      setStepIdx(i);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setBuilderOpen(false);
+                        setStepIdx(i);
+                      }
+                    }}
                     title={done && doneBy ? `Completed by ${doneBy}` : allHoldersDead ? 'Holder is dead' : undefined}
                     style={{
                       display: 'flex',
@@ -756,6 +1113,22 @@ export const NightOrderModal: React.FC<Props> = ({
                         >
                           {r.name}
                         </span>
+                        {cs && (
+                          <span
+                            style={{
+                              fontSize: '0.56rem',
+                              fontWeight: 700,
+                              padding: '0.03rem 0.28rem',
+                              borderRadius: '999px',
+                              background: 'rgba(196, 152, 82, 0.22)',
+                              border: '1px solid var(--border-brass)',
+                              color: '#f3d89c',
+                              flexShrink: 0,
+                            }}
+                          >
+                            Custom
+                          </span>
+                        )}
                         {allHoldersDead && (
                           <span
                             style={{
@@ -822,22 +1195,340 @@ export const NightOrderModal: React.FC<Props> = ({
                         {holders.length > 0
                           ? holders
                               .map((h) => {
-                                const disguised = h.perceivedRoleId === r.id && h.roleId !== r.id;
+                                const disguised = !cs && h.perceivedRoleId === r.id && h.roleId !== r.id;
                                 const trueRole = disguised && h.roleId ? roleMap.get(h.roleId)?.name : '';
                                 const base = disguised && trueRole ? `${h.name} (${trueRole})` : h.name;
                                 return h.isDead ? `${base} [Dead]` : base;
                               })
                               .join(', ')
+                          : cs
+                          ? customScheduleLabel(cs.schedule)
                           : 'Not in play'}
                       </div>
                     </div>
-                  </button>
+                    {cs && onReorderCustomNightStep && (
+                      <div
+                        style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={i === 0}
+                          onClick={() => handleMoveCustomStep(cs, -1)}
+                          title="Move custom step up"
+                          style={{
+                            padding: '0.1rem 0.22rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--border-subtle)',
+                            background: 'rgba(16, 12, 10, 0.7)',
+                            color: '#e6cfa3',
+                            opacity: i === 0 ? 0.3 : 1,
+                            cursor: i === 0 ? 'default' : 'pointer',
+                            lineHeight: 1,
+                          }}
+                        >
+                          <ArrowUp size={10} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={i === list.length - 1}
+                          onClick={() => handleMoveCustomStep(cs, 1)}
+                          title="Move custom step down"
+                          style={{
+                            padding: '0.1rem 0.22rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--border-subtle)',
+                            background: 'rgba(16, 12, 10, 0.7)',
+                            color: '#e6cfa3',
+                            opacity: i === list.length - 1 ? 0.3 : 1,
+                            cursor: i === list.length - 1 ? 'default' : 'pointer',
+                            lineHeight: 1,
+                          }}
+                        >
+                          <ArrowDown size={10} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
+              {onUpsertCustomNightStep && (
+                <button
+                  type="button"
+                  onClick={openNewCustomBuilder}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.35rem',
+                    marginTop: '0.25rem',
+                    padding: '0.5rem 0.6rem',
+                    borderRadius: '7px',
+                    border: '1px dashed var(--border-brass)',
+                    background: builderOpen ? 'var(--accent-brass-dim)' : 'rgba(196, 152, 82, 0.06)',
+                    color: '#e6cfa3',
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Plus size={13} /> Add Custom Night Step
+                </button>
+              )}
             </div>
 
-            {/* Column 2: Active Role Guidance + Staged Composer */}
-            {activeRole && (
+            {/* Column 2: Custom Step Builder OR Active Role Guidance + Staged Composer */}
+            {builderOpen ? (
+              <div
+                style={{
+                  padding: '0.95rem',
+                  borderRadius: '10px',
+                  background: 'rgba(16, 12, 10, 0.72)',
+                  border: '1px solid var(--border-brass)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <div>
+                    <div className="display-title" style={{ fontSize: '1.08rem', fontWeight: 700, color: '#f2e6cf' }}>
+                      {editingStepId ? 'Edit Custom Night Step' : 'Build Custom Night Step'}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                      Add a wake step for a non-waking role, role change, or custom night prompt.
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={() => setBuilderOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+
+                {/* Quick Presets */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Quick Presets
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {CUSTOM_STEP_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ fontSize: '0.72rem', padding: '0.24rem 0.55rem' }}
+                        onClick={() => {
+                          setBuilderTitle(preset.title);
+                          setBuilderActionKind(preset.actionKind);
+                          setBuilderActionCount(preset.actionCount || 1);
+                          setBuilderSchedule(preset.schedule);
+                          setBuilderMessage(preset.message);
+                          setBuilderReminder(preset.reminder);
+                        }}
+                      >
+                        <Sparkles size={11} /> {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Role & Title */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.6rem' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    Tie to Script Role (optional)
+                    <select
+                      className="input"
+                      value={builderSourceRoleId}
+                      onChange={(e) => {
+                        const rid = e.target.value;
+                        setBuilderSourceRoleId(rid);
+                        const chosen = roleMap.get(rid);
+                        if (chosen) {
+                          const holder = players.find((p) => p.roleId === rid || p.perceivedRoleId === rid);
+                          if (holder) setBuilderTargetId(holder.id);
+                          if (!builderTitle.trim() || builderTitle === 'Role Change Notice') {
+                            setBuilderTitle(`${chosen.name} (Custom)`);
+                          }
+                        }
+                      }}
+                    >
+                      <option value="">None (Standalone Custom Step)</option>
+                      {sortedBuilderRoles.map((r) => {
+                        const wakes = tab === 'first' ? r.firstNight > 0 : r.otherNight > 0;
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {r.name}{!wakes ? ' (No night wake)' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    Step Title
+                    <input
+                      type="text"
+                      className="input"
+                      value={builderTitle}
+                      maxLength={64}
+                      placeholder="e.g. Role Change, Alignment Shift, Relic Choice"
+                      onChange={(e) => setBuilderTitle(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                {/* Target & Schedule */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.6rem' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    Target Player
+                    <select
+                      className="input"
+                      value={builderTargetId}
+                      onChange={(e) => setBuilderTargetId(e.target.value)}
+                    >
+                      <option value="">Choose when waking</option>
+                      {seatedPlayers.map((p) => {
+                        const roleName = p.roleId ? roleMap.get(p.roleId)?.name : '';
+                        return (
+                          <option key={p.id} value={p.id}>
+                            {p.seat + 1}. {p.name}{roleName ? ` (${roleName})` : ''}{p.isDead ? ' [Dead]' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                    Schedule
+                    <select
+                      className="input"
+                      value={builderSchedule}
+                      onChange={(e) => setBuilderSchedule(e.target.value as CustomNightSchedule)}
+                    >
+                      <option value="tonight">Tonight Only (auto-clears at Dawn)</option>
+                      <option value="other">Every Other Night</option>
+                      <option value="first">First Night Only</option>
+                      <option value="all">First Night + Other Nights</option>
+                    </select>
+                  </label>
+                </div>
+
+                {/* Position */}
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                  Insert Position in Night Order
+                  <select
+                    className="input"
+                    value={builderInsertIndex}
+                    onChange={(e) => setBuilderInsertIndex(Number(e.target.value))}
+                  >
+                    <option value={0}>At top of Night Order (Step 1)</option>
+                    {list.map((item, idx) => (
+                      <option key={item.id} value={idx + 1}>
+                        After #{idx + 1} {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {/* Action Type */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>Night Action Type</span>
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    {([
+                      { id: 'show_info', label: 'Show Info' },
+                      { id: 'pick_players', label: 'Pick Players' },
+                      { id: 'pick_roles', label: 'Pick Roles' },
+                      { id: 'yes_no', label: 'Yes / No' },
+                    ] as const).map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        className={`btn btn-sm ${builderActionKind === k.id ? 'btn-primary' : ''}`}
+                        onClick={() => setBuilderActionKind(k.id)}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {builderActionKind === 'show_info' ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.6rem' }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                      Attach Role Token (optional)
+                      <select
+                        className="input"
+                        value={builderAttachRoleId}
+                        onChange={(e) => setBuilderAttachRoleId(e.target.value)}
+                      >
+                        <option value="">No role token</option>
+                        {selectableRoles.map((r) => (
+                          <option key={r.id} value={r.id}>{r.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                      Attach Player Badge (optional)
+                      <select
+                        className="input"
+                        value={builderAttachPlayerId}
+                        onChange={(e) => setBuilderAttachPlayerId(e.target.value)}
+                      >
+                        <option value="">No player badge</option>
+                        {seatedPlayers.map((p) => (
+                          <option key={p.id} value={p.id}>{p.seat + 1}. {p.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                ) : (builderActionKind === 'pick_players' || builderActionKind === 'pick_roles') ? (
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)', maxWidth: 200 }}>
+                    Number of Selections
+                    <select
+                      className="input"
+                      value={builderActionCount}
+                      onChange={(e) => setBuilderActionCount(Number(e.target.value))}
+                    >
+                      <option value={1}>1 selection</option>
+                      <option value={2}>2 selections</option>
+                      <option value={3}>3 selections</option>
+                    </select>
+                  </label>
+                ) : null}
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                  Player Message / Prompt Text
+                  <textarea
+                    className="input"
+                    rows={2}
+                    maxLength={600}
+                    value={builderMessage}
+                    placeholder="What the player will see on their night card..."
+                    onChange={(e) => setBuilderMessage(e.target.value)}
+                  />
+                </label>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                  Storyteller Reminder Note (ST &amp; Co-Hosts only)
+                  <input
+                    type="text"
+                    className="input"
+                    maxLength={400}
+                    value={builderReminder}
+                    placeholder="Internal reminder for Storytellers..."
+                    onChange={(e) => setBuilderReminder(e.target.value)}
+                  />
+                </label>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.45rem', paddingTop: '0.25rem', borderTop: '1px solid var(--border-subtle)' }}>
+                  <button type="button" className="btn btn-sm" onClick={() => setBuilderOpen(false)}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveCustomStep}>
+                    <Check size={13} /> {editingStepId ? 'Save Changes' : 'Add to Night Order'}
+                  </button>
+                </div>
+              </div>
+            ) : activeRole && (
               <div
                 style={{
                   padding: '0.95rem',
@@ -858,8 +1549,23 @@ export const NightOrderModal: React.FC<Props> = ({
                       </span>
                     </RoleTooltip>
                     <div style={{ minWidth: 0 }}>
-                      <div className="display-title" style={{ fontSize: '1.12rem', fontWeight: 700, color: '#f2e6cf' }}>
-                        {activeRole.name}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <div className="display-title" style={{ fontSize: '1.12rem', fontWeight: 700, color: '#f2e6cf' }}>
+                          {activeRole.name}
+                        </div>
+                        {activeCustomStep && (
+                          <span
+                            className="badge"
+                            style={{
+                              fontSize: '0.64rem',
+                              color: '#f3d89c',
+                              background: 'rgba(196, 152, 82, 0.2)',
+                              borderColor: 'var(--border-brass)',
+                            }}
+                          >
+                            Custom · {customScheduleLabel(activeCustomStep.schedule)}
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
                         {activeHolders.length > 0 ? (
@@ -891,7 +1597,31 @@ export const NightOrderModal: React.FC<Props> = ({
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '0.3rem', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', gap: '0.3rem', flexShrink: 0, flexWrap: 'wrap' }}>
+                    {activeCustomStep && onUpsertCustomNightStep && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => openEditCustomBuilder(activeCustomStep)}
+                        title="Edit custom night step"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    )}
+                    {activeCustomStep && onRemoveCustomNightStep && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ color: '#f2b4ab', borderColor: 'rgba(196, 74, 69, 0.45)' }}
+                        onClick={() => {
+                          onRemoveCustomNightStep(activeCustomStep.id);
+                          setStepIdx((i) => Math.max(0, Math.min(i, list.length - 2)));
+                        }}
+                        title="Remove custom night step"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -1382,7 +2112,7 @@ export const NightOrderModal: React.FC<Props> = ({
                   >
                     Player Preview
                   </span>
-                  {recipient && (
+                  {previewTargetPlayer && (
                     <span
                       className="badge"
                       style={{
@@ -1392,7 +2122,7 @@ export const NightOrderModal: React.FC<Props> = ({
                         borderColor: 'var(--border-brass)',
                       }}
                     >
-                      To: {recipient.name}
+                      To: {previewTargetPlayer.name}
                     </span>
                   )}
                 </div>
@@ -1412,7 +2142,7 @@ export const NightOrderModal: React.FC<Props> = ({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-subtle)' }}>
-                    {draftMode === 'grimoire' ? (
+                    {previewDraftMode === 'grimoire' ? (
                       <Eye size={16} color="#c49852" />
                     ) : (
                       <Moon size={16} color="#c49852" />
@@ -1432,13 +2162,13 @@ export const NightOrderModal: React.FC<Props> = ({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {effectiveTitle}
+                        {previewEffectiveTitle}
                       </div>
                     </div>
                   </div>
 
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '0.65rem' }}>
-                    {draftMode === 'info' && !hasInfoContent && (
+                    {previewDraftMode === 'info' && !previewHasInfoContent && (
                       <div
                         style={{
                           padding: '1.5rem 0.85rem',
@@ -1451,13 +2181,13 @@ export const NightOrderModal: React.FC<Props> = ({
                         }}
                       >
                         Stage a quick reply, role token, player, or message on the left to preview exactly what{' '}
-                        <strong style={{ color: '#e6cfa3' }}>{recipient?.name || 'the player'}</strong> will see before sending.
+                        <strong style={{ color: '#e6cfa3' }}>{previewTargetPlayer?.name || 'the player'}</strong> will see before sending.
                       </div>
                     )}
 
-                    {draftMode === 'info' && hasInfoContent && (
+                    {previewDraftMode === 'info' && previewHasInfoContent && (
                       <>
-                        {msgBody.trim() && (
+                        {previewMsgBody.trim() && (
                           <div
                             className="serif-body"
                             style={{
@@ -1471,7 +2201,7 @@ export const NightOrderModal: React.FC<Props> = ({
                               textAlign: 'center',
                             }}
                           >
-                            {msgBody.trim()}
+                            {previewMsgBody.trim()}
                           </div>
                         )}
                         {previewRoles.length > 0 && (
@@ -1510,7 +2240,7 @@ export const NightOrderModal: React.FC<Props> = ({
                       </>
                     )}
 
-                    {draftMode === 'prompt' && (
+                    {previewDraftMode === 'prompt' && (
                       <>
                         <div
                           className="serif-body"
@@ -1525,7 +2255,7 @@ export const NightOrderModal: React.FC<Props> = ({
                             textAlign: 'center',
                           }}
                         >
-                          {effectivePromptBody}
+                          {previewEffectivePromptBody}
                         </div>
                         <div
                           style={{
@@ -1539,11 +2269,11 @@ export const NightOrderModal: React.FC<Props> = ({
                             pointerEvents: 'none',
                           }}
                         >
-                          {promptKind === 'pick_players' && (
+                          {previewPromptKind === 'pick_players' && (
                             <>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.68rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                                <span>Select {promptCount === 1 ? '1 Player' : `up to ${promptCount} Players`}</span>
-                                <span className="badge" style={{ fontSize: '0.62rem' }}>0 / {promptCount}</span>
+                                <span>Select {previewPromptCount === 1 ? '1 Player' : `up to ${previewPromptCount} Players`}</span>
+                                <span className="badge" style={{ fontSize: '0.62rem' }}>0 / {previewPromptCount}</span>
                               </div>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem' }}>
                                 {seatedPlayers.slice(0, 8).map((p) => (
@@ -1563,10 +2293,10 @@ export const NightOrderModal: React.FC<Props> = ({
                               </div>
                             </>
                           )}
-                          {promptKind === 'pick_roles' && (
+                          {previewPromptKind === 'pick_roles' && (
                             <>
                               <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                                Select {promptCount === 1 ? '1 Role' : `up to ${promptCount} Roles`}
+                                Select {previewPromptCount === 1 ? '1 Role' : `up to ${previewPromptCount} Roles`}
                               </div>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem' }}>
                                 {selectableRoles.slice(0, 6).map((r) => (
@@ -1586,7 +2316,7 @@ export const NightOrderModal: React.FC<Props> = ({
                               </div>
                             </>
                           )}
-                          {promptKind === 'yes_no' && (
+                          {previewPromptKind === 'yes_no' && (
                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}>
                               <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                                 Choose Your Answer
@@ -1597,7 +2327,7 @@ export const NightOrderModal: React.FC<Props> = ({
                               </div>
                             </div>
                           )}
-                          {promptKind === 'text' && (
+                          {previewPromptKind === 'text' && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                               <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#e6cfa3', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                                 Reply to Storyteller

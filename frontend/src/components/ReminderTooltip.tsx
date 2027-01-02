@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReminderToken, Role } from '../types/game';
-import { TEAM_COLORS } from './RoleIcon';
+import { TEAM_COLORS, TEAM_LABELS } from './RoleIcon';
 import { ReminderArtwork, resolveReminderDescription } from './ReminderTokenBadge';
 
 interface ReminderTooltipProps {
@@ -159,7 +159,7 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
     'Reminder token used to track an active effect or note on this seat.';
 
   const badgeText = role
-    ? role.name
+    ? TEAM_LABELS[role.team] || 'Role'
     : isPrivateNote
     ? 'Private Note'
     : 'Status';
@@ -215,13 +215,13 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
             <div
               style={{
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 justifyContent: 'space-between',
                 gap: '0.5rem',
                 marginBottom: '0.42rem',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.48rem', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.48rem', minWidth: 0 }}>
                 <span
                   style={{
                     position: 'relative',
@@ -246,10 +246,9 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
                       fontSize: '0.86rem',
                       fontWeight: 700,
                       color: 'var(--text-primary)',
-                      lineHeight: 1.2,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      lineHeight: 1.22,
+                      overflowWrap: 'anywhere',
+                      wordBreak: 'break-word',
                     }}
                   >
                     {token.label}
@@ -297,6 +296,8 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
                 fontSize: '0.8rem',
                 lineHeight: 1.42,
                 color: 'var(--text-secondary)',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
               }}
             >
               {bodyText}
@@ -310,6 +311,8 @@ export const ReminderTooltip: React.FC<ReminderTooltipProps> = ({
                   borderTop: '1px solid rgba(196, 152, 82, 0.2)',
                   fontSize: '0.68rem',
                   color: 'var(--accent-brass)',
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word',
                 }}
               >
                 {hint}

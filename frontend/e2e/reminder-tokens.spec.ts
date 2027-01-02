@@ -5,7 +5,7 @@ import {
   signInAsAdmin,
 } from './helpers';
 
-test('On-grim ghost reminder fan: quick-add, singleton move, Shift+Click duplicate, in-place custom edit, and per-user custom privacy', async ({
+test('On-grim ghost reminder fan: quick-add, hide placed tokens until removed, in-place custom edit, and per-user custom privacy', async ({
   browser,
 }) => {
   const stCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21,6 +21,7 @@ test('On-grim ghost reminder fan: quick-add, singleton move, Shift+Click duplica
   }
 
   const openFanForSeat = async (page: typeof stPage, seatIdx: number) => {
+    await page.mouse.move(10, 10);
     const token = page.locator(`[data-testid="role-token"][data-seat-index="${seatIdx}"]`);
     await token.hover();
     const ghost = page.locator(`[data-testid="ghost-reminder-add"][data-seat-index="${seatIdx}"]`);
@@ -75,32 +76,37 @@ test('On-grim ghost reminder fan: quick-add, singleton move, Shift+Click duplica
     // 4. ST hovers seat 0 -> opens Radial Fan -> clicks "Poisoned" -> placed on seat 0
     const fan0 = await openFanForSeat(stPage, 0);
     await fan0.locator('[data-testid="reminder-fan-item"][data-reminder-label="Poisoned"]').click();
-    await expect(
-      stPage.locator('[data-testid="grim-reminder-token"][data-seat-index="0"][data-reminder-label="Poisoned"]')
-    ).toBeVisible();
+    const poisonedOnSeat0 = stPage.locator(
+      '[data-testid="grim-reminder-token"][data-seat-index="0"][data-reminder-label="Poisoned"]'
+    );
+    await expect(poisonedOnSeat0).toBeVisible();
 
-    // 5. ST hovers seat 1 -> opens Radial Fan -> sees move badge ("⇄ Alice") -> normal click MOVES Poisoned to seat 1
+    // Hovering the placed role reminder shows the role name once (not duplicated in the badge)
+    await poisonedOnSeat0.getByTestId('reminder-token-disc').hover();
+    const reminderTooltip = stPage.getByRole('tooltip');
+    await expect(reminderTooltip).toBeVisible();
+    const tooltipText = (await reminderTooltip.textContent()) || '';
+    expect(tooltipText).toContain('Whisperer reminder');
+    expect(tooltipText).toContain('Accomplice');
+    expect(tooltipText.match(/Whisperer/gi)?.length).toBe(1);
+
+    // 5. Once "Poisoned" is placed on seat 0, it no longer appears in the quick-add circle on seat 1
     const fan1 = await openFanForSeat(stPage, 1);
-    const poisonBtn1 = fan1.locator('[data-testid="reminder-fan-item"][data-reminder-label="Poisoned"]');
-    await expect(poisonBtn1.getByTestId('reminder-fan-move-badge')).toContainText('Alice');
-    await poisonBtn1.click();
-
     await expect(
-      stPage.locator('[data-testid="grim-reminder-token"][data-seat-index="1"][data-reminder-label="Poisoned"]')
-    ).toBeVisible();
+      fan1.locator('[data-testid="reminder-fan-item"][data-reminder-label="Poisoned"]')
+    ).toHaveCount(0);
+
+    // 6. Removing "Poisoned" from seat 0 makes it available in the quick-add circle again, so it can be placed on seat 1
+    await stPage
+      .locator('[data-testid="grim-reminder-token"][data-seat-index="0"][data-reminder-label="Poisoned"]')
+      .getByTestId('reminder-token-disc')
+      .click();
     await expect(
       stPage.locator('[data-testid="grim-reminder-token"][data-seat-index="0"][data-reminder-label="Poisoned"]')
     ).toHaveCount(0);
 
-    // 6. ST hovers seat 0 -> opens Radial Fan -> Shift+Click on "Poisoned" adds a SECOND copy without removing seat 1's!
-    const fan0Again = await openFanForSeat(stPage, 0);
-    const poisonBtn0 = fan0Again.locator('[data-testid="reminder-fan-item"][data-reminder-label="Poisoned"]');
-    await expect(poisonBtn0.getByTestId('reminder-fan-move-badge')).toContainText('Bram');
-    await poisonBtn0.click({ modifiers: ['Shift'] });
-
-    await expect(
-      stPage.locator('[data-testid="grim-reminder-token"][data-seat-index="0"][data-reminder-label="Poisoned"]')
-    ).toBeVisible();
+    const fan1Again = await openFanForSeat(stPage, 1);
+    await fan1Again.locator('[data-testid="reminder-fan-item"][data-reminder-label="Poisoned"]').click();
     await expect(
       stPage.locator('[data-testid="grim-reminder-token"][data-seat-index="1"][data-reminder-label="Poisoned"]')
     ).toBeVisible();
@@ -183,6 +189,102 @@ test('On-grim ghost reminder fan: quick-add, singleton move, Shift+Click duplica
       .locator('[data-testid="reminder-fan-remove-custom"][data-reminder-label="ST Secret"]')
       .click();
     await expect(savedCustomItem).toHaveCount(0);
+
+    // 12. Player quick alignment from the reminder fan: Unset -> Good/Evil -> Evil -> Good/Clear -> Clear
+    const p1AlignFan0 = await openFanForSeat(p1Page, 1);
+    const p1AlignBtn0 = p1AlignFan0.getByTestId('reminder-fan-alignment');
+    await expect(p1AlignBtn0).toHaveAttribute('data-current-alignment', 'none');
+    await p1AlignBtn0.click();
+    const p1AlignSub0 = p1Page.locator('[data-testid="reminder-fan"][data-fan-level="alignment"]');
+    await expect(p1AlignSub0.locator('[data-alignment-action="good"]')).toBeVisible();
+    await expect(p1AlignSub0.locator('[data-alignment-action="evil"]')).toBeVisible();
+    await expect(p1AlignSub0.locator('[data-alignment-action="clear"]')).toHaveCount(0);
+    await p1AlignSub0.locator('[data-alignment-action="evil"]').click();
+
+    // Seat 1 is now marked Evil for Player 1; reopening Alignment shows Good & Clear (not Evil)
+    const p1AlignFan1 = await openFanForSeat(p1Page, 1);
+    const p1AlignBtn1 = p1AlignFan1.getByTestId('reminder-fan-alignment');
+    await expect(p1AlignBtn1).toHaveAttribute('data-current-alignment', 'evil');
+    await p1AlignBtn1.click();
+    const p1AlignSub1 = p1Page.locator('[data-testid="reminder-fan"][data-fan-level="alignment"]');
+    await expect(p1AlignSub1.locator('[data-alignment-action="good"]')).toBeVisible();
+    await expect(p1AlignSub1.locator('[data-alignment-action="clear"]')).toBeVisible();
+    await expect(p1AlignSub1.locator('[data-alignment-action="evil"]')).toHaveCount(0);
+    await p1AlignSub1.locator('[data-alignment-action="good"]').click();
+
+    // Seat 1 is now marked Good for Player 1; reopening Alignment shows Evil & Clear
+    const p1AlignFan2 = await openFanForSeat(p1Page, 1);
+    const p1AlignBtn2 = p1AlignFan2.getByTestId('reminder-fan-alignment');
+    await expect(p1AlignBtn2).toHaveAttribute('data-current-alignment', 'good');
+    await p1AlignBtn2.click();
+    const p1AlignSub2 = p1Page.locator('[data-testid="reminder-fan"][data-fan-level="alignment"]');
+    await expect(p1AlignSub2.locator('[data-alignment-action="evil"]')).toBeVisible();
+    await expect(p1AlignSub2.locator('[data-alignment-action="clear"]')).toBeVisible();
+    await expect(p1AlignSub2.locator('[data-alignment-action="good"]')).toHaveCount(0);
+    await p1AlignSub2.locator('[data-alignment-action="clear"]').click();
+
+    // Seat 1 alignment is cleared back to none
+    const p1AlignFan3 = await openFanForSeat(p1Page, 1);
+    await expect(p1AlignFan3.getByTestId('reminder-fan-alignment')).toHaveAttribute(
+      'data-current-alignment',
+      'none'
+    );
+
+    // 13. Storyteller 1-click alignment flip on a dealt role (Whisperer, default Evil -> To Good -> To Evil)
+    const stAlignFan0 = await openFanForSeat(stPage, 0);
+    const stAlignBtn0 = stAlignFan0.getByTestId('reminder-fan-alignment');
+    await expect(stAlignBtn0).toHaveAttribute('data-alignment-mode', 'flip');
+    await expect(stAlignBtn0).toHaveAttribute('data-current-alignment', 'evil');
+    await expect(stAlignBtn0).toHaveAttribute('data-alignment-action', 'good');
+    await stAlignBtn0.click();
+
+    // Seat 0 is now flipped Good (with alignment pill) and the fan button offers 1-click To Evil
+    await expect(
+      stPage.locator('[data-testid="role-token"][data-seat-index="0"] [data-testid="token-attr"][data-attr-kind="alignment"]')
+    ).toHaveText(/good/i);
+    const stAlignFan1 = await openFanForSeat(stPage, 0);
+    const stAlignBtn1 = stAlignFan1.getByTestId('reminder-fan-alignment');
+    await expect(stAlignBtn1).toHaveAttribute('data-current-alignment', 'good');
+    await expect(stAlignBtn1).toHaveAttribute('data-alignment-action', 'evil');
+    await stAlignBtn1.click();
+
+    // Back to Whisperer's default Evil (alignment pill cleared)
+    await expect(
+      stPage.locator('[data-testid="role-token"][data-seat-index="0"] [data-testid="token-attr"][data-attr-kind="alignment"]')
+    ).toHaveCount(0);
+    const stAlignFan2 = await openFanForSeat(stPage, 0);
+    await expect(stAlignFan2.getByTestId('reminder-fan-alignment')).toHaveAttribute(
+      'data-current-alignment',
+      'evil'
+    );
+
+    // 14. Player 1 1-click alignment flip on their own dealt role (seat 0 Whisperer -> To Good -> To Evil)
+    const p1SelfFan0 = await openFanForSeat(p1Page, 0);
+    const p1SelfAlign0 = p1SelfFan0.getByTestId('reminder-fan-alignment');
+    await expect(p1SelfAlign0).toHaveAttribute('data-alignment-mode', 'flip');
+    await expect(p1SelfAlign0).toHaveAttribute('data-current-alignment', 'evil');
+    await expect(p1SelfAlign0).toHaveAttribute('data-alignment-action', 'good');
+    await p1SelfAlign0.click();
+    await expect(
+      p1Page.locator('[data-testid="role-token"][data-seat-index="0"] [data-testid="token-attr"][data-attr-kind="alignment"]')
+    ).toHaveText(/good/i);
+
+    const p1SelfFan1 = await openFanForSeat(p1Page, 0);
+    const p1SelfAlign1 = p1SelfFan1.getByTestId('reminder-fan-alignment');
+    await expect(p1SelfAlign1).toHaveAttribute('data-current-alignment', 'good');
+    await expect(p1SelfAlign1).toHaveAttribute('data-alignment-action', 'evil');
+    await p1SelfAlign1.click();
+    await expect(
+      p1Page.locator('[data-testid="role-token"][data-seat-index="0"] [data-testid="token-attr"][data-attr-kind="alignment"]')
+    ).toHaveCount(0);
+
+    // 15. Storyteller sends a Grimoire Peek directly from the reminder fan (and players do not see Grim Peek)
+    await expect(p1SelfFan1.getByTestId('reminder-fan-grim-peek')).toHaveCount(0);
+    const stPeekFan = await openFanForSeat(stPage, 0);
+    const stPeekBtn = stPeekFan.getByTestId('reminder-fan-grim-peek');
+    await expect(stPeekBtn).toBeVisible();
+    await stPeekBtn.click();
+    await expect(p1Page.locator('.modal-panel').getByText(/Grimoire Peek/i)).toBeVisible();
   } finally {
     await stCtx.close();
     await p1Ctx.close();

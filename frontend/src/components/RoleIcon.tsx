@@ -118,13 +118,14 @@ export const RoleIcon: React.FC<Props> = ({
 
   const iconPx = Math.round(
     diameter
-      ? diameter * (isRaster ? (hasCurvedName ? 0.56 : 0.64) : hasCurvedName ? 0.42 : 0.5)
+      ? diameter * (isRaster ? (hasCurvedName ? 0.52 : 0.64) : hasCurvedName ? 0.39 : 0.5)
       : size * (isRaster ? 0.96 : 0.78)
   );
 
-  // Scale curved serif text in 100x100 viewBox units so long names never overflow
+  // Scale curved serif text in 100x100 viewBox units so names are large and legible without overflowing
   const nameLen = role?.name.length ?? 0;
-  const curvedFontSize = nameLen >= 16 ? 7.6 : nameLen >= 13 ? 8.6 : nameLen >= 10 ? 9.6 : 10.6;
+  const curvedFontSize =
+    nameLen >= 19 ? 9.6 : nameLen >= 16 ? 10.8 : nameLen >= 13 ? 12.2 : nameLen >= 10 ? 13.6 : 14.8;
 
   return (
     <div
@@ -177,7 +178,7 @@ export const RoleIcon: React.FC<Props> = ({
           filter: usePainted
             ? 'drop-shadow(0 1px 2px rgba(36, 20, 12, 0.32))'
             : 'drop-shadow(0 1px 0 var(--token-ink-highlight))',
-          marginTop: hasCurvedName ? `-${Math.round(tokenPx * (isRaster ? 0.13 : 0.11))}px` : 0,
+          marginTop: hasCurvedName ? `-${Math.round(tokenPx * (isRaster ? 0.16 : 0.14))}px` : 0,
           opacity: role ? 1 : 0.58,
         }}
       >
@@ -231,13 +232,13 @@ export const RoleIcon: React.FC<Props> = ({
           aria-hidden="true"
         >
           <defs>
-            <path id={arcId} d="M 11,50 A 39,39 0 0,0 89,50" />
+            <path id={arcId} d="M 10,50 A 40,40 0 0,0 90,50" />
           </defs>
           <text
             fill={inkColor}
             fontSize={curvedFontSize}
             fontWeight="700"
-            letterSpacing={nameLen >= 14 ? '0.4' : '0.8'}
+            letterSpacing={nameLen >= 16 ? '0.15' : nameLen >= 13 ? '0.35' : '0.55'}
             style={{
               fontFamily: "var(--font-display)",
               textTransform: 'uppercase',

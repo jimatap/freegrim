@@ -269,21 +269,27 @@ func TestTableVisibilityControls(t *testing.T) {
 
 	// Defaults: vote history hidden from players by default, other visibility options enabled.
 	def := room.State.EffectiveVisibility()
-	if def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers {
+	if def.ShowVoteHistory || !def.ShowVoterNames || !def.HideNightDeathsUntilDawn || !def.ShowNightOrder || !def.AllowNightWhispers || !def.AllowPlayerBluffs || !def.AllowPlayerNotebook {
 		t.Fatalf("unexpected visibility defaults: %+v", def)
 	}
 
 	// Non-Storyteller cannot change visibility.
 	p1 := &Client{ID: "p1", Name: "Alice"}
 	st := &Client{ID: "host1", Name: "Storyteller", IsStoryteller: true}
-	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false}}`))
-	if room.State.EffectiveVisibility().ShowVoteHistory || !room.State.EffectiveVisibility().ShowVoterNames {
+	room.HandleAction(p1, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":false,"showNightOrder":false,"allowNightWhispers":false,"allowPlayerBluffs":false,"allowPlayerNotebook":false}}`))
+	if room.State.EffectiveVisibility().ShowVoteHistory || !room.State.EffectiveVisibility().ShowVoterNames || !room.State.EffectiveVisibility().AllowPlayerNotebook {
 		t.Fatalf("non-storyteller must not be able to update visibility")
 	}
 
-	// Hide individual voter names while keeping vote history visible.
-	room.HandleAction(st, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":true,"showNightOrder":true,"allowNightWhispers":true}}`))
+	// Hide individual voter names while keeping vote history visible and disabling player notebook.
+	room.HandleAction(st, []byte(`{"type":"set_visibility","visibility":{"showVoteHistory":true,"showVoterNames":false,"hideNightDeathsUntilDawn":true,"showNightOrder":true,"allowNightWhispers":true,"allowPlayerBluffs":true,"allowPlayerNotebook":false}}`))
+	if room.State.EffectiveVisibility().AllowPlayerNotebook {
+		t.Fatalf("expected AllowPlayerNotebook to be false after ST disabled it")
+	}
 	pv := room.State.ViewFor("p1", false)
+	if pv.Visibility == nil || pv.Visibility.AllowPlayerNotebook {
+		t.Fatalf("expected player view to receive AllowPlayerNotebook=false, got %+v", pv.Visibility)
+	}
 	if len(pv.VoteHistory) != 1 || pv.VoteHistory[0].Votes != 2 || len(pv.VoteHistory[0].Voters) != 0 {
 		t.Fatalf("expected vote history without voter names for player, got %+v", pv.VoteHistory)
 	}
@@ -352,8 +358,8 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 	p1 := &Client{ID: "p1", Name: "Alice"}
 	spec := &Client{ID: "spec1", Name: "Iris", IsSpectator: true}
 
-	// Before approval: Iris sees public chat and own DM to ST,
-	// but NOT player roles, reminders, bluffs, Alice<->Bob private whispers, or Spectator Chat.
+	// Before approval: Iris sees public chat, own DM to ST, and the combined Spectator Chat,
+	// but NOT player roles, reminders, bluffs, or Alice<->Bob private whispers.
 	vBefore := room.State.ViewFor("spec1", false, true)
 	if vBefore.Players[0].RoleID != "" || len(vBefore.Players[0].Reminders) != 0 || len(vBefore.Bluffs) != 0 {
 		t.Fatalf("unapproved spectator should not see grim secrets")
@@ -361,8 +367,11 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 	if len(vBefore.Whispers) != 2 {
 		t.Fatalf("unapproved spectator should only see public chat + own DM (2), got %d", len(vBefore.Whispers))
 	}
-	if len(vBefore.SpectatorChat) != 0 {
-		t.Fatalf("unapproved spectator should not see spoiled spectator chat, got %d", len(vBefore.SpectatorChat))
+	if len(vBefore.SpectatorChat) != 1 {
+		t.Fatalf("spectator should see combined spectator chat (1), got %d", len(vBefore.SpectatorChat))
+	}
+	if len(room.State.ViewFor("p1", false).SpectatorChat) != 0 {
+		t.Fatalf("seated player must NOT see spectator chat")
 	}
 	// Spectators cannot post in public/global chat.
 	publicBefore := len(room.State.Whispers)
@@ -370,31 +379,17 @@ func TestSpectatorGrimRequestApprovalAndPrivateWhispers(t *testing.T) {
 	if len(room.State.Whispers) != publicBefore {
 		t.Fatalf("spectator must not be able to post in public chat")
 	}
-	// Unapproved spectator cannot post to the spoiled spectator channel, but CAN post to unspoiled.
-	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","channel":"spoiled","body":"spoiled attempt"}`))
-	if len(room.State.SpectatorChat) != 1 {
-		t.Fatalf("unapproved spectator must not be able to post in spoiled spectator chat")
-	}
-	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","channel":"unspoiled","body":"hello unspoiled"}`))
-	if len(room.State.SpectatorChat) != 2 || room.State.SpectatorChat[1].Channel != "unspoiled" || !room.State.SpectatorChat[1].SenderUnspoiled {
+	// Unapproved spectator can post in the unified spectator chat and is tagged as unspoiled.
+	room.HandleAction(spec, []byte(`{"type":"send_spectator_chat","body":"hello gallery"}`))
+	if len(room.State.SpectatorChat) != 2 || !room.State.SpectatorChat[1].SenderUnspoiled {
 		t.Fatalf("expected unspoiled spectator message tagged as unspoiled, got %+v", room.State.SpectatorChat)
 	}
-	// Unspoiled spectator sees ONLY the unspoiled message (not the spoiled one); ST sees both.
-	vUnspoiled := room.State.ViewFor("spec1", false, true)
-	if len(vUnspoiled.SpectatorChat) != 1 || vUnspoiled.SpectatorChat[0].Channel != "unspoiled" {
-		t.Fatalf("unspoiled spectator should see only unspoiled chat, got %+v", vUnspoiled.SpectatorChat)
+	// Both unspoiled spectators and Storytellers see all messages in the combined chat.
+	if len(room.State.ViewFor("spec1", false, true).SpectatorChat) != 2 {
+		t.Fatalf("unspoiled spectator should see all messages in combined spectator chat")
 	}
 	if len(room.State.ViewFor("host1", true).SpectatorChat) != 2 {
-		t.Fatalf("ST should see both spoiled and unspoiled spectator chat")
-	}
-	// Opting into spoiled chat lets the unspoiled spectator read spoiled messages, and opting back out hides them again.
-	room.HandleAction(spec, []byte(`{"type":"set_spoiled_chat_opt_in","optIn":true}`))
-	if len(room.State.ViewFor("spec1", false, true).SpectatorChat) != 2 {
-		t.Fatalf("opted-in spectator should see both unspoiled and spoiled spectator chat")
-	}
-	room.HandleAction(spec, []byte(`{"type":"set_spoiled_chat_opt_in","optIn":false}`))
-	if len(room.State.ViewFor("spec1", false, true).SpectatorChat) != 1 {
-		t.Fatalf("opted-out spectator should again see only unspoiled spectator chat")
+		t.Fatalf("ST should see all messages in combined spectator chat")
 	}
 
 	// Seated players cannot request grim via request_grim.
@@ -633,6 +628,23 @@ func TestStorytellerPrivateTimerShuffleDayAndProfile(t *testing.T) {
 	room.HandleAction(st, []byte(`{"type":"toggle_table_timer_public"}`))
 	if room.State.TableTimer.IsPrivate || room.State.ViewFor("p1", false).TableTimer == nil {
 		t.Fatalf("expected timer to become visible to players after toggle_table_timer_public")
+	}
+
+	// 1b. ViewFor computes live RemainingMs on the server clock so client clock skew cannot offset the countdown.
+	origStartedAt := room.State.TableTimer.StartedAt - 30_000
+	room.State.TableTimer.StartedAt = origStartedAt
+	viewTimer := room.State.ViewFor("p1", false).TableTimer
+	if viewTimer == nil {
+		t.Fatalf("expected visible table timer in ViewFor")
+	}
+	if viewTimer.RemainingMs > 151_000 || viewTimer.RemainingMs < 145_000 {
+		t.Fatalf("expected ViewFor to return ~150s remaining after 30s elapsed, got %dms", viewTimer.RemainingMs)
+	}
+	if viewTimer.StartedAt <= origStartedAt {
+		t.Fatalf("expected ViewFor to refresh StartedAt on snapshot copy")
+	}
+	if room.State.TableTimer.StartedAt != origStartedAt || room.State.TableTimer.RemainingMs != 180_000 {
+		t.Fatalf("expected ViewFor not to mutate underlying room TableTimer state")
 	}
 
 	// 2. Manual Day/Night number adjustment.

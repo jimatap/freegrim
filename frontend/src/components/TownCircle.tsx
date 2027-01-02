@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Axe, BookOpen, Check, Coffee, Crown, DoorOpen, Eye, Feather, Flame, Hand, Headphones, ImageOff, MessageCircle, Moon, Pencil, Plus, Sparkles, Sun, Volume2, X } from 'lucide-react';
+import { ArrowLeft, Axe, BookOpen, Check, Coffee, Crown, DoorOpen, Eraser, Eye, Feather, Flame, Hand, Headphones, ImageOff, MessageCircle, Moon, Pencil, Plus, Scale, Shield, Sparkles, Sun, Volume2, X } from 'lucide-react';
 import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import { ConnectionQualityBadge } from './ConnectionQualityBadge';
 import { getNameplateTheme, getSpeakingColorPalette, getWaxSealPalette } from '../themes';
@@ -26,6 +26,8 @@ import { PLATFORM_WANDERERS } from '../data/platformWanderers';
 export interface PlayerGuess {
   roleId?: string;
   alignment?: 'good' | 'evil';
+  /** Server-assigned roleId for the local player when a self-override was saved ('' if unassigned). */
+  baseRoleId?: string;
 }
 
 export interface NominationPickState {
@@ -68,6 +70,8 @@ interface Props {
   onQuickAddReminder?: (targetId: string, token: QuickReminderTemplate) => void;
   onQuickRemoveReminder?: (targetId: string, reminderId: string) => void;
   onQuickEditReminder?: (targetId: string, reminderId: string, nextLabel: string) => void;
+  onQuickSetAlignment?: (targetId: string, alignment: 'good' | 'evil' | '') => void;
+  onQuickGrimoirePeek?: (targetId: string) => void;
   onSaveQuickCustomReminder?: (tpl: QuickReminderTemplate) => void;
   onRemoveQuickCustomReminder?: (label: string) => void;
   videoTracks?: Record<string, MediaVideoTrack>;
@@ -420,50 +424,29 @@ export const NominationPointerGraphic: React.FC<{
   };
 
 /**
- * Computes inward radial cluster offsets (inward distance `d` from token center,
- * tangential offset `t` perpendicular to the radius) so reminder tokens nest inside
- * the Town Circle without overlapping neighboring seats or the center text.
+ * Computes pure inward radial stack offsets (inward distance `d` from token center,
+ * `t = 0`) so reminder tokens shingle radially inward along a single clean line
+ * toward the center of the Town Circle. Gently tightens overlap for 4+ token stacks
+ * so tall stacks stay clear of the center title.
  */
 function computeReminderClusterOffsets(
   total: number,
   tokenRadius: number,
   discSize: number,
-  playerCount: number,
+  _playerCount: number,
   extraRadialOffset = 0
 ): Array<{ d: number; t: number }> {
   if (total <= 0) return [];
-  const gap = 8;
-  const stepT = discSize + gap;
-  const stepR = discSize + 14;
-  const d0 = tokenRadius + discSize * 0.5 + 8 + extraRadialOffset;
-  const wideAllowed = playerCount <= 12;
-
-  let rows: number[];
-  if (total === 1) rows = [1];
-  else if (total === 2) rows = [2];
-  else if (total === 3) rows = [2, 1];
-  else if (total === 4) rows = [2, 2];
-  else if (total === 5) rows = wideAllowed ? [3, 2] : [2, 2, 1];
-  else {
-    rows = [];
-    let rem = total;
-    const firstMax = wideAllowed ? 3 : 2;
-    while (rem > 0) {
-      const take = Math.min(rem, rows.length === 0 ? firstMax : 2);
-      rows.push(take);
-      rem -= take;
-    }
-  }
+  // Base 60% overlap (40% peek), tightening up to 74% overlap (26% peek) on 4-7+ stacks
+  const baseOverlap = 0.6;
+  const extraOverlap = total > 3 ? Math.min(0.14, (total - 3) * 0.035) : 0;
+  const stepR = Math.max(11, discSize * (1 - (baseOverlap + extraOverlap)));
+  const d0 = tokenRadius + discSize * 0.52 + 6 + extraRadialOffset;
 
   const pts: Array<{ d: number; t: number }> = [];
-  rows.forEach((rowCount, rIdx) => {
-    const d = d0 + rIdx * stepR;
-    const rowStepT = rIdx > 0 ? stepT * 0.96 : stepT;
-    for (let i = 0; i < rowCount; i++) {
-      const t = (i - (rowCount - 1) / 2) * rowStepT;
-      pts.push({ d, t });
-    }
-  });
+  for (let i = 0; i < total; i++) {
+    pts.push({ d: d0 + i * stepR, t: 0 });
+  }
   return pts;
 }
 
@@ -480,6 +463,15 @@ const STANDARD_BASE_COUNTS: Record<number, { citizen: number; stranger: number; 
   14: { citizen: 9, stranger: 1, accomplice: 3, fiend: 1 },
   15: { citizen: 9, stranger: 2, accomplice: 3, fiend: 1 },
 };
+
+/** Bright, high-contrast team colors for the dark T-key counts summary pill. */
+const BASE_COUNT_TEAM_COLORS = {
+  citizen: '#7ec2ff',
+  stranger: '#6fe3d5',
+  accomplice: '#f7a066',
+  fiend: '#ff7880',
+  wanderer: '#ccaef0',
+} as const;
 
 function computeBaseTeamCounts(
   players: Player[],
@@ -524,6 +516,8 @@ export const TownCircle: React.FC<Props> = ({
   onQuickAddReminder,
   onQuickRemoveReminder,
   onQuickEditReminder,
+  onQuickSetAlignment,
+  onQuickGrimoirePeek,
   onSaveQuickCustomReminder,
   onRemoveQuickCustomReminder,
   videoTracks,
@@ -603,6 +597,7 @@ export const TownCircle: React.FC<Props> = ({
   };
   const [hoveredReminderSeatId, setHoveredReminderSeatId] = useState<string | null>(null);
   const [openReminderFanSeatId, setOpenReminderFanSeatId] = useState<string | null>(null);
+  const [reminderFanCategory, setReminderFanCategory] = useState<string | null>(null);
   const fanOrbitRadiusRef = useRef<number>(120);
   const reminderLeaveTimerRef = useRef<number | null>(null);
   const reminderDwellTimerRef = useRef<number | null>(null);
@@ -640,6 +635,10 @@ export const TownCircle: React.FC<Props> = ({
     cancelReminderDwellTimer();
   }, []);
 
+  useEffect(() => {
+    setReminderFanCategory(null);
+  }, [openReminderFanSeatId]);
+
   // Dismiss the radial reminder fan automatically when the pointer pulls outside its orbit,
   // or when pressing Escape / clicking outside. Keep it rock-solid while inside the orbit.
   useEffect(() => {
@@ -648,6 +647,7 @@ export const TownCircle: React.FC<Props> = ({
       cancelReminderLeaveTimer();
       setOpenReminderFanSeatId(null);
       setHoveredReminderSeatId(null);
+      setReminderFanCategory(null);
     };
     const handlePointerMove = (e: PointerEvent) => {
       const root = circleRef.current;
@@ -696,7 +696,13 @@ export const TownCircle: React.FC<Props> = ({
       dismissFan();
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismissFan();
+      if (e.key === 'Escape') {
+        if (reminderFanCategory) {
+          setReminderFanCategory(null);
+        } else {
+          dismissFan();
+        }
+      }
     };
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerdown', handlePointerDown);
@@ -706,7 +712,7 @@ export const TownCircle: React.FC<Props> = ({
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openReminderFanSeatId]);
+  }, [openReminderFanSeatId, reminderFanCategory]);
   const [reminderModalState, setReminderModalState] = useState<
     | { mode: 'create'; seatId: string; draft: string; color: string; roleId: string }
     | { mode: 'edit'; seatId: string; reminderId: string; draft: string }
@@ -717,6 +723,7 @@ export const TownCircle: React.FC<Props> = ({
   // Build count-aware quick-add reminder pool grouped by role team
   // (citizen -> stranger -> accomplice -> fiend -> wanderer -> myth -> presets -> custom last).
   const quickReminderPool = useMemo(() => {
+    type ReminderCategory = 'citizen' | 'stranger' | 'accomplice' | 'fiend' | 'wanderer' | 'myth' | 'common';
     interface PoolEntry {
       key: string;
       label: string;
@@ -724,6 +731,7 @@ export const TownCircle: React.FC<Props> = ({
       iconKey: string;
       roleId?: string;
       roleName?: string;
+      category: ReminderCategory;
       teamOrder: number;
       maxCopies: number; // 0 = unlimited (custom / generic)
       isCustom?: boolean;
@@ -735,6 +743,19 @@ export const TownCircle: React.FC<Props> = ({
       fiend: 3,
       wanderer: 4,
       myth: 5,
+    };
+    const toCategory = (team?: string): ReminderCategory => {
+      if (
+        team === 'citizen' ||
+        team === 'stranger' ||
+        team === 'accomplice' ||
+        team === 'fiend' ||
+        team === 'wanderer' ||
+        team === 'myth'
+      ) {
+        return team;
+      }
+      return 'common';
     };
     const entries: PoolEntry[] = [];
     const byKey = new Map<string, PoolEntry>();
@@ -761,6 +782,7 @@ export const TownCircle: React.FC<Props> = ({
               iconKey: role.iconKey || 'bookmark',
               roleId: role.id,
               roleName: role.name,
+              category: toCategory(role.team),
               teamOrder,
               maxCopies: 1,
             };
@@ -769,17 +791,23 @@ export const TownCircle: React.FC<Props> = ({
           }
         }
       }
-      if (entries.length < 2) {
+      // Include Common presets when few role reminders exist OR when the pool is large enough
+      // for the Category Pre-Dial so the "Common" dial node is always populated.
+      if (entries.length < 2 || entries.length > 10) {
+        const presetSlice = entries.length > 10 ? COMMON_REMINDER_PRESETS : COMMON_REMINDER_PRESETS.slice(0, 4);
         const existingLabels = new Set(entries.map((e) => e.label.toLowerCase()));
-        for (const preset of COMMON_REMINDER_PRESETS.slice(0, 4)) {
+        for (const preset of presetSlice) {
           const lower = preset.label.toLowerCase();
           const k = `preset:${lower}`;
-          if (!byKey.has(k) && !existingLabels.has(lower)) {
-            const matchedRole = state.script.roles.find(
-              (r) =>
-                r.name.toLowerCase() === lower ||
-                (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
-            );
+          if (!byKey.has(k) && (entries.length > 10 || !existingLabels.has(lower))) {
+            const matchedRole =
+              entries.length <= 10
+                ? state.script.roles.find(
+                    (r) =>
+                      r.name.toLowerCase() === lower ||
+                      (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
+                  )
+                : undefined;
             const entry: PoolEntry = {
               key: k,
               label: preset.label,
@@ -787,6 +815,7 @@ export const TownCircle: React.FC<Props> = ({
               iconKey: matchedRole?.iconKey || preset.iconKey,
               roleId: matchedRole?.id,
               roleName: matchedRole?.name,
+              category: 'common',
               teamOrder: 7,
               maxCopies: 0,
             };
@@ -817,7 +846,10 @@ export const TownCircle: React.FC<Props> = ({
           const label = rawLabel.trim();
           if (!label) continue;
           const k = `role:${role.id}:${label.toLowerCase()}`;
-          if (!byKey.has(k)) {
+          const existing = byKey.get(k);
+          if (existing) {
+            existing.maxCopies += 1;
+          } else {
             const entry: PoolEntry = {
               key: k,
               label,
@@ -825,25 +857,30 @@ export const TownCircle: React.FC<Props> = ({
               iconKey: role.iconKey || 'bookmark',
               roleId: role.id,
               roleName: role.name,
+              category: toCategory(role.team),
               teamOrder,
-              maxCopies: 0,
+              maxCopies: 1,
             };
             byKey.set(k, entry);
             entries.push(entry);
           }
         }
       }
-      if (entries.length < 2) {
+      if (entries.length < 2 || entries.length > 10) {
+        const presetSlice = entries.length > 10 ? COMMON_REMINDER_PRESETS : COMMON_REMINDER_PRESETS.slice(0, 5);
         const existingLabels = new Set(entries.map((e) => e.label.toLowerCase()));
-        for (const preset of COMMON_REMINDER_PRESETS.slice(0, 5)) {
+        for (const preset of presetSlice) {
           const lower = preset.label.toLowerCase();
           const k = `preset:${lower}`;
-          if (!byKey.has(k) && !existingLabels.has(lower)) {
-            const matchedRole = state.script.roles.find(
-              (r) =>
-                r.name.toLowerCase() === lower ||
-                (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
-            );
+          if (!byKey.has(k) && (entries.length > 10 || !existingLabels.has(lower))) {
+            const matchedRole =
+              entries.length <= 10
+                ? state.script.roles.find(
+                    (r) =>
+                      r.name.toLowerCase() === lower ||
+                      (r.reminders || []).some((rm) => rm.trim().toLowerCase() === lower)
+                  )
+                : undefined;
             const entry: PoolEntry = {
               key: k,
               label: preset.label,
@@ -851,6 +888,7 @@ export const TownCircle: React.FC<Props> = ({
               iconKey: matchedRole?.iconKey || preset.iconKey,
               roleId: matchedRole?.id,
               roleName: matchedRole?.name,
+              category: 'common',
               teamOrder: 7,
               maxCopies: 0,
             };
@@ -879,6 +917,7 @@ export const TownCircle: React.FC<Props> = ({
           iconKey: custom.iconKey || linkedRole?.iconKey || 'feather',
           roleId: custom.roleId || undefined,
           roleName: linkedRole ? linkedRole.name : 'Custom',
+          category: 'common',
           teamOrder: 8,
           maxCopies: 0,
           isCustom: true,
@@ -1538,74 +1577,137 @@ export const TownCircle: React.FC<Props> = ({
             )}
           </div>
         )}
-        <div
-          className="serif-body"
-          style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.16rem' }}
-        >
-          {players.filter((p) => !p.isDead && !p.isEmpty).length} living ·{' '}
-          {players.some((p) => p.isEmpty)
-            ? `${players.filter((p) => !p.isEmpty).length}/${players.length} seated`
-            : `${players.length} seated`}
-        </div>
         {(() => {
+          const occupiedPlayers = players.filter((p) => !p.isEmpty);
+          const occupiedCount = occupiedPlayers.length;
+          const aliveCount = occupiedPlayers.filter((p) => !p.isDead).length;
+          const deadCount = occupiedCount - aliveCount;
+          let wandererCount = 0;
+          for (const p of occupiedPlayers) {
+            const r = p.roleId ? roleMap.get(p.roleId) : undefined;
+            if (r?.team === 'wanderer') wandererCount += 1;
+          }
+          const baseSeatedCount = occupiedCount - wandererCount;
+          const totalBaseSeats = players.length - wandererCount;
           const baseCounts = computeBaseTeamCounts(players, roleMap, state.script.distributions);
-          if (!baseCounts) return null;
           return (
-            <div style={{ marginTop: '0.26rem', pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}>
-              {showBaseCounts ? (
-                <button
-                  type="button"
-                  data-testid="base-counts-pill"
-                  onClick={onToggleBaseCounts}
-                  title="Base character counts (press T to toggle)"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.38rem',
-                    padding: '0.14rem 0.56rem',
-                    borderRadius: '999px',
-                    background: 'rgba(18, 13, 10, 0.88)',
-                    border: '1px solid var(--border-brass)',
-                    fontSize: '0.7rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.65)',
-                  }}
-                >
-                  <span style={{ color: TEAM_COLORS.citizen }}>{baseCounts.citizen}C</span>
-                  <span style={{ color: 'var(--text-muted)' }}>·</span>
-                  <span style={{ color: TEAM_COLORS.stranger }}>{baseCounts.stranger}S</span>
-                  <span style={{ color: 'var(--text-muted)' }}>·</span>
-                  <span style={{ color: TEAM_COLORS.accomplice }}>{baseCounts.accomplice}A</span>
-                  <span style={{ color: 'var(--text-muted)' }}>·</span>
-                  <span style={{ color: TEAM_COLORS.fiend }}>{baseCounts.fiend}F</span>
-                  {baseCounts.wanderer > 0 && (
-                    <>
-                      <span style={{ color: 'var(--text-muted)' }}>·</span>
-                      <span style={{ color: TEAM_COLORS.wanderer }}>+{baseCounts.wanderer}W</span>
-                    </>
-                  )}
-                </button>
-              ) : onToggleBaseCounts ? (
-                <button
-                  type="button"
-                  data-testid="base-counts-toggle"
-                  onClick={onToggleBaseCounts}
-                  title="Show base character counts (shortcut: T)"
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    padding: '0.05rem 0.35rem',
-                    fontSize: '0.66rem',
-                    color: 'var(--text-muted)',
-                    cursor: 'pointer',
-                    opacity: 0.75,
-                  }}
-                >
-                  Counts (T)
-                </button>
-              ) : null}
-            </div>
+            <>
+              <div
+                className="serif-body"
+                style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.16rem' }}
+              >
+                {aliveCount} living ·{' '}
+                {players.some((p) => p.isEmpty)
+                  ? `${baseSeatedCount}/${totalBaseSeats} seated`
+                  : `${baseSeatedCount} seated`}
+                {wandererCount > 0 && (
+                  <span style={{ color: TEAM_COLORS.wanderer, fontWeight: 600 }}>
+                    {' '}
+                    (+{wandererCount}W)
+                  </span>
+                )}
+              </div>
+              {occupiedCount > 0 && (
+                <div style={{ marginTop: '0.3rem', pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}>
+                  {showBaseCounts ? (
+                    <button
+                      type="button"
+                      data-testid="base-counts-pill"
+                      onClick={onToggleBaseCounts}
+                      title="Player & base character counts (press T to hide)"
+                      style={{
+                        display: 'inline-flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '0.22rem',
+                        padding: '0.32rem 0.74rem',
+                        borderRadius: '10px',
+                        background: 'rgba(12, 9, 7, 0.95)',
+                        border: '1px solid rgba(226, 186, 114, 0.78)',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        lineHeight: 1.2,
+                        letterSpacing: '0.02em',
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 240, 205, 0.14)',
+                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+                      }}
+                    >
+                      {baseCounts && (
+                        <>
+                          <span
+                            data-testid="base-counts-teams"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', whiteSpace: 'nowrap' }}
+                          >
+                            <span style={{ color: BASE_COUNT_TEAM_COLORS.citizen }}>{baseCounts.citizen}C</span>
+                            <span style={{ color: 'rgba(240, 228, 204, 0.55)' }}>·</span>
+                            <span style={{ color: BASE_COUNT_TEAM_COLORS.stranger }}>{baseCounts.stranger}S</span>
+                            <span style={{ color: 'rgba(240, 228, 204, 0.55)' }}>·</span>
+                            <span style={{ color: BASE_COUNT_TEAM_COLORS.accomplice }}>{baseCounts.accomplice}A</span>
+                            <span style={{ color: 'rgba(240, 228, 204, 0.55)' }}>·</span>
+                            <span style={{ color: BASE_COUNT_TEAM_COLORS.fiend }}>{baseCounts.fiend}F</span>
+                            {baseCounts.wanderer > 0 && (
+                              <>
+                                <span style={{ color: 'rgba(240, 228, 204, 0.55)' }}>·</span>
+                                <span style={{ color: BASE_COUNT_TEAM_COLORS.wanderer }}>+{baseCounts.wanderer}W</span>
+                              </>
+                            )}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: '100%',
+                              height: '1px',
+                              background: 'rgba(226, 186, 114, 0.28)',
+                            }}
+                          />
+                        </>
+                      )}
+                      <span
+                        data-testid="base-counts-vitality"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.42rem',
+                          whiteSpace: 'nowrap',
+                          fontSize: '0.76rem',
+                        }}
+                      >
+                        <span data-testid="base-counts-alive" style={{ color: '#9ce6b3' }}>
+                          {aliveCount} Alive
+                        </span>
+                        <span style={{ color: 'rgba(240, 228, 204, 0.55)' }}>·</span>
+                        <span data-testid="base-counts-dead" style={{ color: '#f5a9a9' }}>
+                          {deadCount} Dead
+                        </span>
+                      </span>
+                    </button>
+                  ) : onToggleBaseCounts ? (
+                    <button
+                      type="button"
+                      data-testid="base-counts-toggle"
+                      onClick={onToggleBaseCounts}
+                      title="Show player & base character counts (shortcut: T)"
+                      style={{
+                        background: 'rgba(14, 10, 8, 0.82)',
+                        border: '1px solid rgba(218, 176, 106, 0.5)',
+                        borderRadius: '999px',
+                        padding: '0.16rem 0.58rem',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        letterSpacing: '0.02em',
+                        color: '#f0e4cc',
+                        cursor: 'pointer',
+                        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.55)',
+                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.85)',
+                      }}
+                    >
+                      Counts (T)
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </>
           );
         })()}
         {count === 0 && (
@@ -1717,8 +1819,13 @@ export const TownCircle: React.FC<Props> = ({
           actualRole &&
           (actualRole.team === 'wanderer' || (defaultRoleAlign && explicitAlignment !== defaultRoleAlign))
         );
-        const selfOverride =
+        const rawSelfGuess =
           !showGrim && !seatRevealed && p.id === youId ? playerGuesses[p.id] : undefined;
+        const selfOverride =
+          rawSelfGuess &&
+          (rawSelfGuess.baseRoleId === undefined || rawSelfGuess.baseRoleId === (p.roleId || ''))
+            ? rawSelfGuess
+            : undefined;
         const guess =
           selfOverride || (!showGrim && !seatRevealed && !actualRole ? playerGuesses[p.id] : undefined);
         const guessedRole = guess?.roleId ? roleMap.get(guess.roleId) : undefined;
@@ -1726,24 +1833,24 @@ export const TownCircle: React.FC<Props> = ({
         const isGuess = Boolean(
           selfOverride?.roleId || selfOverride?.alignment || (!actualRole && (!!guessedRole || !!guess?.alignment))
         );
-        const guessedRoleDefaultAlign: 'good' | 'evil' | undefined =
-          guessedRole?.team === 'accomplice' || guessedRole?.team === 'fiend'
+        const displayRoleDefaultAlign: 'good' | 'evil' | undefined =
+          displayRole?.team === 'accomplice' || displayRole?.team === 'fiend'
             ? 'evil'
-            : guessedRole?.team === 'citizen' || guessedRole?.team === 'stranger'
+            : displayRole?.team === 'citizen' || displayRole?.team === 'stranger'
               ? 'good'
               : undefined;
-        const effectiveAlignmentOverride: 'good' | 'evil' | undefined = actualRole
-          ? explicitAlignment
-          : guess?.alignment;
+        const effectiveAlignmentOverride: 'good' | 'evil' | undefined = selfOverride?.alignment
+          ? selfOverride.alignment
+          : actualRole
+            ? explicitAlignment
+            : guess?.alignment;
         const showAlignmentPill = Boolean(
-          (isAlignmentFlipped && explicitAlignment) ||
-            (!actualRole &&
-              guessedRole &&
-              guess?.alignment &&
-              (guessedRole.team === 'wanderer' ||
-                (guessedRoleDefaultAlign && guess.alignment !== guessedRoleDefaultAlign)))
+          displayRole &&
+            effectiveAlignmentOverride &&
+            (displayRole.team === 'wanderer' ||
+              (displayRoleDefaultAlign && effectiveAlignmentOverride !== displayRoleDefaultAlign))
         );
-        const pillAlignment = actualRole ? explicitAlignment : guess?.alignment;
+        const pillAlignment = effectiveAlignmentOverride;
 
         const isYou = p.id === youId;
         const selected = p.id === selectedPlayerId;
@@ -1769,16 +1876,19 @@ export const TownCircle: React.FC<Props> = ({
           revealClickMode && isStoryteller && !p.isEmpty && (p.roleRevealed || state.grimRevealed)
         );
 
-        // Distinct Blue (Good) vs Red (Evil) outer halo when a player has marked an alignment guess without a specific role
+        // Distinct Blue (Good) vs Red (Evil) outer halo when marked Good/Evil without a specific role
         const alignmentRing =
-          !displayRole && guess?.alignment === 'good'
+          !displayRole && effectiveAlignmentOverride === 'good'
             ? '#2e78ba'
-            : !displayRole && guess?.alignment === 'evil'
+            : !displayRole && effectiveAlignmentOverride === 'evil'
               ? '#b8252d'
               : null;
 
         const isFollowed = Boolean(
           (isStoryteller || (isSpectator && canSeeGrim)) && followedPlayerId && p.id === followedPlayerId
+        );
+        const isNonClickableWanderer = Boolean(
+          !isStoryteller && !isSpectator && !p.isEmpty && actualRole?.team === 'wanderer'
         );
 
         const tokenOuterRing = isDropTarget
@@ -1862,6 +1972,8 @@ export const TownCircle: React.FC<Props> = ({
                 <button
                   data-testid="role-token"
                   data-seat-index={idx}
+                  data-display-role-id={displayRole?.id || ''}
+                  data-is-guess={isGuess ? 'true' : 'false'}
                   data-reveal-hidden={isBlankCanvasHidden ? 'true' : 'false'}
                   data-role-revealed={p.roleRevealed || state.grimRevealed ? 'true' : 'false'}
                   className={`wt-seat-btn ${voted ? 'is-voted' : ''}`}
@@ -1876,7 +1988,13 @@ export const TownCircle: React.FC<Props> = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
+                    cursor: isDraggingSeat
+                      ? 'grabbing'
+                      : canDragSeats
+                        ? 'grab'
+                        : isNonClickableWanderer
+                          ? 'help'
+                          : undefined,
                     touchAction: canDragSeats ? 'none' : undefined,
                     userSelect: canDragSeats ? 'none' : undefined,
                     opacity: isDraggingSeat ? 0.42 : 1,
@@ -1932,10 +2050,10 @@ export const TownCircle: React.FC<Props> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      opacity: isBlankCanvasHidden ? 0.45 : p.isDead ? 0.68 : 1,
+                      opacity: isBlankCanvasHidden ? 0.45 : p.isDead && !seatRevealed ? 0.68 : 1,
                       filter: isBlankCanvasHidden
                         ? 'grayscale(1) brightness(0.58) contrast(0.95)'
-                        : p.isDead
+                        : p.isDead && !seatRevealed
                           ? 'grayscale(0.72) brightness(0.78) contrast(1.06)'
                           : 'none',
                       transition: 'opacity 0.2s ease, filter 0.2s ease',
@@ -2046,8 +2164,10 @@ export const TownCircle: React.FC<Props> = ({
                   )}
 
                   {/* Alignment-only pill when marked Good (Blue) or Evil (Red) without a specific role */}
-                  {!displayRole && guess?.alignment && (
+                  {!displayRole && effectiveAlignmentOverride && (
                     <span
+                      data-testid="token-attr"
+                      data-attr-kind="alignment"
                       className="display-title"
                       style={{
                         position: 'absolute',
@@ -2058,13 +2178,13 @@ export const TownCircle: React.FC<Props> = ({
                         textTransform: 'uppercase',
                         padding: '1px 5px',
                         borderRadius: '999px',
-                        background: guess.alignment === 'good' ? '#1c5385' : '#961920',
+                        background: effectiveAlignmentOverride === 'good' ? '#1c5385' : '#961920',
                         color: '#f5ebd8',
                         border: '1px solid rgba(255,245,228,0.4)',
                         pointerEvents: 'none',
                       }}
                     >
-                      {guess.alignment}
+                      {effectiveAlignmentOverride}
                     </span>
                   )}
 
@@ -2324,7 +2444,8 @@ export const TownCircle: React.FC<Props> = ({
                       PLATFORM_WANDERERS.find((r) => r.id === compPlayer.roleId))
                   : undefined;
                 const compRole = compRoleRaw ? applyRoleAlias(compRoleRaw, companionState.roleAliases) : undefined;
-                const compVisible = Boolean(compRole && (showGrim || isYou || companionState.grimRevealed || compPlayer.roleRevealed));
+                const compRevealed = Boolean(companionState.grimRevealed || compPlayer.roleRevealed);
+                const compVisible = Boolean(compRole && (showGrim || isYou || compRevealed));
                 const compRemCount = showGrim ? (compPlayer.reminders?.length || 0) : 0;
                 const compStatus = compPlayer.isDead
                   ? compPlayer.hasGhostVote
@@ -2379,8 +2500,8 @@ export const TownCircle: React.FC<Props> = ({
                           justifyContent: 'center',
                           overflow: 'hidden',
                           boxShadow: `0 2px 7px rgba(0, 0, 0, 0.8), 0 0 8px ${otherTheme.ringGlow}`,
-                          opacity: compPlayer.isDead ? 0.62 : 1,
-                          filter: compPlayer.isDead ? 'grayscale(0.7)' : 'none',
+                          opacity: compPlayer.isDead && !compRevealed ? 0.62 : 1,
+                          filter: compPlayer.isDead && !compRevealed ? 'grayscale(0.7)' : 'none',
                           cursor: 'pointer',
                           transition: 'transform 0.16s ease',
                         }}
@@ -2480,7 +2601,7 @@ export const TownCircle: React.FC<Props> = ({
                     (hoveredReminderSeatId === p.id || openReminderFanSeatId === p.id)
                 );
                 if (visibleReminders.length === 0 && !canDwellInZone) return null;
-                const remDiscSize = Math.round((count <= 10 ? 34 : 30) * Math.max(0.92, Math.min(2.1, scale)));
+                const remDiscSize = Math.round((count <= 10 ? 44 : 40) * Math.max(0.92, Math.min(1.85, scale)));
                 const hasPerceivedPill = Boolean(
                   showGrim && p.perceivedRoleId && p.perceivedRoleId !== p.roleId && roleMap.has(p.perceivedRoleId)
                 );
@@ -2499,11 +2620,29 @@ export const TownCircle: React.FC<Props> = ({
                 const maxPlacedD = offsets.reduce((m, pt) => Math.max(m, pt.d), 0);
                 const ghostD =
                   visibleReminders.length > 0
-                    ? maxPlacedD + remDiscSize + 22
-                    : tokenDiameter / 2 + remDiscSize / 2 + 22 + extraClearance;
+                    ? maxPlacedD + remDiscSize * 0.72 + 12
+                    : tokenDiameter / 2 + remDiscSize / 2 + 18 + extraClearance;
                 const ghostDx = inX * ghostD;
                 const ghostDy = inY * ghostD;
                 const fanOpen = showGhostAdd && openReminderFanSeatId === p.id;
+
+                // Top-to-bottom shingle z-index: higher on screen (smaller dy) sits in front
+                // so lower tokens tuck behind and their bottom labels stay readable at both
+                // the top and bottom of the circle.
+                const placedCoords = visibleReminders.map((_, rIdx) => {
+                  const pt = offsets[rIdx] || { d: tokenDiameter / 2 + remDiscSize / 2 + 6, t: 0 };
+                  return {
+                    rIdx,
+                    dx: inX * pt.d + tanX * pt.t,
+                    dy: inY * pt.d + tanY * pt.t,
+                  };
+                });
+                const shingleZByIdx = new Map<number, number>();
+                [...placedCoords]
+                  .sort((a, b) => b.dy - a.dy || b.rIdx - a.rIdx)
+                  .forEach((item, rank) => {
+                    shingleZByIdx.set(item.rIdx, 14 + rank);
+                  });
 
                 return (
                   <>
@@ -2549,9 +2688,10 @@ export const TownCircle: React.FC<Props> = ({
                     )}
 
                     {visibleReminders.map((rem, rIdx) => {
-                      const pt = offsets[rIdx] || { d: tokenDiameter / 2 + remDiscSize / 2 + 8, t: 0 };
-                      const dx = inX * pt.d + tanX * pt.t;
-                      const dy = inY * pt.d + tanY * pt.t;
+                      const coord = placedCoords[rIdx] || { dx: 0, dy: 0 };
+                      const dx = coord.dx;
+                      const dy = coord.dy;
+                      const shingleZ = shingleZByIdx.get(rIdx) ?? 14;
                       const isEditableCustom = Boolean(onQuickEditReminder && (rem.isCustom || !rem.roleId));
                       return (
                         <div
@@ -2572,7 +2712,7 @@ export const TownCircle: React.FC<Props> = ({
                             left: `calc(50% + ${dx.toFixed(1)}px)`,
                             top: `calc(50% + ${dy.toFixed(1)}px)`,
                             transform: 'translate(-50%, -50%)',
-                            zIndex: 14,
+                            zIndex: shingleZ,
                             pointerEvents: 'auto',
                           }}
                         >
@@ -2664,57 +2804,489 @@ export const TownCircle: React.FC<Props> = ({
                       );
                     })}
 
-                    {/* Ghost "+" Reminder Token */}
-                    {showGhostAdd && (
-                      <button
-                        type="button"
-                        className="wt-centered-pop"
-                        data-testid="ghost-reminder-add"
-                        data-seat-index={idx}
-                        aria-label={`Quick-add reminder to ${p.name}`}
-                        title={`Hover or click to quick-add a reminder token to ${p.name}`}
-                        onMouseEnter={() => {
-                          cancelReminderLeaveTimer();
-                          setHoveredReminderSeatId(p.id);
-                          setOpenReminderFanSeatId(p.id);
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenReminderFanSeatId((prev) => (prev === p.id ? null : p.id));
-                        }}
-                        style={{
-                          position: 'absolute',
-                          left: `calc(50% + ${ghostDx.toFixed(1)}px)`,
-                          top: `calc(50% + ${ghostDy.toFixed(1)}px)`,
-                          transform: 'translate(-50%, -50%)',
-                          width: remDiscSize,
-                          height: remDiscSize,
-                          borderRadius: '999px',
-                          border: fanOpen
-                            ? '1.5px solid #f5d284'
-                            : '1.5px dashed rgba(243, 216, 156, 0.72)',
-                          background: fanOpen
-                            ? 'rgba(196, 152, 82, 0.34)'
-                            : 'rgba(22, 16, 12, 0.68)',
-                          color: '#f5dfa4',
-                          display: 'grid',
-                          placeItems: 'center',
-                          padding: 0,
-                          cursor: 'pointer',
-                          zIndex: 28,
-                          pointerEvents: 'auto',
-                          boxShadow: fanOpen
-                            ? '0 0 14px rgba(212, 170, 90, 0.5)'
-                            : '0 2px 8px rgba(0, 0, 0, 0.6)',
-                          transition: 'all 0.16s ease',
-                        }}
-                      >
-                        <Plus size={16} strokeWidth={2.5} />
-                      </button>
-                    )}
+                    {/* Ghost "+" Reminder Token (switches to "<- Back" hub when drilled into a Pre-Dial category) */}
+                    {showGhostAdd && (() => {
+                      const inCategorySubmenu = Boolean(fanOpen && reminderFanCategory);
+                      return (
+                        <button
+                          type="button"
+                          className="wt-centered-pop"
+                          data-testid="ghost-reminder-add"
+                          data-seat-index={idx}
+                          aria-label={
+                            inCategorySubmenu
+                              ? 'Back to reminder categories'
+                              : `Quick-add reminder to ${p.name}`
+                          }
+                          title={
+                            inCategorySubmenu
+                              ? 'Back to reminder categories (Esc)'
+                              : `Hover or click to quick-add a reminder token to ${p.name}`
+                          }
+                          onMouseEnter={() => {
+                            cancelReminderLeaveTimer();
+                            setHoveredReminderSeatId(p.id);
+                            setOpenReminderFanSeatId(p.id);
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (inCategorySubmenu) {
+                              setReminderFanCategory(null);
+                              return;
+                            }
+                            setOpenReminderFanSeatId((prev) => (prev === p.id ? null : p.id));
+                          }}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(50% + ${ghostDx.toFixed(1)}px)`,
+                            top: `calc(50% + ${ghostDy.toFixed(1)}px)`,
+                            transform: 'translate(-50%, -50%)',
+                            width: inCategorySubmenu ? Math.max(remDiscSize, 52) : remDiscSize,
+                            height: inCategorySubmenu ? Math.max(remDiscSize, 52) : remDiscSize,
+                            borderRadius: '999px',
+                            border: fanOpen
+                              ? '1.5px solid #f5d284'
+                              : '1.5px dashed rgba(243, 216, 156, 0.72)',
+                            background: inCategorySubmenu
+                              ? 'rgba(32, 23, 17, 0.94)'
+                              : fanOpen
+                                ? 'rgba(196, 152, 82, 0.34)'
+                                : 'rgba(22, 16, 12, 0.68)',
+                            color: '#f5dfa4',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '1px',
+                            padding: 0,
+                            cursor: 'pointer',
+                            zIndex: 48,
+                            pointerEvents: 'auto',
+                            boxShadow: fanOpen
+                              ? '0 0 14px rgba(212, 170, 90, 0.5)'
+                              : '0 2px 8px rgba(0, 0, 0, 0.6)',
+                            transition: 'all 0.16s ease',
+                          }}
+                        >
+                          {inCategorySubmenu ? (
+                            <>
+                              <ArrowLeft size={15} strokeWidth={2.5} />
+                              <span
+                                style={{
+                                  fontSize: '8px',
+                                  fontWeight: 700,
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.05em',
+                                  lineHeight: 1,
+                                }}
+                              >
+                                Back
+                              </span>
+                            </>
+                          ) : (
+                            <Plus size={16} strokeWidth={2.5} />
+                          )}
+                        </button>
+                      );
+                    })()}
 
-                    {/* Radial Fan Quick-Add Menu */}
+                    {/* Radial Fan Quick-Add Menu (Single ring for <=12 tokens, or 2-step Pre-Dial -> Category ring) */}
                     {fanOpen && (() => {
+                      const canQuickSetAlignment = Boolean(
+                        onQuickSetAlignment && !isSpectator && !p.isEmpty && (isStoryteller || !seatRevealed)
+                      );
+                      const canQuickGrimPeek = Boolean(isStoryteller && onQuickGrimoirePeek && !p.isEmpty);
+                      const hasRoleForAlignment = Boolean(displayRole);
+                      const isWandererDisplay = displayRole?.team === 'wanderer';
+                      const effectiveSeatAlignment: 'good' | 'evil' | undefined = hasRoleForAlignment
+                        ? effectiveAlignmentOverride || displayRoleDefaultAlign || 'good'
+                        : effectiveAlignmentOverride;
+                      const nextFlipAlignment: 'good' | 'evil' =
+                        effectiveSeatAlignment === 'evil' ? 'good' : 'evil';
+                      const nextFlipPayload: 'good' | 'evil' | '' =
+                        hasRoleForAlignment &&
+                        !isWandererDisplay &&
+                        displayRoleDefaultAlign &&
+                        nextFlipAlignment === displayRoleDefaultAlign
+                          ? ''
+                          : nextFlipAlignment;
+                      const currentQuickAlignment: 'good' | 'evil' | undefined = effectiveSeatAlignment;
+                      const alignmentNodeLabel = hasRoleForAlignment
+                        ? nextFlipAlignment === 'evil'
+                          ? 'To Evil'
+                          : 'To Good'
+                        : 'Alignment';
+                      const alignmentNodeColor = hasRoleForAlignment
+                        ? nextFlipAlignment === 'evil'
+                          ? '#b01c24'
+                          : '#24629c'
+                        : currentQuickAlignment === 'good'
+                          ? '#24629c'
+                          : currentQuickAlignment === 'evil'
+                            ? '#b01c24'
+                            : '#c49852';
+                      const alignmentNodeTitle = hasRoleForAlignment
+                        ? nextFlipAlignment === 'evil'
+                          ? 'Change to Evil'
+                          : 'Change to Good'
+                        : currentQuickAlignment === 'good'
+                          ? 'Alignment: Good (click to mark Evil or clear)'
+                          : currentQuickAlignment === 'evil'
+                            ? 'Alignment: Evil (click to mark Good or clear)'
+                            : 'Quickly mark alignment as Good or Evil';
+                      const seatLabelsLower = new Set(
+                        visibleReminders.map((r) => r.label.trim().toLowerCase())
+                      );
+                      // Hide tokens that have already been played on the circle:
+                      // - Role tokens hide once all available copies are placed on the board.
+                      // - Generic presets / custom tokens hide if already placed on this seat.
+                      const availablePool = quickReminderPool.filter((entry) => {
+                        if (entry.roleId) {
+                          const holders = findReminderHolders(entry.roleId, entry.label);
+                          const allowedCopies = entry.maxCopies > 0 ? entry.maxCopies : 1;
+                          return holders.length < allowedCopies;
+                        }
+                        return !seatLabelsLower.has(entry.label.trim().toLowerCase());
+                      });
+
+                      const extraRootNodes = 1 + (canQuickSetAlignment ? 1 : 0) + (canQuickGrimPeek ? 1 : 0);
+                      const needsPreDial = availablePool.length + extraRootNodes > 12;
+                      const activeCat =
+                        needsPreDial &&
+                        reminderFanCategory &&
+                        reminderFanCategory !== '__alignment__' &&
+                        availablePool.some((e) => e.category === reminderFanCategory)
+                          ? reminderFanCategory
+                          : null;
+                      const baseAngle = angle + Math.PI; // start pointing inward toward center
+
+                      if (canQuickSetAlignment && !hasRoleForAlignment && reminderFanCategory === '__alignment__') {
+                        const alignmentOptions: Array<{
+                          value: 'good' | 'evil' | '';
+                          label: string;
+                          color: string;
+                          title: string;
+                        }> =
+                          currentQuickAlignment === 'good'
+                            ? [
+                                { value: 'evil', label: 'Evil', color: '#b01c24', title: 'Mark as Evil (Red)' },
+                                { value: '', label: 'Clear', color: '#7a7066', title: 'Clear alignment mark' },
+                              ]
+                            : currentQuickAlignment === 'evil'
+                              ? [
+                                  { value: 'good', label: 'Good', color: '#24629c', title: 'Mark as Good (Blue)' },
+                                  { value: '', label: 'Clear', color: '#7a7066', title: 'Clear alignment mark' },
+                                ]
+                              : [
+                                  { value: 'good', label: 'Good', color: '#24629c', title: 'Mark as Good (Blue)' },
+                                  { value: 'evil', label: 'Evil', color: '#b01c24', title: 'Mark as Evil (Red)' },
+                                ];
+                        const alignRadius = 78;
+                        fanOrbitRadiusRef.current = alignRadius;
+
+                        return (
+                          <div
+                            data-testid="reminder-fan"
+                            data-fan-level="alignment"
+                            className="wt-fan-pop"
+                            style={{ position: 'absolute', left: '50%', top: '50%', pointerEvents: 'none', zIndex: 42 }}
+                          >
+                            {alignmentOptions.map((opt, oIdx) => {
+                              const a = baseAngle + (oIdx === 0 ? -Math.PI / 3 : Math.PI / 3);
+                              const fx = ghostDx + Math.cos(a) * alignRadius;
+                              const fy = ghostDy + Math.sin(a) * alignRadius;
+                              const IconComp = opt.value === 'good' ? Shield : opt.value === 'evil' ? Flame : Eraser;
+                              return (
+                                <div
+                                  key={opt.value || 'clear'}
+                                  className="wt-rem-hover"
+                                  style={{
+                                    position: 'absolute',
+                                    left: `${fx.toFixed(1)}px`,
+                                    top: `${fy.toFixed(1)}px`,
+                                    transform: 'translate(-50%, -50%)',
+                                    pointerEvents: 'auto',
+                                    display: 'inline-flex',
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid="reminder-fan-alignment-option"
+                                    data-alignment-action={opt.value || 'clear'}
+                                    title={opt.title}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onQuickSetAlignment?.(p.id, opt.value);
+                                      setOpenReminderFanSeatId(null);
+                                      setReminderFanCategory(null);
+                                    }}
+                                    style={{
+                                      position: 'relative',
+                                      width: 64,
+                                      height: 64,
+                                      borderRadius: '999px',
+                                      border: `2px solid ${opt.color}`,
+                                      background: `radial-gradient(circle at 35% 28%, ${opt.color}ee, #18110e 92%)`,
+                                      color: '#fff6e6',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      gap: '3px',
+                                      padding: '3px',
+                                      cursor: 'pointer',
+                                      boxShadow: `0 6px 18px rgba(0, 0, 0, 0.85), inset 0 0 10px ${opt.color}66`,
+                                    }}
+                                  >
+                                    <IconComp size={20} strokeWidth={2.2} />
+                                    <span
+                                      style={{
+                                        fontSize: '9.5px',
+                                        fontWeight: 700,
+                                        lineHeight: 1.05,
+                                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.85)',
+                                      }}
+                                    >
+                                      {opt.label}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      if (needsPreDial && !activeCat) {
+                        const CATEGORY_META: Array<{
+                          id: 'citizen' | 'stranger' | 'accomplice' | 'fiend' | 'wanderer' | 'myth' | 'common';
+                          label: string;
+                          color: string;
+                          iconKey: string;
+                        }> = [
+                          { id: 'citizen', label: 'Citizens', color: TEAM_COLORS.citizen || '#24629c', iconKey: 'shield' },
+                          { id: 'stranger', label: 'Strangers', color: TEAM_COLORS.stranger || '#277870', iconKey: 'moon' },
+                          { id: 'accomplice', label: 'Accomplices', color: TEAM_COLORS.accomplice || '#b3441c', iconKey: 'flame' },
+                          { id: 'fiend', label: 'Fiends', color: TEAM_COLORS.fiend || '#b01c24', iconKey: 'skull' },
+                          { id: 'wanderer', label: 'Wanderers', color: TEAM_COLORS.wanderer || '#73449e', iconKey: 'crown' },
+                          { id: 'myth', label: 'Myths', color: TEAM_COLORS.myth || '#b88428', iconKey: 'eye' },
+                          { id: 'common', label: 'Common', color: '#b88428', iconKey: 'bookmark' },
+                        ];
+
+                        const preDialNodes: Array<{
+                          id: string;
+                          label: string;
+                          color: string;
+                          iconKey: string;
+                          count: number | null;
+                          badgeText?: string;
+                          isAlignment?: boolean;
+                          isGrimPeek?: boolean;
+                          isCustomNew?: boolean;
+                        }> = [];
+
+                        for (const meta of CATEGORY_META) {
+                          const countInCat = availablePool.filter((e) => e.category === meta.id).length;
+                          if (countInCat > 0) {
+                            preDialNodes.push({ ...meta, count: countInCat });
+                          }
+                        }
+                        if (canQuickSetAlignment) {
+                          preDialNodes.push({
+                            id: '__alignment__',
+                            label: alignmentNodeLabel,
+                            color: alignmentNodeColor,
+                            iconKey: 'scale',
+                            count: null,
+                            badgeText:
+                              !hasRoleForAlignment && currentQuickAlignment
+                                ? currentQuickAlignment === 'good'
+                                  ? 'Good'
+                                  : 'Evil'
+                                : undefined,
+                            isAlignment: true,
+                          });
+                        }
+                        if (canQuickGrimPeek) {
+                          preDialNodes.push({
+                            id: '__grim_peek__',
+                            label: 'Grim Peek',
+                            color: '#b88428',
+                            iconKey: 'eye',
+                            count: null,
+                            isGrimPeek: true,
+                          });
+                        }
+                        preDialNodes.push({
+                          id: '__custom_new__',
+                          label: 'Custom...',
+                          color: '#5e554d',
+                          iconKey: 'feather',
+                          count: null,
+                          isCustomNew: true,
+                        });
+
+                        const preDialRadius = Math.max(88, Math.ceil((preDialNodes.length * 76) / (2 * Math.PI)));
+                        fanOrbitRadiusRef.current = preDialRadius;
+
+                        return (
+                          <div
+                            data-testid="reminder-fan"
+                            data-fan-level="predial"
+                            className="wt-fan-pop"
+                            style={{ position: 'absolute', left: '50%', top: '50%', pointerEvents: 'none', zIndex: 42 }}
+                          >
+                            {preDialNodes.map((node, nIdx) => {
+                              const a = baseAngle + (nIdx / Math.max(preDialNodes.length, 1)) * Math.PI * 2;
+                              const fx = ghostDx + Math.cos(a) * preDialRadius;
+                              const fy = ghostDy + Math.sin(a) * preDialRadius;
+                              const nodeBg =
+                                node.isAlignment && !hasRoleForAlignment && !currentQuickAlignment
+                                  ? 'linear-gradient(135deg, rgba(36, 98, 156, 0.92) 0%, rgba(24, 17, 14, 0.96) 50%, rgba(176, 28, 36, 0.92) 100%)'
+                                  : `radial-gradient(circle at 35% 28%, ${node.color}ee, #18110e 92%)`;
+                              return (
+                                <div
+                                  key={node.id}
+                                  className="wt-rem-hover"
+                                  style={{
+                                    position: 'absolute',
+                                    left: `${fx.toFixed(1)}px`,
+                                    top: `${fy.toFixed(1)}px`,
+                                    transform: 'translate(-50%, -50%)',
+                                    pointerEvents: 'auto',
+                                    display: 'inline-flex',
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid={
+                                      node.isCustomNew
+                                        ? 'reminder-fan-custom'
+                                        : node.isAlignment
+                                          ? 'reminder-fan-alignment'
+                                          : node.isGrimPeek
+                                            ? 'reminder-fan-grim-peek'
+                                            : 'reminder-fan-category'
+                                    }
+                                    data-reminder-category={node.id}
+                                    data-alignment-mode={node.isAlignment ? (hasRoleForAlignment ? 'flip' : 'pick') : undefined}
+                                    data-alignment-action={node.isAlignment && hasRoleForAlignment ? nextFlipAlignment : undefined}
+                                    data-current-alignment={node.isAlignment ? currentQuickAlignment || 'none' : undefined}
+                                    title={
+                                      node.isCustomNew
+                                        ? 'Create a custom reminder token'
+                                        : node.isAlignment
+                                          ? alignmentNodeTitle
+                                          : node.isGrimPeek
+                                            ? `Send a private Grimoire Peek snapshot to ${p.name}`
+                                            : `Show ${node.label} reminder tokens (${node.count})`
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (node.isCustomNew) {
+                                        setOpenReminderFanSeatId(null);
+                                        setReminderFanCategory(null);
+                                        setReminderModalState({
+                                          mode: 'create',
+                                          seatId: p.id,
+                                          draft: '',
+                                          color: REMINDER_COLOR_OPTIONS[4].hex,
+                                          roleId: '',
+                                        });
+                                        return;
+                                      }
+                                      if (node.isAlignment && hasRoleForAlignment) {
+                                        onQuickSetAlignment?.(p.id, nextFlipPayload);
+                                        setOpenReminderFanSeatId(null);
+                                        setReminderFanCategory(null);
+                                        return;
+                                      }
+                                      if (node.isGrimPeek) {
+                                        onQuickGrimoirePeek?.(p.id);
+                                        setOpenReminderFanSeatId(null);
+                                        setReminderFanCategory(null);
+                                        return;
+                                      }
+                                      setReminderFanCategory(node.id);
+                                    }}
+                                    style={{
+                                      position: 'relative',
+                                      width: 64,
+                                      height: 64,
+                                      borderRadius: '999px',
+                                      border: `2px solid ${node.color}`,
+                                      background: nodeBg,
+                                      color: '#fff6e6',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      gap: '2px',
+                                      padding: '3px',
+                                      cursor: 'pointer',
+                                      boxShadow: `0 6px 18px rgba(0, 0, 0, 0.85), inset 0 0 10px ${node.color}66`,
+                                    }}
+                                  >
+                                    {node.isAlignment ? (
+                                      <Scale size={20} strokeWidth={2.1} />
+                                    ) : node.isGrimPeek ? (
+                                      <Eye size={20} strokeWidth={2.1} />
+                                    ) : (
+                                      <ReminderArtwork
+                                        iconKey={node.iconKey}
+                                        label={node.label}
+                                        size={21}
+                                        tintColor="#fff6e6"
+                                      />
+                                    )}
+                                    <span
+                                      style={{
+                                        fontSize: '9px',
+                                        fontWeight: 700,
+                                        lineHeight: 1.05,
+                                        maxWidth: '54px',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.85)',
+                                      }}
+                                    >
+                                      {node.label}
+                                    </span>
+                                    {(node.count !== null || node.badgeText) && (
+                                      <span
+                                        style={{
+                                          position: 'absolute',
+                                          top: -4,
+                                          right: -4,
+                                          minWidth: 19,
+                                          height: 19,
+                                          padding: '0 4px',
+                                          borderRadius: '999px',
+                                          background: '#18110e',
+                                          border: `1.5px solid ${node.color}`,
+                                          color: '#f5dfa4',
+                                          fontSize: node.badgeText ? '8.5px' : '9.5px',
+                                          fontWeight: 800,
+                                          display: 'grid',
+                                          placeItems: 'center',
+                                          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.85)',
+                                        }}
+                                      >
+                                        {node.badgeText ?? node.count}
+                                      </span>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      const scopedEntries = activeCat
+                        ? availablePool.filter((e) => e.category === activeCat)
+                        : availablePool;
                       const fanItems: Array<{
                         key: string;
                         label: string;
@@ -2725,19 +3297,46 @@ export const TownCircle: React.FC<Props> = ({
                         maxCopies: number;
                         isCustom?: boolean;
                         isCustomNew?: boolean;
-                      }> = [
-                        ...quickReminderPool,
-                        {
-                          key: '__custom_new__',
-                          label: 'Custom...',
-                          color: '#5e554d',
-                          iconKey: 'feather',
-                          maxCopies: 0,
-                          isCustomNew: true,
-                        },
-                      ];
-                      // Full-circle radial layout (1, 2, or 3 staggered concentric rings depending on count)
-                      // so all script/in-play reminders stay visible with generous spacing and role labels.
+                        isAlignment?: boolean;
+                        isGrimPeek?: boolean;
+                      }> = activeCat
+                        ? [...scopedEntries]
+                        : [
+                            ...scopedEntries,
+                            ...(canQuickSetAlignment
+                              ? [
+                                  {
+                                    key: '__alignment__',
+                                    label: alignmentNodeLabel,
+                                    color: alignmentNodeColor,
+                                    iconKey: 'scale',
+                                    maxCopies: 0,
+                                    isAlignment: true,
+                                  },
+                                ]
+                              : []),
+                            ...(canQuickGrimPeek
+                              ? [
+                                  {
+                                    key: '__grim_peek__',
+                                    label: 'Grim Peek',
+                                    color: '#b88428',
+                                    iconKey: 'eye',
+                                    maxCopies: 0,
+                                    isGrimPeek: true,
+                                  },
+                                ]
+                              : []),
+                            {
+                              key: '__custom_new__',
+                              label: 'Custom...',
+                              color: '#5e554d',
+                              iconKey: 'feather',
+                              maxCopies: 0,
+                              isCustomNew: true,
+                            },
+                          ];
+                      // 1 ring for <=12 tokens, or 2 staggered concentric rings for large categories (e.g. Citizens on heavy scripts).
                       const totalFan = fanItems.length;
                       const ringCounts: number[] =
                         totalFan <= 12
@@ -2748,14 +3347,18 @@ export const TownCircle: React.FC<Props> = ({
                       const ringRadii: number[] = [];
                       ringCounts.forEach((rc, rIdx) => {
                         const prevR = rIdx > 0 ? ringRadii[rIdx - 1] : 0;
-                        const minR = rIdx === 0 ? (ringCounts.length === 1 ? 76 : 80) : prevR + 66;
+                        const minR = rIdx === 0 ? (ringCounts.length === 1 ? 82 : 84) : prevR + 68;
                         ringRadii.push(Math.max(minR, Math.ceil((rc * 64) / (2 * Math.PI))));
                       });
-                      const outerRadius = ringRadii[ringRadii.length - 1] || 76;
+                      const outerRadius = ringRadii[ringRadii.length - 1] || 82;
                       fanOrbitRadiusRef.current = outerRadius;
-                      const baseAngle = angle + Math.PI; // start pointing inward toward center
                       return (
-                        <div data-testid="reminder-fan" className="wt-fan-pop" style={{ position: 'absolute', left: '50%', top: '50%', pointerEvents: 'none', zIndex: 42 }}>
+                        <div
+                          data-testid="reminder-fan"
+                          data-fan-level={activeCat ? `category:${activeCat}` : 'direct'}
+                          className="wt-fan-pop"
+                          style={{ position: 'absolute', left: '50%', top: '50%', pointerEvents: 'none', zIndex: 42 }}
+                        >
                           {fanItems.map((entry, fIdx) => {
                             let ringIdx = 0;
                             let idxInRing = fIdx;
@@ -2770,27 +3373,49 @@ export const TownCircle: React.FC<Props> = ({
                             const fx = ghostDx + Math.cos(a) * ringRadius;
                             const fy = ghostDy + Math.sin(a) * ringRadius;
                             const isCustomNew = 'isCustomNew' in entry && entry.isCustomNew;
-                            const holders = !isCustomNew && entry.roleId && entry.maxCopies > 0
-                              ? findReminderHolders(entry.roleId, entry.label)
-                              : [];
-                            const otherHolder = holders.find((h) => h.seatId !== p.id);
-                            const alreadyHere = holders.some((h) => h.seatId === p.id);
-                            const shouldMoveByDefault = Boolean(
-                              !isCustomNew && entry.maxCopies > 0 && holders.length >= entry.maxCopies && otherHolder
-                            );
+                            const isAlignmentNode = 'isAlignment' in entry && entry.isAlignment;
+                            const isGrimPeekNode = 'isGrimPeek' in entry && entry.isGrimPeek;
                             const rolePrefix = entry.roleName ? `${entry.roleName} - ` : '';
+                            const remainingCopies =
+                              !isCustomNew && !isAlignmentNode && !isGrimPeekNode && entry.roleId && entry.maxCopies > 1
+                                ? Math.max(0, entry.maxCopies - findReminderHolders(entry.roleId, entry.label).length)
+                                : 0;
 
                             const linkedRole = entry.roleId ? roleMap.get(entry.roleId) : undefined;
+                            const fanBtnBg =
+                              isAlignmentNode && !hasRoleForAlignment && !currentQuickAlignment
+                                ? 'linear-gradient(135deg, rgba(36, 98, 156, 0.92) 0%, rgba(24, 17, 14, 0.96) 50%, rgba(176, 28, 36, 0.92) 100%)'
+                                : `radial-gradient(circle at 35% 30%, ${entry.color}e6, #18110e)`;
                             const fanButton = (
                                 <button
                                   type="button"
-                                  data-testid={isCustomNew ? 'reminder-fan-custom' : 'reminder-fan-item'}
-                                  data-reminder-label={entry.label}
-                                  title={isCustomNew ? 'Create a custom reminder token' : undefined}
+                                  data-testid={
+                                    isCustomNew
+                                      ? 'reminder-fan-custom'
+                                      : isAlignmentNode
+                                        ? 'reminder-fan-alignment'
+                                        : isGrimPeekNode
+                                          ? 'reminder-fan-grim-peek'
+                                          : 'reminder-fan-item'
+                                  }
+                                  data-reminder-label={isAlignmentNode || isGrimPeekNode ? undefined : entry.label}
+                                  data-alignment-mode={isAlignmentNode ? (hasRoleForAlignment ? 'flip' : 'pick') : undefined}
+                                  data-alignment-action={isAlignmentNode && hasRoleForAlignment ? nextFlipAlignment : undefined}
+                                  data-current-alignment={isAlignmentNode ? currentQuickAlignment || 'none' : undefined}
+                                  title={
+                                    isCustomNew
+                                      ? 'Create a custom reminder token'
+                                      : isAlignmentNode
+                                        ? alignmentNodeTitle
+                                        : isGrimPeekNode
+                                          ? `Send a private Grimoire Peek snapshot to ${p.name}`
+                                          : undefined
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (isCustomNew) {
                                       setOpenReminderFanSeatId(null);
+                                      setReminderFanCategory(null);
                                       setReminderModalState({
                                         mode: 'create',
                                         seatId: p.id,
@@ -2800,8 +3425,21 @@ export const TownCircle: React.FC<Props> = ({
                                       });
                                       return;
                                     }
-                                    if (shouldMoveByDefault && otherHolder && !e.shiftKey) {
-                                      onQuickRemoveReminder?.(otherHolder.seatId, otherHolder.remId);
+                                    if (isAlignmentNode) {
+                                      if (hasRoleForAlignment) {
+                                        onQuickSetAlignment?.(p.id, nextFlipPayload);
+                                        setOpenReminderFanSeatId(null);
+                                        setReminderFanCategory(null);
+                                        return;
+                                      }
+                                      setReminderFanCategory('__alignment__');
+                                      return;
+                                    }
+                                    if (isGrimPeekNode) {
+                                      onQuickGrimoirePeek?.(p.id);
+                                      setOpenReminderFanSeatId(null);
+                                      setReminderFanCategory(null);
+                                      return;
                                     }
                                     onQuickAddReminder?.(p.id, {
                                       label: entry.label,
@@ -2811,14 +3449,15 @@ export const TownCircle: React.FC<Props> = ({
                                       isCustom: entry.isCustom,
                                     });
                                     setOpenReminderFanSeatId(null);
+                                    setReminderFanCategory(null);
                                   }}
                                   style={{
                                     position: 'relative',
                                     width: 56,
                                     height: 56,
                                     borderRadius: '999px',
-                                    border: `2px solid ${alreadyHere && !otherHolder ? 'rgba(212,195,160,0.4)' : entry.color}`,
-                                    background: `radial-gradient(circle at 35% 30%, ${entry.color}e6, #18110e)`,
+                                    border: `2px solid ${entry.color}`,
+                                    background: fanBtnBg,
                                     color: '#fff6e6',
                                     display: 'flex',
                                     flexDirection: 'column',
@@ -2828,29 +3467,87 @@ export const TownCircle: React.FC<Props> = ({
                                     padding: '2px',
                                     cursor: 'pointer',
                                     boxShadow: '0 4px 14px rgba(0, 0, 0, 0.85)',
-                                    opacity: alreadyHere && !otherHolder ? 0.6 : 1,
                                   }}
                                 >
-                                  <ReminderArtwork
-                                    iconKey={entry.iconKey}
-                                    label={entry.label}
-                                    size={22}
-                                    tintColor="#fff6e6"
-                                  />
+                                  {isAlignmentNode ? (
+                                    <Scale size={19} strokeWidth={2.1} />
+                                  ) : isGrimPeekNode ? (
+                                    <Eye size={19} strokeWidth={2.1} />
+                                  ) : (
+                                    <ReminderArtwork
+                                      iconKey={entry.iconKey}
+                                      label={entry.label}
+                                      size={22}
+                                      tintColor="#fff6e6"
+                                    />
+                                  )}
                                   <span
                                     style={{
-                                      fontSize: '7.5px',
+                                      fontSize: entry.label.length > 12 ? '6.8px' : '7.5px',
                                       fontWeight: 700,
                                       lineHeight: 1.05,
-                                      maxWidth: '48px',
+                                      maxWidth: '46px',
+                                      textAlign: 'center',
+                                      display: '-webkit-box',
+                                      WebkitLineClamp: 2,
+                                      WebkitBoxOrient: 'vertical',
                                       overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
+                                      overflowWrap: 'anywhere',
+                                      wordBreak: 'break-word',
                                       textShadow: '0 1px 2px rgba(0, 0, 0, 0.85)',
                                     }}
                                   >
                                     {entry.label}
                                   </span>
+                                  {isAlignmentNode && !hasRoleForAlignment && currentQuickAlignment && (
+                                    <span
+                                      style={{
+                                        position: 'absolute',
+                                        top: -4,
+                                        right: -4,
+                                        minWidth: 18,
+                                        height: 18,
+                                        padding: '0 4px',
+                                        borderRadius: '999px',
+                                        background: '#18110e',
+                                        border: `1.5px solid ${entry.color}`,
+                                        color: '#f5dfa4',
+                                        fontSize: '8px',
+                                        fontWeight: 800,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        boxShadow: '0 2px 5px rgba(0, 0, 0, 0.85)',
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      {currentQuickAlignment === 'good' ? 'Good' : 'Evil'}
+                                    </span>
+                                  )}
+                                  {remainingCopies > 1 && (
+                                    <span
+                                      data-testid="reminder-fan-copies-badge"
+                                      style={{
+                                        position: 'absolute',
+                                        top: -4,
+                                        right: -4,
+                                        minWidth: 18,
+                                        height: 18,
+                                        padding: '0 4px',
+                                        borderRadius: '999px',
+                                        background: '#18110e',
+                                        border: `1.5px solid ${entry.color}`,
+                                        color: '#f5dfa4',
+                                        fontSize: '9px',
+                                        fontWeight: 800,
+                                        display: 'grid',
+                                        placeItems: 'center',
+                                        boxShadow: '0 2px 5px rgba(0, 0, 0, 0.85)',
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      ×{remainingCopies}
+                                    </span>
+                                  )}
                                   {entry.roleName && (
                                     <span
                                       data-testid="reminder-fan-role-badge"
@@ -2879,27 +3576,6 @@ export const TownCircle: React.FC<Props> = ({
                                       {entry.roleName}
                                     </span>
                                   )}
-                                  {shouldMoveByDefault && otherHolder && (
-                                    <span
-                                      data-testid="reminder-fan-move-badge"
-                                      style={{
-                                        position: 'absolute',
-                                        bottom: entry.roleName ? -22 : -10,
-                                        left: '50%',
-                                        transform: 'translateX(-50%)',
-                                        padding: '0 4px',
-                                        borderRadius: '999px',
-                                        background: '#16100c',
-                                        border: '1px solid rgba(243, 216, 156, 0.78)',
-                                        color: '#f5dfa4',
-                                        fontSize: '7px',
-                                        fontWeight: 700,
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
-                                      ⇄ {otherHolder.seatName}
-                                    </span>
-                                  )}
                                 </button>
                             );
 
@@ -2916,7 +3592,7 @@ export const TownCircle: React.FC<Props> = ({
                                   display: 'inline-flex',
                                 }}
                               >
-                                {isCustomNew ? (
+                                {isCustomNew || isAlignmentNode || isGrimPeekNode ? (
                                   fanButton
                                 ) : (
                                   <ReminderTooltip
@@ -2930,8 +3606,8 @@ export const TownCircle: React.FC<Props> = ({
                                     isPrivateNote={!canSeeGrim}
                                     delayMs={120}
                                     hint={
-                                      shouldMoveByDefault && otherHolder
-                                        ? `Click to move from ${otherHolder.seatName} · Shift+Click to add another copy`
+                                      remainingCopies > 1
+                                        ? `Click to add ${rolePrefix}"${entry.label}" to ${p.name} (${remainingCopies} left)`
                                         : `Click to add ${rolePrefix}"${entry.label}" to ${p.name}`
                                     }
                                   >
@@ -2990,6 +3666,7 @@ export const TownCircle: React.FC<Props> = ({
               const inVoice = connectedVoiceIds?.has(p.id) ?? false;
               const awayVoiceRoom = (!p.isEmpty && state.voicePresence?.[p.id]) || '';
               const isAwayInVoice = Boolean(awayVoiceRoom && awayVoiceRoom !== 'town-square');
+              const isDisconnected = !p.isEmpty && !p.connected;
               const inSameAwayRoom = Boolean(activeVoiceRoom && awayVoiceRoom && activeVoiceRoom === awayVoiceRoom);
               const isPrivateAwayRoom = awayVoiceRoom.startsWith('private-');
               const canPrivilegeJoin = Boolean(isStoryteller || canSeeGrim);
@@ -3038,15 +3715,20 @@ export const TownCircle: React.FC<Props> = ({
               const showWhisperBubble = Boolean(
                 !p.isEmpty && whisperNeighborIds?.has(p.id) && onWhisperNeighbor
               );
+              const inActiveBreakoutRoom = Boolean(activeVoiceRoom && activeVoiceRoom !== 'town-square');
               const canQuickPrivateChat = Boolean(
                 !p.isEmpty &&
                   !isYou &&
                   !isSpectator &&
-                  !isAwayInVoice &&
+                  !inSameAwayRoom &&
+                  (!isAwayInVoice || inActiveBreakoutRoom) &&
                   !dragState &&
                   onInviteToPrivateChat &&
                   (isStoryteller || (state.phase !== 'night' && !state.whisperCurfewActive))
               );
+              const quickPrivateChatLabel = inActiveBreakoutRoom
+                ? `Invite ${p.name} to ${formatAwayVoiceLabel(activeVoiceRoom!)}`
+                : `Request private chat with ${p.name}`;
               const canQuickFollow = Boolean(
                 !p.isEmpty && !isYou && !dragState && onToggleFollow && (isStoryteller || (isSpectator && canSeeGrim))
               );
@@ -3212,20 +3894,26 @@ export const TownCircle: React.FC<Props> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        cursor: isDraggingSeat ? 'grabbing' : canDragSeats ? 'grab' : undefined,
+                        cursor: isDraggingSeat
+                          ? 'grabbing'
+                          : canDragSeats
+                            ? 'grab'
+                            : isNonClickableWanderer
+                              ? 'default'
+                              : undefined,
                         touchAction: canDragSeats ? 'none' : undefined,
                         userSelect: canDragSeats ? 'none' : undefined,
                         transform: isDropTarget ? 'scale(1.06)' : undefined,
-                        background: usePodOutline && nameplateTheme && !isDropTarget
+                        background: usePodOutline && nameplateTheme && !isDropTarget && !isDisconnected
                           ? `radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom)) padding-box, ${nameplateTheme.gradient} border-box`
                           : p.isEmpty
                             ? 'rgba(20, 16, 14, 0.72)'
                             : 'radial-gradient(circle at 35% 30%, var(--pod-avatar-top), var(--pod-avatar-bottom))',
                         border: isDropTarget
                           ? '2.5px solid #f0cb75'
-                          : usePodOutline
+                          : usePodOutline && !isDisconnected
                             ? '3px solid transparent'
-                            : `2.5px ${p.isEmpty || isAwayInVoice ? 'dashed' : 'solid'} ${handUp
+                            : `2.5px ${p.isEmpty || isAwayInVoice || isDisconnected ? 'dashed' : 'solid'} ${handUp
                               ? (customWax ? customWax.ring : '#e03e36')
                               : isNominee
                                 ? '#f2b94b'
@@ -3233,15 +3921,17 @@ export const TownCircle: React.FC<Props> = ({
                                   ? '#4fd1c5'
                                   : isSpeaking
                                     ? speakingPalette.bright
-                                    : isAwayInVoice
-                                      ? 'rgba(196, 152, 82, 0.72)'
-                                      : selected
-                                        ? 'var(--accent-brass)'
-                                        : isYou
-                                          ? 'var(--border-brass)'
-                                          : p.isEmpty
-                                            ? 'var(--border-subtle)'
-                                            : 'var(--pod-avatar-border)'
+                                    : isDisconnected
+                                      ? '#8a7f7a'
+                                      : isAwayInVoice
+                                        ? 'rgba(196, 152, 82, 0.72)'
+                                        : selected
+                                          ? 'var(--accent-brass)'
+                                          : isYou
+                                            ? 'var(--border-brass)'
+                                            : p.isEmpty
+                                              ? 'var(--border-subtle)'
+                                              : 'var(--pod-avatar-border)'
                             }`,
                         boxShadow: isDropTarget
                           ? '0 0 20px rgba(240, 203, 117, 0.85), 0 6px 16px rgba(0, 0, 0, 0.75)'
@@ -3253,7 +3943,7 @@ export const TownCircle: React.FC<Props> = ({
                                 ? '0 0 18px rgba(79, 209, 197, 0.82), 0 0 0 2px rgba(79, 209, 197, 0.75), 0 6px 14px rgba(0, 0, 0, 0.7)'
                                 : isSpeaking
                                   ? `0 0 18px rgba(${speakingPalette.rgb}, 0.65), 0 6px 14px rgba(0, 0, 0, 0.68)`
-                                  : usePodOutline && nameplateTheme
+                                  : usePodOutline && nameplateTheme && !isDisconnected
                                     ? `0 0 14px ${nameplateTheme.glow}, 0 6px 14px rgba(0, 0, 0, 0.68)`
                                     : '0 6px 16px rgba(0, 0, 0, 0.68)',
                         opacity: isDraggingSeat ? 0.45 : p.isDead ? 0.68 : p.isEmpty ? 0.82 : 1,
@@ -3296,7 +3986,11 @@ export const TownCircle: React.FC<Props> = ({
                         display: 'grid',
                         placeItems: 'center',
                         paddingBottom: (!hiddenPortraitIds.has(p.id) && (videoTrack || p.avatarUrl)) ? 0 : '22%',
-                        filter: p.isDead ? 'grayscale(0.95) brightness(0.64) contrast(1.08)' : undefined,
+                        filter: isDisconnected
+                          ? 'grayscale(1) brightness(0.55)'
+                          : p.isDead
+                            ? 'grayscale(0.95) brightness(0.64) contrast(1.08)'
+                            : undefined,
                       }}
                     >
                       {p.isEmpty ? (
@@ -3445,14 +4139,6 @@ export const TownCircle: React.FC<Props> = ({
                                 (you)
                               </span>
                             )}
-                            {!p.isEmpty && !p.connected && (
-                              <span
-                                style={{ color: '#e08d87', fontSize: '0.58rem', fontStyle: 'italic', flexShrink: 0 }}
-                                title="Player disconnected"
-                              >
-                                (off)
-                              </span>
-                            )}
                           </div>
                           {p.pronouns && (
                             <div
@@ -3563,30 +4249,59 @@ export const TownCircle: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {inVoice && (
-                      <span
-                        title="In voice room"
-                        style={{
-                          position: 'absolute',
-                          top: '10%',
-                          right: '8%',
-                          width: 10,
-                          height: 10,
-                          borderRadius: '999px',
-                          background: isSpeaking ? speakingPalette.hex : '#a5c79b',
-                          border: '1.5px solid #18120e',
-                          zIndex: 4,
-                        }}
-                      />
-                    )}
                     <ConnectionQualityBadge
                       quality={connectionQualities?.[p.id]}
+                      inVoice={inVoice}
                       size="sm"
-                      style={{ position: 'absolute', top: 0, right: 0, zIndex: 4 }}
+                      style={{ position: 'absolute', top: '50%', right: -9, transform: 'translateY(-50%)', zIndex: 4 }}
                     />
 
+                    {/* Disconnected diagonal stripe hatch + crisp red Offline pill */}
+                    {isDisconnected && (
+                      <>
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            borderRadius: '999px',
+                            backgroundImage:
+                              'repeating-linear-gradient(-45deg, rgba(12, 10, 10, 0.42), rgba(12, 10, 10, 0.42) 5px, transparent 5px, transparent 10px)',
+                            pointerEvents: 'none',
+                            zIndex: 4,
+                          }}
+                        />
+                        <span
+                          data-testid="pod-offline-badge"
+                          title={`${p.name} is offline (disconnected)`}
+                          style={{
+                            position: 'absolute',
+                            top: '50%',
+                            left: '50%',
+                            transform: 'translate(-50%, -50%)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '0.16rem 0.48rem',
+                            borderRadius: '999px',
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.03em',
+                            background: 'rgba(28, 14, 14, 0.94)',
+                            border: '1.5px solid #c96862',
+                            color: '#f7b9b5',
+                            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.85)',
+                            zIndex: 6,
+                            pointerEvents: 'none',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Offline
+                        </span>
+                      </>
+                    )}
+
                     {/* BRB status badge anchored on pod (similar to Out / away in private room) */}
-                    {!p.isEmpty && p.isBrb && (
+                    {!p.isEmpty && p.isBrb && !isDisconnected && (
                       <span
                         data-testid="pod-brb-badge"
                         title={`${p.name} is away (Be Right Back)`}
@@ -3728,14 +4443,14 @@ export const TownCircle: React.FC<Props> = ({
                     </button>
                   )}
 
-                  {/* Option C: Hover corner speaker icon on player pod for 1-click Private Chat invite */}
+                  {/* Option C: Hover corner speaker icon on player pod for 1-click Private Chat / Current Room invite */}
                   {canQuickPrivateChat && !showEnterPrivateChatBubble && (
                     <button
                       type="button"
                       className="wt-pod-hover-action"
                       data-testid="pod-private-chat-btn"
-                      aria-label={`Request private chat with ${p.name}`}
-                      title={`Request private chat with ${p.name}`}
+                      aria-label={quickPrivateChatLabel}
+                      title={quickPrivateChatLabel}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -3781,7 +4496,7 @@ export const TownCircle: React.FC<Props> = ({
                       style={{
                         position: 'absolute',
                         bottom: 2,
-                        ...(canQuickPrivateChat ? { left: 2 } : { right: 2 }),
+                        left: 2,
                         width: 24,
                         height: 24,
                         borderRadius: '999px',

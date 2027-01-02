@@ -33,24 +33,36 @@ export const TableTimerBanner: React.FC<TimerBannerProps> = ({
   onClear,
   onExpired,
 }) => {
-  const [now, setNow] = useState<number>(() => Date.now());
+  const syncRef = useRef<{ remainingMs: number; syncedAt: number }>({
+    remainingMs: Math.max(0, timer.remainingMs),
+    syncedAt: typeof performance !== 'undefined' ? performance.now() : 0,
+  });
+  const [remainingMs, setRemainingMs] = useState<number>(() => Math.max(0, timer.remainingMs));
   const expiredIdRef = useRef<string>('');
 
-  const remainingMs = timer.paused
-    ? Math.max(0, timer.remainingMs)
-    : Math.max(0, timer.remainingMs - Math.max(0, now - (timer.startedAt || now)));
   const isExpired = remainingMs <= 0;
   const isUrgent = !isExpired && remainingMs <= 30_000 && timer.kind !== 'recess';
 
   useEffect(() => {
+    const baseRemaining = Math.max(0, timer.remainingMs);
+    const syncedAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    syncRef.current = { remainingMs: baseRemaining, syncedAt };
+    setRemainingMs(baseRemaining);
     if (timer.paused) return;
-    setNow(Date.now());
-    const interval = window.setInterval(() => setNow(Date.now()), 250);
+    const interval = window.setInterval(() => {
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : syncedAt;
+      const elapsed = Math.max(0, nowPerf - syncRef.current.syncedAt);
+      setRemainingMs(Math.max(0, syncRef.current.remainingMs - elapsed));
+    }, 250);
     return () => window.clearInterval(interval);
   }, [timer.id, timer.paused, timer.startedAt, timer.remainingMs]);
 
   useEffect(() => {
-    if (!isExpired || timer.paused) return;
+    if (!isExpired) {
+      if (expiredIdRef.current === timer.id) expiredIdRef.current = '';
+      return;
+    }
+    if (timer.paused) return;
     if (expiredIdRef.current === timer.id) return;
     expiredIdRef.current = timer.id;
     onExpired?.(timer);

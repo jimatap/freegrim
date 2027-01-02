@@ -204,8 +204,15 @@ export const CustomBagModal: React.FC<Props> = ({
     [bagRoleIds, roleMap]
   );
 
+  const wandererCountInBag = useMemo(
+    () => bagRoleIds.filter((id) => roleMap.get(id)?.team === 'wanderer').length,
+    [bagRoleIds, roleMap]
+  );
+
+  const basePlayerCount = Math.max(0, sortedPlayers.length - wandererCountInBag);
+
   const targetDist = useMemo(() => {
-    const base = getStandardDistribution(sortedPlayers.length, distributions);
+    const base = getStandardDistribution(basePlayerCount, distributions);
     const strangerDelta = setupRolesInBag.reduce((sum, r) => sum + getRoleStrangerDelta(r), 0);
     if (strangerDelta !== 0) {
       const maxGood = base.citizen + base.stranger;
@@ -217,7 +224,7 @@ export const CustomBagModal: React.FC<Props> = ({
       };
     }
     return base;
-  }, [sortedPlayers.length, setupRolesInBag]);
+  }, [basePlayerCount, distributions, setupRolesInBag]);
 
   const bagCounts = useMemo(() => {
     const counts: Record<BagTeam, number> = { citizen: 0, stranger: 0, accomplice: 0, fiend: 0 };
@@ -274,8 +281,10 @@ export const CustomBagModal: React.FC<Props> = ({
   };
 
   const generateRandomBag = () => {
-    const base = getStandardDistribution(sortedPlayers.length, distributions);
-    const next: string[] = [];
+    const keptWanderers = bagRoleIds.filter((id) => roleMap.get(id)?.team === 'wanderer');
+    const coreCount = Math.max(0, sortedPlayers.length - keptWanderers.length);
+    const base = getStandardDistribution(coreCount, distributions);
+    const next: string[] = [...keptWanderers];
     const pickTeam = (team: BagTeam, count: number) => {
       const pool = shuffleArray(
         playableRoles.filter((r) => r.team === team && !next.includes(r.id))
@@ -456,7 +465,10 @@ export const CustomBagModal: React.FC<Props> = ({
                 letterSpacing: '0.08em',
               }}
             >
-              {scriptName} · {playerCount} Seated {playerCount === 1 ? 'Player' : 'Players'}
+              {scriptName} ·{' '}
+              {wandererCountInBag > 0
+                ? `${basePlayerCount} Base ${basePlayerCount === 1 ? 'Player' : 'Players'} (+${wandererCountInBag}W)`
+                : `${playerCount} Seated ${playerCount === 1 ? 'Player' : 'Players'}`}
             </div>
             <h2 className="display-title" style={{ margin: '0.15rem 0 0', fontSize: '1.25rem', color: '#f2e6cf' }}>
               Custom Bag Builder

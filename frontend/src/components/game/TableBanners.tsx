@@ -1,13 +1,23 @@
 import React, { useCallback, useState } from 'react';
-import { ArrowRightLeft, BellRing, Check, Eye } from 'lucide-react';
+import { ArrowRightLeft, BellRing, Check, Eye, Send } from 'lucide-react';
 import type { VoiceRoomId } from '../../hooks/useMediaRoom';
-import type { SeatMoveRequest, Spectator, VoiceInvite, VoiceJoinRequest } from '../../types/game';
+import type { PlayerNotice, SeatMoveRequest, Spectator, VoiceInvite, VoiceJoinRequest } from '../../types/game';
 
 export interface PromptResponseToast {
   id: string;
   playerName: string;
   promptLabel: string;
   answer: string;
+  fading?: boolean;
+}
+
+export interface CoStSentNoticeToast {
+  id: string;
+  senderName: string;
+  targetName: string;
+  title: string;
+  summary: string;
+  notice: PlayerNotice;
   fading?: boolean;
 }
 
@@ -18,6 +28,9 @@ interface TableBannersProps {
   pendingGrimRequests: Spectator[];
   promptResponseToasts: PromptResponseToast[];
   onDismissPromptResponseToast: (id: string) => void;
+  coStSentToasts?: CoStSentNoticeToast[];
+  onDismissCoStSentToast?: (id: string) => void;
+  onViewCoStSentNotice?: (notice: PlayerNotice) => void;
   townRecallBanner: boolean;
   onDismissTownRecall: () => void;
   canReturnToTown: boolean;
@@ -36,6 +49,9 @@ export const TableBanners: React.FC<TableBannersProps> = ({
   pendingGrimRequests,
   promptResponseToasts,
   onDismissPromptResponseToast,
+  coStSentToasts = [],
+  onDismissCoStSentToast,
+  onViewCoStSentNotice,
   townRecallBanner,
   onDismissTownRecall,
   canReturnToTown,
@@ -241,6 +257,116 @@ export const TableBanners: React.FC<TableBannersProps> = ({
             >
               Dismiss
             </button>
+            <div className="wt-st-response-toast-bar" aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+    )}
+
+    {/* Co-Storyteller Sent Night Info / Card Sync Notifications */}
+    {isStoryteller && coStSentToasts.length > 0 && (
+      <div
+        style={{
+          position: 'fixed',
+          top: promptResponseToasts.length > 0 ? '156px' : '76px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 119,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.45rem',
+          width: 'min(480px, calc(100vw - 2rem))',
+          pointerEvents: 'none',
+        }}
+      >
+        {coStSentToasts.map((toast) => (
+          <div
+            key={toast.id}
+            role="status"
+            aria-live="polite"
+            data-testid="co-st-sent-toast"
+            className={`card wt-st-response-toast${toast.fading ? ' is-fading' : ''}`}
+            style={{
+              pointerEvents: 'auto',
+              padding: '0.7rem 0.9rem 0.8rem',
+              border: '1.5px solid var(--border-brass)',
+              background: 'linear-gradient(180deg, var(--card-bg-top), var(--card-bg-bottom))',
+              boxShadow:
+                '0 12px 32px rgba(0, 0, 0, 0.78), 0 0 22px rgba(196, 152, 82, 0.24)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+              <span
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: '999px',
+                  background: 'rgba(196, 152, 82, 0.16)',
+                  border: '1px solid var(--border-brass)',
+                  color: '#f3d89c',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Send size={15} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    color: '#f2e6cf',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  <span style={{ color: '#f3d89c' }}>{toast.senderName}</span> sent{' '}
+                  {toast.title} to <span style={{ color: '#e6cfa3' }}>{toast.targetName}</span>
+                </div>
+                {toast.summary && (
+                  <div
+                    style={{
+                      fontSize: '0.72rem',
+                      color: 'var(--text-secondary)',
+                      marginTop: '0.12rem',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={toast.summary}
+                  >
+                    {toast.summary}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+              {onViewCoStSentNotice && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    onViewCoStSentNotice(toast.notice);
+                    onDismissCoStSentToast?.(toast.id);
+                  }}
+                >
+                  View
+                </button>
+              )}
+              {onDismissCoStSentToast && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onDismissCoStSentToast(toast.id)}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
             <div className="wt-st-response-toast-bar" aria-hidden="true" />
           </div>
         ))}

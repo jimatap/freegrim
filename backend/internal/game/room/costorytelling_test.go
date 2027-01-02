@@ -287,3 +287,146 @@ func TestSharedNightOrderStepsAndNoticeMetadata(t *testing.T) {
 		t.Fatalf("expected Alice's response visible to co-ST, got %+v", st2After.Notices[0].Response)
 	}
 }
+
+func TestCustomNightStepsSyncPrivacyAndDawnPruning(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "CNIGHT",
+		HostUserID: "st1",
+		HostName:   "Primary",
+		CoHosts:    []*CoStoryteller{{ID: "st2", Name: "CoST"}},
+		Phase:      "night",
+		DayNumber:  2,
+		Players: []*Player{
+			{ID: "p1", Name: "Elena", Seat: 0, RoleID: "soldier"},
+		},
+	}, nil)
+	st1 := &Client{ID: "st1", Name: "Primary", IsStoryteller: true, Send: make(chan []byte, 16)}
+	p1 := &Client{ID: "p1", Name: "Elena", Send: make(chan []byte, 16)}
+
+	// Non-ST cannot add custom night steps.
+	sendAction(r, p1, ActionMessage{
+		Type: "upsert_custom_night_step",
+		CustomNightStep: &CustomNightStep{
+			Title:    "Sneaky",
+			Schedule: "tonight",
+		},
+	})
+	if len(r.State.CustomNightSteps) != 0 {
+		t.Fatalf("expected player upsert_custom_night_step to be ignored")
+	}
+
+	// ST adds a one-shot tonight step and a recurring other-night step.
+	sendAction(r, st1, ActionMessage{
+		Type: "upsert_custom_night_step",
+		CustomNightStep: &CustomNightStep{
+			ID:             "c1",
+			Title:          "Role Change",
+			SourceRoleID:   "soldier",
+			TargetPlayerID: "p1",
+			Schedule:       "tonight",
+			Order:          3.5,
+			ActionKind:     "show_info",
+			Message:        "You are now the Imp.",
+			AttachRoleIDs:  []string{"imp"},
+		},
+	})
+	sendAction(r, st1, ActionMessage{
+		Type: "upsert_custom_night_step",
+		CustomNightStep: &CustomNightStep{
+			ID:             "c2",
+			Title:          "Relic Vision",
+			TargetPlayerID: "p1",
+			Schedule:       "other",
+			Order:          6.5,
+			ActionKind:     "pick_players",
+			ActionCount:    1,
+			Message:        "Choose a player.",
+		},
+	})
+
+	// Co-ST sees both; regular player sees neither.
+	if got := len(r.State.ViewFor("st2", true).CustomNightSteps); got != 2 {
+		t.Fatalf("expected co-ST to see 2 custom night steps, got %d", got)
+	}
+	if got := len(r.State.ViewFor("p1", false).CustomNightSteps); got != 0 {
+		t.Fatalf("expected custom night steps hidden from player, got %d", got)
+	}
+
+	// Reorder c2.
+	newOrder := 2.5
+	sendAction(r, st1, ActionMessage{
+		Type:      "reorder_custom_night_step",
+		StepID:    "c2",
+		StepOrder: &newOrder,
+	})
+	if r.State.CustomNightSteps[1].Order != 2.5 {
+		t.Fatalf("expected c2 order updated to 2.5, got %v", r.State.CustomNightSteps[1].Order)
+	}
+
+	// Dawn prunes "tonight" step c1 while keeping recurring "other" step c2.
+	sendAction(r, st1, ActionMessage{Type: "set_phase", Phase: "day"})
+	if len(r.State.CustomNightSteps) != 1 || r.State.CustomNightSteps[0].ID != "c2" {
+		t.Fatalf("expected Dawn to prune tonight step and keep recurring step, got %+v", r.State.CustomNightSteps)
+	}
+
+	// Remove remaining custom step.
+	sendAction(r, st1, ActionMessage{Type: "remove_custom_night_step", StepID: "c2"})
+	if len(r.State.CustomNightSteps) != 0 {
+		t.Fatalf("expected remove_custom_night_step to clear c2, got %+v", r.State.CustomNightSteps)
+	}
+}
+
+func TestStorytellerHandBRBAndCoSTWhispers(t *testing.T) {
+	r := NewRoom(&State{
+		Code:       "STACT",
+		HostUserID: "st1",
+		HostName:   "Primary",
+		CoHosts:    []*CoStoryteller{{ID: "st2", Name: "CoST", Connected: true}},
+		Players: []*Player{
+			{ID: "p1", Name: "Alice", Seat: 0, Connected: true},
+		},
+	}, nil)
+	st1 := &Client{ID: "st1", Name: "Primary", IsStoryteller: true, Send: make(chan []byte, 16)}
+	st2 := &Client{ID: "st2", Name: "CoST", IsStoryteller: true, Send: make(chan []byte, 16)}
+
+	// Storytellers can toggle their own hand without affecting player hands.
+	sendAction(r, st1, ActionMessage{Type: "toggle_hand"})
+	if !r.State.HostHandRaised || r.State.Players[0].HandRaised {
+		t.Fatalf("expected host hand raised and player hand unchanged, host=%v player=%v", r.State.HostHandRaised, r.State.Players[0].HandRaised)
+	}
+	sendAction(r, st2, ActionMessage{Type: "toggle_hand"})
+	if !r.State.CoHosts[0].HandRaised {
+		t.Fatalf("expected co-ST hand raised")
+	}
+	// Targeting a player with toggle_hand is still ignored.
+	sendAction(r, st1, ActionMessage{Type: "toggle_hand", TargetID: "p1"})
+	if r.State.Players[0].HandRaised {
+		t.Fatalf("expected ST toggle_hand on player to be ignored")
+	}
+
+	// Storytellers can toggle their own BRB status.
+	sendAction(r, st1, ActionMessage{Type: "toggle_brb"})
+	if !r.State.HostIsBRB {
+		t.Fatalf("expected host BRB=true")
+	}
+	sendAction(r, st2, ActionMessage{Type: "toggle_brb"})
+	if !r.State.CoHosts[0].IsBRB {
+		t.Fatalf("expected co-ST BRB=true")
+	}
+
+	// Storytellers can whisper each other privately (hidden from players).
+	sendAction(r, st1, ActionMessage{
+		Type:      "send_whisper",
+		TargetIDs: []string{"st2"},
+		Body:      "Let's wake the Fiend next.",
+	})
+	if got := len(r.State.ViewFor("st1", true).Whispers); got != 1 {
+		t.Fatalf("expected st1 to see 1 ST whisper, got %d", got)
+	}
+	if got := len(r.State.ViewFor("st2", true).Whispers); got != 1 {
+		t.Fatalf("expected st2 to see 1 ST whisper, got %d", got)
+	}
+	if got := len(r.State.ViewFor("p1", false).Whispers); got != 0 {
+		t.Fatalf("expected ST-to-ST whisper hidden from player, got %d", got)
+	}
+}
