@@ -17,7 +17,6 @@ import {
   Save,
   Search,
   Send,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -763,19 +762,26 @@ function formatForgeModelLabel(slug: string): string {
     setSelectedIdx(target);
   };
 
-  const addReminderWithStyle = (labelRaw: string, style?: { iconKey?: string; color?: string }) => {
+  const addReminderWithStyle = (
+    labelRaw: string,
+    style?: { iconKey?: string; color?: string },
+    allowDuplicate = true
+  ) => {
     if (!selectedRole) return;
     const label = labelRaw.trim();
     if (!label) return;
     const current = selectedRole.reminders || [];
-    const nextReminders = current.includes(label) ? current : [...current, label];
+    const existingCount = current.filter((r) => r === label).length;
+    if (!allowDuplicate && existingCount > 0) return;
+    if (existingCount >= 6) return;
+    const nextReminders = [...current, label];
     const nextStyles = { ...(selectedRole.reminderStyles || {}) };
     if (style && (style.iconKey || style.color)) {
       nextStyles[label] = {
         iconKey: style.iconKey || undefined,
         color: style.color || undefined,
       };
-    } else {
+    } else if (existingCount === 0) {
       delete nextStyles[label];
     }
     updateRole(selectedIdx, {
@@ -790,17 +796,28 @@ function formatForgeModelLabel(slug: string): string {
     if (!label) return;
     addReminderWithStyle(
       label,
-      reminderUseRoleIcon ? undefined : { iconKey: reminderIconDraft, color: reminderColorDraft }
+      reminderUseRoleIcon ? undefined : { iconKey: reminderIconDraft, color: reminderColorDraft },
+      true
     );
     setReminderDraft('');
   };
 
-  const removeReminder = (label: string) => {
+  const removeReminder = (label: string, removeAll = false) => {
     if (!selectedRole) return;
+    const current = selectedRole.reminders || [];
+    let nextReminders: string[];
+    if (removeAll) {
+      nextReminders = current.filter((r) => r !== label);
+    } else {
+      const lastIdx = current.lastIndexOf(label);
+      nextReminders = lastIdx >= 0 ? current.filter((_, i) => i !== lastIdx) : current;
+    }
     const nextStyles = { ...(selectedRole.reminderStyles || {}) };
-    delete nextStyles[label];
+    if (!nextReminders.includes(label)) {
+      delete nextStyles[label];
+    }
     updateRole(selectedIdx, {
-      reminders: (selectedRole.reminders || []).filter((r) => r !== label),
+      reminders: nextReminders,
       reminderStyles: Object.keys(nextStyles).length > 0 ? nextStyles : undefined,
     });
   };
@@ -809,9 +826,9 @@ function formatForgeModelLabel(slug: string): string {
     if (!selectedRole) return;
     const current = selectedRole.reminders || [];
     if (current.includes(preset.label)) {
-      removeReminder(preset.label);
+      removeReminder(preset.label, true);
     } else {
-      addReminderWithStyle(preset.label, { iconKey: preset.iconKey, color: preset.color });
+      addReminderWithStyle(preset.label, { iconKey: preset.iconKey, color: preset.color }, false);
     }
   };
 
@@ -1400,7 +1417,7 @@ function formatForgeModelLabel(slug: string): string {
                   onClick={() => openForgeImportModal()}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <Sparkles size={13} color="#c49852" /> Import from Another Platform
+                    <Feather size={13} color="#c49852" /> Import from Another Platform
                   </span>
                   <SupporterBadge tier="inner_circle" locked={!isSubscriber} compact />
                 </button>
@@ -1577,7 +1594,7 @@ function formatForgeModelLabel(slug: string): string {
                   openForgeImportModal(pending);
                 }}
               >
-                <Sparkles size={12} /> Convert with Script Forge
+                <Feather size={12} /> Convert with Script Forge
               </button>
             )}
             <button
@@ -2762,7 +2779,7 @@ function formatForgeModelLabel(slug: string): string {
                           style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem' }}
                           onClick={handleSuggestRoleWithForge}
                         >
-                          <Sparkles size={12} color="#c49852" /> Suggest with Script Forge
+                          <Feather size={12} color="#c49852" /> Suggest with Script Forge
                         </button>
                       </div>
                     ) : !isSubscriber ? (
@@ -2819,7 +2836,7 @@ function formatForgeModelLabel(slug: string): string {
                         }
                       }}
                     >
-                      <Sparkles size={11} /> Auto-detect Prompt
+                      Auto-detect Prompt
                     </button>
                   )}
                 </div>
@@ -3047,29 +3064,62 @@ function formatForgeModelLabel(slug: string): string {
                   </div>
                 </div>
 
-                {/* Active reminder tokens on this role */}
-                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                  {(selectedRole.reminders || []).map((rem) => {
-                    const customStyle = selectedRole.reminderStyles?.[rem];
-                    const defaultColor = TEAM_RING_COLORS[selectedRole.team]?.rim || '#b88428';
-                    const tokenObj: ReminderToken = {
-                      id: `role-rem-${selectedRole.id}-${rem}`,
-                      label: rem,
-                      color: customStyle?.color || defaultColor,
-                      iconKey: customStyle?.iconKey || selectedRole.iconKey,
-                      roleId: customStyle?.iconKey ? undefined : selectedRole.id,
-                      isCustom: Boolean(customStyle?.iconKey),
-                    };
-                    return (
-                      <ReminderTokenBadge
-                        key={rem}
-                        token={tokenObj}
-                        role={customStyle?.iconKey ? undefined : selectedRole}
-                        variant="chip"
-                        onRemove={() => removeReminder(rem)}
-                      />
-                    );
-                  })}
+                {/* Active reminder tokens on this role (grouped with + copy button for multi-copy tokens like 3x Seen) */}
+                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  {(() => {
+                    const grouped: Array<{ label: string; count: number }> = [];
+                    const idxByLabel = new Map<string, number>();
+                    for (const rem of selectedRole.reminders || []) {
+                      const existingIdx = idxByLabel.get(rem);
+                      if (existingIdx !== undefined) {
+                        grouped[existingIdx].count += 1;
+                      } else {
+                        idxByLabel.set(rem, grouped.length);
+                        grouped.push({ label: rem, count: 1 });
+                      }
+                    }
+                    return grouped.map(({ label: rem, count }) => {
+                      const customStyle = selectedRole.reminderStyles?.[rem];
+                      const defaultColor = TEAM_RING_COLORS[selectedRole.team]?.rim || '#b88428';
+                      const tokenObj: ReminderToken = {
+                        id: `role-rem-${selectedRole.id}-${rem}`,
+                        label: count > 1 ? `${rem} ×${count}` : rem,
+                        color: customStyle?.color || defaultColor,
+                        iconKey: customStyle?.iconKey || selectedRole.iconKey,
+                        roleId: customStyle?.iconKey ? undefined : selectedRole.id,
+                        isCustom: Boolean(customStyle?.iconKey),
+                      };
+                      return (
+                        <div key={rem} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                          <ReminderTokenBadge
+                            token={tokenObj}
+                            role={customStyle?.iconKey ? undefined : selectedRole}
+                            variant="chip"
+                            onRemove={() => removeReminder(rem, false)}
+                          />
+                          {count < 6 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              title={`Add another copy of "${rem}" (${count} currently)`}
+                              aria-label={`Add another copy of ${rem}`}
+                              onClick={() => addReminderWithStyle(rem, customStyle, true)}
+                              style={{
+                                width: 22,
+                                height: 22,
+                                padding: 0,
+                                borderRadius: '999px',
+                                fontSize: '0.72rem',
+                                lineHeight: 1,
+                              }}
+                            >
+                              +
+                            </button>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
                   {(selectedRole.reminders || []).length === 0 && (
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No reminder tokens yet. Pick a prebuilt token or build a custom one below.</span>
                   )}
@@ -3431,7 +3481,7 @@ function formatForgeModelLabel(slug: string): string {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <Sparkles size={16} color="#c49852" />
+              <Feather size={15} color="#c49852" />
               <h2 className="display-title" style={{ margin: 0, fontSize: '0.98rem' }}>
                 Script Forge
               </h2>
@@ -3639,9 +3689,7 @@ function formatForgeModelLabel(slug: string): string {
                                 <Check size={13} /> Applied (Apply Again)
                               </>
                             ) : (
-                              <>
-                                <Sparkles size={13} /> Apply to Editor
-                              </>
+                              <>Apply to Editor</>
                             )}
                           </button>
                         </div>
@@ -3781,7 +3829,7 @@ function formatForgeModelLabel(slug: string): string {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.6rem' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <Sparkles size={17} color="#c49852" />
+                  <Feather size={16} color="#c49852" />
                   <h2 className="display-title" style={{ margin: 0, fontSize: '1.22rem', color: '#f2e6cf' }}>
                     Import from Another Platform
                   </h2>
@@ -3965,7 +4013,7 @@ function formatForgeModelLabel(slug: string): string {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
-                        <Sparkles size={15} color="#c49852" style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+                        <Feather size={15} color="#c49852" style={{ flexShrink: 0, marginTop: '0.1rem' }} />
                         <span>
                           <strong>Hold tight!</strong> Converting a full script can take a couple minutes while Script Forge maps every role, night order, and icon.
                         </span>
@@ -4027,7 +4075,7 @@ function formatForgeModelLabel(slug: string): string {
                     className="btn btn-primary btn-sm"
                     disabled={forgeImportBusy || !forgeImportSource.trim()}
                   >
-                    <Sparkles size={13} /> {forgeImportBusy ? 'Building Script...' : 'Build ParlorSpec Script'}
+                    {forgeImportBusy ? 'Building Script...' : 'Build ParlorSpec Script'}
                   </button>
                 </div>
               </form>

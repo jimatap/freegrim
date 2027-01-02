@@ -57,6 +57,8 @@ type TableVisibility struct {
 	ShowNightOrder           bool `json:"showNightOrder"`
 	AllowNightWhispers       bool `json:"allowNightWhispers"`
 	BlockSpoiledSeatClaim    bool `json:"blockSpoiledSeatClaim"`
+	AllowPlayerBluffs        bool `json:"allowPlayerBluffs"`
+	AllowPlayerNotebook      bool `json:"allowPlayerNotebook"`
 }
 
 func DefaultTableVisibility() TableVisibility {
@@ -67,6 +69,8 @@ func DefaultTableVisibility() TableVisibility {
 		ShowNightOrder:           true,
 		AllowNightWhispers:       true,
 		BlockSpoiledSeatClaim:    true,
+		AllowPlayerBluffs:        true,
+		AllowPlayerNotebook:      true,
 	}
 }
 

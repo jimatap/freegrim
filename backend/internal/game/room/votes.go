@@ -10,7 +10,19 @@ func (r *Room) handleVoteActionLocked(c *Client, msg ActionMessage) (bool, bool)
 	switch msg.Type {
 	case "toggle_hand":
 		if c.IsStoryteller {
-			return false, true
+			targetID := strings.TrimSpace(msg.TargetID)
+			if targetID != "" && targetID != c.ID {
+				return false, true
+			}
+			if r.State.HostUserID != "" && c.ID == r.State.HostUserID {
+				r.State.HostHandRaised = !r.State.HostHandRaised
+				dirty = true
+			} else if ch := r.State.FindCoHost(c.ID); ch != nil {
+				ch.HandRaised = !ch.HandRaised
+				r.State.NormalizeCoHosts()
+				dirty = true
+			}
+			break
 		}
 		if p := r.findPlayer(c.ID); p != nil {
 			nom := r.State.Nomination

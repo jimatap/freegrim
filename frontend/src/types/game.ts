@@ -188,6 +188,25 @@ export interface ExecutionBlock {
   tied?: boolean;
 }
 
+export type CustomNightSchedule = 'tonight' | 'first' | 'other' | 'all';
+export type CustomNightActionKind = 'show_info' | 'pick_players' | 'pick_roles' | 'yes_no';
+
+export interface CustomNightStep {
+  id: string;
+  title: string;
+  sourceRoleId?: string;
+  targetPlayerId?: string;
+  schedule: CustomNightSchedule;
+  order: number;
+  reminder?: string;
+  actionKind?: CustomNightActionKind;
+  actionCount?: number;
+  message?: string;
+  attachRoleIds?: string[];
+  attachPlayerIds?: string[];
+  createdBy?: string;
+}
+
 export interface ShadowGameState {
   script: Script;
   dayNumber: number;
@@ -205,6 +224,7 @@ export interface ShadowGameState {
   openGraveReveal?: OpenGraveReveal;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
   nightCompletedSteps?: Record<string, string>;
+  customNightSteps?: CustomNightStep[];
   grimResetCount?: number;
 }
 
@@ -425,6 +445,8 @@ export interface CoStoryteller {
   nameplateStyle?: NameplateStyleId;
   supporterTier?: MembershipTier;
   connected?: boolean;
+  handRaised?: boolean;
+  isBrb?: boolean;
 }
 
 export interface TableLot {
@@ -468,6 +490,7 @@ export interface TableVisibility {
   allowNightWhispers: boolean;
   blockSpoiledSeatClaim?: boolean;
   allowPlayerBluffs?: boolean;
+  allowPlayerNotebook?: boolean;
 }
 
 export interface GameState {
@@ -483,6 +506,8 @@ export interface GameState {
   hostSupporterTier?: MembershipTier;
   hostConnected?: boolean;
   hostVacant?: boolean;
+  hostHandRaised?: boolean;
+  hostIsBrb?: boolean;
   coHost?: CoStoryteller;
   coHosts?: CoStoryteller[];
   coHostInviteToken?: string;
@@ -529,6 +554,7 @@ export interface GameState {
   townRecallAt?: number;
   nightMasks?: Record<string, { isDead: boolean; hasGhostVote: boolean }>;
   nightCompletedSteps?: Record<string, string>;
+  customNightSteps?: CustomNightStep[];
   visibility?: TableVisibility;
   grimResetCount?: number;
   hearthShadowMode?: boolean;

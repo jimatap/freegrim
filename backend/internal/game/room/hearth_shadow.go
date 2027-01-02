@@ -285,6 +285,7 @@ func (r *Room) clearShadowStateLocked(keepScript bool) {
 	r.State.Shadow.Bluffs = []string{}
 	r.State.Shadow.NightMasks = nil
 	r.State.Shadow.NightCompletedSteps = nil
+	r.State.Shadow.CustomNightSteps = nil
 	r.State.Shadow.ActiveMyths = nil
 	r.State.Shadow.CustomWanderers = nil
 	r.State.Shadow.OpenGraveReveal = nil
@@ -316,6 +317,7 @@ func (r *Room) clearHearthOnlyLocked() {
 	r.State.VoteHistory = []VoteRecord{}
 	r.State.Bluffs = []string{}
 	r.State.NightCompletedSteps = nil
+	r.State.CustomNightSteps = nil
 	r.State.NightMasks = nil
 	r.State.ActiveMyths = nil
 	r.State.CustomMyths = nil

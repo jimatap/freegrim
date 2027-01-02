@@ -12,9 +12,9 @@ const publicFeaturesDir = path.resolve(__dirname, '..', 'public', 'features');
 const distFeaturesDir = path.resolve(__dirname, '..', 'dist', 'features');
 
 const ARTWORK_BY_NAME: Record<string, string> = {
-  'Arthur Vance': 'raven_seal',
-  Evelyn: 'fox_lantern',
-  Alden: 'owl_keys',
+  Marcus: 'raven_seal',
+  Hannah: 'fox_lantern',
+  Toby: 'owl_keys',
   Maren: 'black_cat_glass',
   Theo: 'badger_watchman',
   Elias: 'squirrel_scroll',
@@ -115,13 +115,13 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
     }
 
     try {
-      // 1. Storyteller signs in, sets an atmospheric Storyteller name ("Arthur Vance"), configures
+      // 1. Storyteller signs in, sets a Storyteller name ("Marcus"), configures
       //    Executioner Axe pointer & Etched Woodcut art, uploads Turnip Hollow, opens table
       await signInAsAdmin(stPage);
 
       await stPage.locator('header').getByTitle(/Edit your display name and pronouns/i).click();
       const prefsModal = stPage.locator('.modal-panel');
-      await prefsModal.locator('input.input').nth(0).fill('Arthur Vance');
+      await prefsModal.locator('input.input').nth(0).fill('Marcus');
       await prefsModal.locator('input.input').nth(1).fill('he/him');
       await prefsModal.getByRole('tab', { name: /Appearance/i }).click();
       await prefsModal.getByRole('button', { name: /Axe & Mace/i }).click();
@@ -195,7 +195,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await page.getByTestId('take-seat-btn').click();
       };
 
-      // Open 2 empty seats so Evelyn and Alden can take seats in the circle
+      // Open 2 empty seats so Hannah and Toby can take seats in the circle
       await stPage.locator('header').getByRole('button', { name: /^Table$/i }).click();
       const addOpenSeatBtn = stPage.getByRole('button', { name: 'Add open seat' });
       await expect(addOpenSeatBtn).toBeVisible();
@@ -203,8 +203,8 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await addOpenSeatBtn.click();
       await stPage.keyboard.press('Escape');
 
-      await joinSignedInPlayer(p1Page, 'Evelyn', 'she/her', 'e2e_evelyn', 'trans', 'pod');
-      await joinSignedInPlayer(p2Page, 'Alden', 'he/him', 'e2e_alden', 'rainbow', 'pod');
+      await joinSignedInPlayer(p1Page, 'Hannah', 'she/her', 'e2e_hannah', 'trans', 'pod');
+      await joinSignedInPlayer(p2Page, 'Toby', 'he/him', 'e2e_toby', 'rainbow', 'pod');
 
       await clickStorytellerMenu(stPage, 'Table', /Add \+3 Demo Players/i);
       await clickStorytellerMenu(stPage, 'Table', /Add \+3 Demo Players/i);
@@ -213,9 +213,9 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       // Deal roles from Lanterns of Turnip Hollow
       await clickStorytellerMenu(stPage, 'Game', /Deal Random Roles/i);
 
-      // Inspect Alden: add a visual reminder token from the Script reminder picker
+      // Inspect Toby: add a visual reminder token from the Script reminder picker
       const seatModal = stPage.getByTestId('st-seat-modal');
-      await stPage.getByRole('button', { name: /\bAlden\b/ }).first().click();
+      await stPage.getByRole('button', { name: /\bToby\b/ }).first().click();
       await expect(seatModal).toBeVisible();
       await seatModal.getByRole('button', { name: /Reminders/i }).click();
       const spoiledToken = seatModal.getByRole('button', { name: /Spoiled Broth/i }).first();
@@ -225,11 +225,8 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.keyboard.press('Escape');
       await expect(seatModal).toBeHidden();
       // Mark one of the demo seats dead so the charcoal shroud & ghost-vote seal show on the Grimoire
-      await stPage.locator('button.wt-seat-btn').nth(4).click();
-      await expect(seatModal).toBeVisible();
-      await seatModal.getByRole('button', { name: /Mark Dead/i }).click();
-      await stPage.keyboard.press('Escape');
-      await expect(seatModal).toBeHidden();
+      await stPage.locator('button.wt-seat-btn').nth(4).hover();
+      await stPage.getByRole('button', { name: /^Kill /i }).nth(4).click({ force: true });
       await expect(stPage.getByText('7 living · 8 seated')).toBeVisible();
 
       const artworkAvatars = await loadAvatarDataUrls(ARTWORK_BY_NAME);
@@ -274,14 +271,14 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
               }
             }
 
-            // Storyteller card circular avatar (Arthur Vance)
-            const stSrc = map['Arthur Vance'];
+            // Storyteller card circular avatar (Marcus)
+            const stSrc = map['Marcus'];
             if (stSrc) {
               const stMedallions = Array.from(
                 document.querySelectorAll<HTMLElement>('div.display-title[data-speaking]')
               ).filter((el) => !el.closest('[data-testid="player-pod"]'));
               for (const el of stMedallions) {
-                injectPortrait(el, stSrc, 'Arthur Vance');
+                injectPortrait(el, stSrc, 'Marcus');
               }
             }
           },
@@ -333,7 +330,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       };
 
       const showcaseSpeakers = [
-        { name: 'Evelyn', hex: '#e8b95c', bright: '#f5d286', rgb: '232, 185, 92' },
+        { name: 'Hannah', hex: '#e8b95c', bright: '#f5d286', rgb: '232, 185, 92' },
         { name: 'Maren', hex: '#6ea8e8', bright: '#95c4f7', rgb: '110, 168, 232' },
         { name: 'Bram', hex: '#82c78e', bright: '#a4dba9', rgb: '130, 199, 142' },
       ];
@@ -364,9 +361,10 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await publishScreenshot(stPage, 'grimoire-circle.png');
 
       // SCREENSHOT 3: Live Nomination, Executioner Axe Pointer & Cast Votes
-      await stPage.getByRole('button', { name: /\bAlden\b/ }).first().click();
+      await stPage.getByRole('button', { name: /\bToby\b/ }).first().click();
+      await stPage.mouse.move(10, 10);
       await expect(seatModal).toBeVisible();
-      await seatModal.getByRole('button', { name: /Nominate Alden/i }).click();
+      await seatModal.getByRole('button', { name: /Nominate Toby/i }).click();
       await expect(stPage.locator('.wt-vote-clock')).toBeVisible();
       if (await unpinBtn.isVisible().catch(() => false)) {
         await unpinBtn.click();
@@ -388,7 +386,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.locator('.wt-vote-clock').getByRole('button', { name: /Close/i }).click();
       await expect(stPage.locator('.wt-vote-clock')).toBeHidden();
 
-      // SCREENSHOT 4: Secret Player View (Evelyn sees her own role, speculative role guesses on neighbors & Whisper with Alden)
+      // SCREENSHOT 4: Secret Player View (Hannah sees her own role, speculative role guesses on neighbors & Whisper with Toby)
       const markPlayerGuess = async (seatName: string, roleName: string) => {
         await p1Page.getByRole('button', { name: new RegExp(`\\b${seatName}\\b`) }).first().click();
         const guessModal = p1Page.locator('.modal-panel');
@@ -396,7 +394,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         await guessModal.getByRole('button', { name: new RegExp(roleName, 'i') }).first().click();
         await expect(guessModal).toBeHidden();
       };
-      await markPlayerGuess('Alden', 'Candle Sniffer');
+      await markPlayerGuess('Toby', 'Candle Sniffer');
       await markPlayerGuess('Maren', 'Bog Cartographer');
       await markPlayerGuess('Bram', 'Hollow Wolf');
       await markPlayerGuess('Theo', 'Soup Saboteur');
@@ -404,8 +402,8 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await p1Page.locator('header').getByRole('button', { name: /Pin Script/i }).click();
       await p1Page.locator('.wt-binder-tab-right', { hasText: 'Chat' }).click();
       await p1Page.getByTestId('chat-tab-private').click();
-      await p1Page.locator('aside').locator('button[title^="Whisper"][title*="Alden"]').first().click();
-      const whisperInput = p1Page.getByPlaceholder(/Whisper privately to Alden/i);
+      await p1Page.locator('aside').locator('button[title^="Whisper"][title*="Toby"]').first().click();
+      const whisperInput = p1Page.getByPlaceholder(/Whisper privately to Toby/i);
       await whisperInput.fill('My lantern flickered near the hollow. Do you trust the Night Baker?');
       await whisperInput.press('Enter');
       await expect(p1Page.getByText(/My lantern flickered/i)).toBeVisible();
@@ -514,7 +512,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await resetWorkspaceScroll(stPage);
       await applyShowcaseAvatars(stPage, artworkAvatars);
       await applySpeakingHighlight(stPage, [
-        { name: 'Evelyn', hex: '#e8b95c', bright: '#f5d286', rgb: '232, 185, 92' },
+        { name: 'Hannah', hex: '#e8b95c', bright: '#f5d286', rgb: '232, 185, 92' },
         { name: 'Maren', hex: '#6ea8e8', bright: '#95c4f7', rgb: '110, 168, 232' },
       ]);
       await stPage.waitForTimeout(300);
@@ -730,7 +728,7 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.mouse.move(200, 200);
       await applyShowcaseAvatars(stPage, artworkAvatars);
       await applySpeakingHighlight(stPage, [
-        { name: 'Evelyn', hex: '#b388eb', bright: '#d4b8fa', rgb: '179, 136, 235' },
+        { name: 'Hannah', hex: '#b388eb', bright: '#d4b8fa', rgb: '179, 136, 235' },
         { name: 'Maren', hex: '#6ea8e8', bright: '#95c4f7', rgb: '110, 168, 232' },
         { name: 'Bram', hex: '#e88b9c', bright: '#f5b3bf', rgb: '232, 139, 156' },
       ]);
@@ -776,12 +774,12 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
         // Spectator sends a message from the gallery and Storyteller replies
         await specPage.locator('header').getByRole('button', { name: /Pin Script/i }).click();
         await specPage.getByTitle('Spectator Box').click();
-        const specInput = specPage.getByPlaceholder(/Message (unspoiled|spoiled) gallery/i);
-        await specInput.fill('What a bluff from the Soup Saboteur! Is Evelyn buying it?');
+        const specInput = specPage.getByPlaceholder(/Message spectator box/i);
+        await specInput.fill('What a bluff from the Soup Saboteur! Is Hannah buying it?');
         await specInput.press('Enter');
         await expect(stPage.getByText(/What a bluff from the Soup Saboteur/i)).toBeVisible();
 
-        const stSpecInput = stPage.getByPlaceholder(/Message (unspoiled|spoiled) gallery/i);
+        const stSpecInput = stPage.getByPlaceholder(/Message spectator box/i);
         await stSpecInput.fill('Wait until you see what happens at dusk.');
         await stSpecInput.press('Enter');
         await expect(stPage.getByText(/Wait until you see what happens at dusk/i)).toBeVisible();
@@ -872,20 +870,20 @@ test.describe('Features Showcase Screenshots & /features Page', () => {
       await stPage.waitForTimeout(250);
       await publishScreenshot(stPage, 'script-editor.png');
 
-      // VERIFY /features PAGE LOADS ALL 7 SCREENSHOTS, BUILT-IN VIDEO SECTION, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
-      await stPage.goto('/features');
-      await expect(stPage.getByRole('heading', { name: /Inside the Grimoire\./i })).toBeVisible();
-      await expect(stPage.getByRole('heading', { name: /Run Two Simultaneous Scripts Around One Circle/i })).toBeVisible();
-      await expect(stPage.getByRole('heading', { name: /Streaming-Safe Rooms, Secret Knocks & Floating Panels/i })).toBeVisible();
+      // VERIFY HOME/FEATURES PAGE LOADS ALL 7 SCREENSHOTS, BUILT-IN VIDEO SECTION, ALL 3 TOKEN ART STYLES & LIGHTBOX WORKS
+      await stPage.goto('/');
+      await expect(stPage.getByRole('heading', { name: /Gather the Circle\. Keep Your Secrets\./i })).toBeVisible();
+      await expect(stPage.getByRole('heading', { name: /Two Simultaneous Scripts Around One Circle/i })).toBeVisible();
+      await expect(stPage.getByRole('heading', { name: /Secret Knocks, Stream Guards & Floating Panels/i })).toBeVisible();
       await expect(stPage.getByRole('heading', { name: /Face-to-Face Video Chat, Right Around the Circle/i })).toBeVisible();
       await expect(stPage.getByRole('heading', { name: /Three Token Art Styles/i })).toBeVisible();
       await expect(stPage.locator('[data-token-art="woodcut"]').first()).toBeVisible();
       await expect(stPage.locator('[data-token-art="painted"]').first()).toBeVisible();
       await expect(stPage.locator('[data-token-art="engraved_svg"]').first()).toBeVisible();
 
-      const imgs = stPage.locator('article img');
-      await expect(imgs).toHaveCount(7);
-      for (let i = 0; i < 7; i++) {
+      const imgs = stPage.locator('img[src^="/features/"]');
+      await expect(imgs).toHaveCount(11);
+      for (let i = 0; i < 11; i++) {
         const img = imgs.nth(i);
         await img.scrollIntoViewIfNeeded();
         await expect

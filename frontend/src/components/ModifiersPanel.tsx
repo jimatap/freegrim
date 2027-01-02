@@ -162,8 +162,17 @@ export const ModifiersPanel: React.FC<Props> = ({
   }
 
   return (
-    <div className="card" style={{ padding: '0.8rem 0.85rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+    <div
+      className="card"
+      style={{
+        padding: '0.8rem 0.85rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.5rem',
+        ...(isStoryteller && expanded ? { flex: '1 1 0', minHeight: 0 } : {}),
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexShrink: 0 }}>
         <button
           type="button"
           onClick={() => isStoryteller && setExpanded((v) => !v)}
@@ -214,7 +223,7 @@ export const ModifiersPanel: React.FC<Props> = ({
 
       {/* Active Modifiers Summary */}
       {activeMythRoles.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', flexShrink: 0 }}>
           {activeMythRoles.map((myth) => (
             <div
               key={myth.id}
@@ -422,8 +431,8 @@ export const ModifiersPanel: React.FC<Props> = ({
 
       {/* Storyteller Catalog & Import */}
       {isStoryteller && expanded && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.45rem' }}>
-          <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', borderTop: '1px solid var(--border-subtle)', paddingTop: '0.45rem', flex: '1 1 0', minHeight: 0 }}>
+          <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap', flexShrink: 0 }}>
             {([
               { id: 'all', label: 'All' },
               { id: 'rule', label: 'Rules' },
@@ -620,7 +629,10 @@ export const ModifiersPanel: React.FC<Props> = ({
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem', maxHeight: '220px', overflowY: 'auto', paddingRight: '0.15rem' }}>
+          <div
+            data-testid="modifiers-catalog-list"
+            style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem', flex: '1 1 0', minHeight: '140px', overflowY: 'auto', paddingRight: '0.15rem' }}
+          >
             {filteredCatalog.map(({ role, source }) => {
               const active = activeMythIds.has(role.id);
               return (

@@ -311,6 +311,146 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			dirty = true
 		}
 
+	case "upsert_custom_night_step":
+		if !c.IsStoryteller || msg.CustomNightStep == nil {
+			return false, true
+		}
+		in := *msg.CustomNightStep
+		title := strings.TrimSpace(in.Title)
+		if title == "" {
+			return false, true
+		}
+		if runes := []rune(title); len(runes) > 64 {
+			title = string(runes[:64])
+		}
+		schedule := strings.ToLower(strings.TrimSpace(in.Schedule))
+		switch schedule {
+		case "tonight", "first", "other", "all":
+		default:
+			schedule = "tonight"
+		}
+		actionKind := strings.ToLower(strings.TrimSpace(in.ActionKind))
+		switch actionKind {
+		case "show_info", "pick_players", "pick_roles", "yes_no":
+		default:
+			actionKind = "show_info"
+		}
+		actionCount := in.ActionCount
+		if actionCount < 1 {
+			actionCount = 1
+		}
+		if actionCount > 3 {
+			actionCount = 3
+		}
+		reminder := strings.TrimSpace(in.Reminder)
+		if runes := []rune(reminder); len(runes) > 400 {
+			reminder = string(runes[:400])
+		}
+		message := strings.TrimSpace(in.Message)
+		if runes := []rune(message); len(runes) > 600 {
+			message = string(runes[:600])
+		}
+		var attachRoles []string
+		for _, rid := range in.AttachRoleIDs {
+			rid = strings.TrimSpace(rid)
+			if rid != "" && len(attachRoles) < 6 {
+				attachRoles = append(attachRoles, rid)
+			}
+		}
+		var attachPlayers []string
+		for _, pid := range in.AttachPlayerIDs {
+			pid = strings.TrimSpace(pid)
+			if pid != "" && len(attachPlayers) < 6 {
+				attachPlayers = append(attachPlayers, pid)
+			}
+		}
+		stepID := strings.TrimSpace(in.ID)
+		if stepID == "" {
+			stepID = "custom_night_" + uuid.NewString()
+		}
+		step := CustomNightStep{
+			ID:              stepID,
+			Title:           title,
+			SourceRoleID:    strings.TrimSpace(in.SourceRoleID),
+			TargetPlayerID:  strings.TrimSpace(in.TargetPlayerID),
+			Schedule:        schedule,
+			Order:           in.Order,
+			Reminder:        reminder,
+			ActionKind:      actionKind,
+			ActionCount:     actionCount,
+			Message:         message,
+			AttachRoleIDs:   attachRoles,
+			AttachPlayerIDs: attachPlayers,
+			CreatedBy:       r.displayNameForLocked(c.ID, c.Name),
+		}
+		targetSlice := &r.State.CustomNightSteps
+		if r.isShadowSlotLocked(msg.GameSlot) && r.State.Shadow != nil {
+			targetSlice = &r.State.Shadow.CustomNightSteps
+		}
+		replaced := false
+		for i := range *targetSlice {
+			if (*targetSlice)[i].ID == step.ID {
+				(*targetSlice)[i] = step
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			if len(*targetSlice) >= 40 {
+				return false, true
+			}
+			*targetSlice = append(*targetSlice, step)
+		}
+		dirty = true
+
+	case "remove_custom_night_step":
+		if !c.IsStoryteller {
+			return false, true
+		}
+		stepID := strings.TrimSpace(msg.StepID)
+		if stepID == "" {
+			return false, true
+		}
+		targetSlice := &r.State.CustomNightSteps
+		if r.isShadowSlotLocked(msg.GameSlot) && r.State.Shadow != nil {
+			targetSlice = &r.State.Shadow.CustomNightSteps
+		}
+		if len(*targetSlice) > 0 {
+			next := make([]CustomNightStep, 0, len(*targetSlice))
+			for _, s := range *targetSlice {
+				if s.ID == stepID {
+					dirty = true
+					continue
+				}
+				next = append(next, s)
+			}
+			if len(next) == 0 {
+				*targetSlice = nil
+			} else {
+				*targetSlice = next
+			}
+		}
+
+	case "reorder_custom_night_step":
+		if !c.IsStoryteller || msg.StepOrder == nil {
+			return false, true
+		}
+		stepID := strings.TrimSpace(msg.StepID)
+		if stepID == "" {
+			return false, true
+		}
+		targetSlice := &r.State.CustomNightSteps
+		if r.isShadowSlotLocked(msg.GameSlot) && r.State.Shadow != nil {
+			targetSlice = &r.State.Shadow.CustomNightSteps
+		}
+		for i := range *targetSlice {
+			if (*targetSlice)[i].ID == stepID {
+				(*targetSlice)[i].Order = *msg.StepOrder
+				dirty = true
+				break
+			}
+		}
+
 	case "send_spectator_chat":
 		if !c.IsStoryteller && !c.IsSpectator {
 			return false, true
@@ -322,21 +462,6 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 		if len(body) > 500 {
 			body = body[:500]
 		}
-		channel := strings.ToLower(strings.TrimSpace(msg.Channel))
-		canUseSpoiled := c.IsStoryteller || (c.IsSpectator && r.State.SpectatorCanSeeSpoiledChat(c.ID))
-		if channel == "" {
-			if canUseSpoiled {
-				channel = "spoiled"
-			} else {
-				channel = "unspoiled"
-			}
-		}
-		if channel != "unspoiled" && channel != "spoiled" {
-			return false, true
-		}
-		if channel == "spoiled" && !canUseSpoiled {
-			return false, true
-		}
 		senderName := r.displayNameForLocked(c.ID, c.Name)
 		senderUnspoiled := c.IsSpectator && !r.State.SpectatorHasSeenGrim(c.ID)
 		r.State.SpectatorChat = append(r.State.SpectatorChat, SpectatorMessage{
@@ -344,7 +469,7 @@ func (r *Room) handleWhisperActionLocked(c *Client, msg ActionMessage) (bool, bo
 			SenderID:        c.ID,
 			SenderName:      senderName,
 			Body:            body,
-			Channel:         channel,
+			Channel:         "all",
 			SenderUnspoiled: senderUnspoiled,
 			Timestamp:       time.Now().UnixMilli(),
 		})

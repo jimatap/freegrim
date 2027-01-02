@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AudioPresets,
   ConnectionQuality,
+  DisconnectReason,
   LocalVideoTrack,
   Participant,
   Room,
@@ -253,6 +254,30 @@ export function useMediaRoom({
   backgroundBlurRef.current = backgroundBlur;
   const processorRef = useRef<VideoEffectsProcessor | null>(null);
   const processorSyncPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  const autoRejoinTimerRef = useRef<number | null>(null);
+  const dawnCamRestoreTimerRef = useRef<number | null>(null);
+  const autoRejoinAttemptsRef = useRef<number>(0);
+  const manualLeaveRef = useRef<boolean>(false);
+  const joinRef = useRef<
+    (
+      roomId?: VoiceRoomId,
+      opts?: { preserveMic?: boolean; preserveCam?: boolean; isAutoRejoin?: boolean }
+    ) => Promise<void>
+  >(async () => {});
+
+  const clearAutoRejoinTimer = useCallback(() => {
+    if (autoRejoinTimerRef.current !== null) {
+      window.clearTimeout(autoRejoinTimerRef.current);
+      autoRejoinTimerRef.current = null;
+    }
+  }, []);
+
+  const clearDawnCamRestoreTimer = useCallback(() => {
+    if (dawnCamRestoreTimerRef.current !== null) {
+      window.clearTimeout(dawnCamRestoreTimerRef.current);
+      dawnCamRestoreTimerRef.current = null;
+    }
+  }, []);
 
   // Real-time client-side Web Audio API speaking meter so speaking glows sync
   // directly with local & remote audio instead of waiting on SFU ActiveSpeakersChanged round-trips.
@@ -579,6 +604,10 @@ export function useMediaRoom({
   }, [syncAudioMeters]);
 
   const leave = useCallback(async () => {
+    manualLeaveRef.current = true;
+    clearAutoRejoinTimer();
+    clearDawnCamRestoreTimer();
+    autoRejoinAttemptsRef.current = 0;
     const existing = roomRef.current;
     const existingCF = cfClientRef.current;
     if (!hiddenSpectatorRef.current) {
@@ -622,12 +651,69 @@ export function useMediaRoom({
     setVideoTracks({});
     setConnectionQualities({});
     setParticipants([]);
-  }, [detachAllAudio]);
+  }, [clearAutoRejoinTimer, clearDawnCamRestoreTimer, detachAllAudio]);
+
+  const scheduleAutoRejoin = useCallback(
+    (
+      targetRoom: VoiceRoomId,
+      preserveMic: boolean,
+      preserveCam: boolean,
+      providerLabel: string,
+      lastErrMsg?: string
+    ) => {
+      if (manualLeaveRef.current) return;
+      clearAutoRejoinTimer();
+      const delays = [1500, 3000, 6000];
+      const attemptIdx = autoRejoinAttemptsRef.current;
+      if (attemptIdx >= delays.length) {
+        autoRejoinAttemptsRef.current = 0;
+        setJoined(false);
+        setConnecting(false);
+        setReconnecting(false);
+        setSwitchingProvider(false);
+        setMicEnabled(false);
+        setCamEnabled(false);
+        setSpeakingIds(new Set());
+        setConnectedIds(new Set());
+        setVideoTracks({});
+        setConnectionQualities({});
+        setParticipants([]);
+        setError(lastErrMsg || `Lost connection to ${providerLabel} voice. Click Join Voice to reconnect.`);
+        return;
+      }
+      autoRejoinAttemptsRef.current = attemptIdx + 1;
+      const delayMs = delays[attemptIdx];
+      console.warn(
+        `[${providerLabel}] Scheduling auto-rejoin attempt ${attemptIdx + 1}/${delays.length} in ${delayMs}ms`
+      );
+      setReconnecting(true);
+      setError(`Reconnecting to ${providerLabel} voice (${attemptIdx + 1}/${delays.length})...`);
+      autoRejoinTimerRef.current = window.setTimeout(() => {
+        autoRejoinTimerRef.current = null;
+        if (manualLeaveRef.current) return;
+        void joinRef.current(targetRoom, {
+          preserveMic,
+          preserveCam,
+          isAutoRejoin: true,
+        });
+      }, delayMs);
+    },
+    [clearAutoRejoinTimer]
+  );
 
   const join = useCallback(
-    async (roomId?: VoiceRoomId) => {
+    async (
+      roomId?: VoiceRoomId,
+      opts?: { preserveMic?: boolean; preserveCam?: boolean; isAutoRejoin?: boolean }
+    ) => {
       const targetRoom = roomId ?? activeRoomRef.current;
       if (!gameCode || !identity) return;
+
+      manualLeaveRef.current = false;
+      clearAutoRejoinTimer();
+      if (!opts?.isAutoRejoin) {
+        autoRejoinAttemptsRef.current = 0;
+      }
 
       const spectatorMode = isSpectatorRef.current;
       const targetProvider: VoiceProvider = voiceProviderRef.current === 'cloudflare' ? 'cloudflare' : 'livekit';
@@ -645,17 +731,19 @@ export function useMediaRoom({
         return;
       }
 
-      // Preserve camera and microphone state when switching rooms or switching voice relays.
+      // Preserve camera and microphone state when switching rooms, switching voice relays, or auto-rejoining.
       // During Night in Town Square, never publish camera so players cannot tell who is pulled.
       const prevRoom = roomRef.current;
       const prevCF = cfClientRef.current;
       const switchingRooms = Boolean(prevRoom || prevCF);
-      const prevCamEnabled = Boolean(
-        prevRoom?.localParticipant?.isCameraEnabled || prevCF?.isCameraEnabled
-      );
-      const prevMicEnabled = Boolean(
-        prevRoom?.localParticipant?.isMicrophoneEnabled || prevCF?.isMicrophoneEnabled
-      );
+      const prevCamEnabled =
+        opts?.preserveCam !== undefined
+          ? opts.preserveCam
+          : Boolean(prevRoom?.localParticipant?.isCameraEnabled || prevCF?.isCameraEnabled);
+      const prevMicEnabled =
+        opts?.preserveMic !== undefined
+          ? opts.preserveMic
+          : Boolean(prevRoom?.localParticipant?.isMicrophoneEnabled || prevCF?.isMicrophoneEnabled);
       const nightBlocksTargetCam = isNightPhaseRef.current && targetRoom === 'town-square';
       if (nightBlocksTargetCam && prevCamEnabled && !spectatorMode) {
         camRestoreAfterNightRef.current = true;
@@ -664,15 +752,28 @@ export function useMediaRoom({
       const shouldEnableCam = !spectatorMode && !nightBlocksTargetCam && prevCamEnabled;
       const shouldEnableMic =
         !spectatorMode &&
-        (switchingRooms ? prevMicEnabled : desiredMicEnabledRef.current);
-      if (switchingRooms && !spectatorMode) {
+        (switchingRooms || opts?.preserveMic !== undefined ? prevMicEnabled : desiredMicEnabledRef.current);
+      if ((switchingRooms || opts?.preserveMic !== undefined) && !spectatorMode) {
         desiredMicEnabledRef.current = shouldEnableMic;
       }
 
+      const changingRoom = targetRoom !== activeRoomRef.current;
+      if (changingRoom || switchingRooms) {
+        setParticipants([]);
+        setConnectedIds(new Set());
+        setVideoTracks({});
+        setSpeakingIds(new Set());
+        setConnectionQualities({});
+      }
+
       setActiveRoom(targetRoom);
-      setConnecting(true);
-      setReconnecting(false);
-      setError(null);
+      if (opts?.isAutoRejoin) {
+        setReconnecting(true);
+      } else {
+        setConnecting(true);
+        setReconnecting(false);
+        setError(null);
+      }
 
       // ---- Cloudveil (Cloudflare Realtime SFU) path ----
       if (targetProvider === 'cloudflare') {
@@ -724,22 +825,29 @@ export function useMediaRoom({
                   setReconnecting(isReconn);
                 }
               },
-              onDisconnected: () => {
-                if (cfClientRef.current === cfClient) {
-                  cfClientRef.current = null;
-                  detachAllAudio();
-                  setJoined(false);
-                  setConnecting(false);
-                  setReconnecting(false);
-                  setSwitchingProvider(false);
-                  setMicEnabled(false);
-                  setCamEnabled(false);
-                  setSpeakingIds(new Set());
-                  setConnectedIds(new Set());
-                  setVideoTracks({});
-                  setConnectionQualities({});
-                  setParticipants([]);
+              onDisconnected: (unexpected) => {
+                if (cfClientRef.current !== cfClient) return;
+                const wasMic = cfClient.isMicrophoneEnabled;
+                const wasCam = cfClient.isCameraEnabled;
+                const currentRoom = activeRoomRef.current;
+                cfClientRef.current = null;
+                detachAllAudio();
+                void cfClient.disconnect();
+                if (unexpected && !manualLeaveRef.current) {
+                  scheduleAutoRejoin(currentRoom, wasMic, wasCam, 'Cloudveil');
+                  return;
                 }
+                setJoined(false);
+                setConnecting(false);
+                setReconnecting(false);
+                setSwitchingProvider(false);
+                setMicEnabled(false);
+                setCamEnabled(false);
+                setSpeakingIds(new Set());
+                setConnectedIds(new Set());
+                setVideoTracks({});
+                setConnectionQualities({});
+                setParticipants([]);
               },
               onEffectsState: (st) => {
                 if (cfClientRef.current === cfClient) {
@@ -801,12 +909,24 @@ export function useMediaRoom({
             }
           }
 
+          autoRejoinAttemptsRef.current = 0;
           setJoined(true);
           setConnecting(false);
           setReconnecting(false);
           setSwitchingProvider(false);
+          setError(null);
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to connect to Cloudveil relay';
+          if (opts?.isAutoRejoin && !manualLeaveRef.current) {
+            if (cfClientRef.current) {
+              const stale = cfClientRef.current;
+              cfClientRef.current = null;
+              void stale.disconnect();
+            }
+            detachAllAudio();
+            scheduleAutoRejoin(targetRoom, shouldEnableMic, shouldEnableCam, 'Cloudveil', msg);
+            return;
+          }
           await leave();
           setConnecting(false);
           setReconnecting(false);
@@ -1003,20 +1123,42 @@ export function useMediaRoom({
           setAudioBlocked(!room.canPlaybackAudio);
         });
 
-        room.on(RoomEvent.Disconnected, () => {
-          if (roomRef.current === room) {
-            roomRef.current = null;
-            detachAllAudio();
-            setJoined(false);
-            setConnecting(false);
-            setReconnecting(false);
-            setMicEnabled(false);
-            setCamEnabled(false);
-            setSpeakingIds(new Set());
-            setConnectedIds(new Set());
-            setVideoTracks({});
-            setConnectionQualities({});
-            setParticipants([]);
+        room.on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+          if (roomRef.current !== room) return;
+          const wasMic = Boolean(room.localParticipant?.isMicrophoneEnabled);
+          const wasCam = Boolean(room.localParticipant?.isCameraEnabled);
+          const currentRoom = activeRoomRef.current;
+          console.warn('[Lantern] Disconnected from voice:', reason ?? 'unknown');
+          roomRef.current = null;
+          detachAllAudio();
+
+          const nonRecoverable =
+            manualLeaveRef.current ||
+            reason === DisconnectReason.CLIENT_INITIATED ||
+            reason === DisconnectReason.DUPLICATE_IDENTITY ||
+            reason === DisconnectReason.PARTICIPANT_REMOVED ||
+            reason === DisconnectReason.ROOM_DELETED;
+
+          if (!nonRecoverable) {
+            scheduleAutoRejoin(currentRoom, wasMic, wasCam, 'Lantern');
+            return;
+          }
+
+          setJoined(false);
+          setConnecting(false);
+          setReconnecting(false);
+          setSwitchingProvider(false);
+          setMicEnabled(false);
+          setCamEnabled(false);
+          setSpeakingIds(new Set());
+          setConnectedIds(new Set());
+          setVideoTracks({});
+          setConnectionQualities({});
+          setParticipants([]);
+          if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+            setError('Voice connected in another tab or device.');
+          } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
+            setError('You were removed from voice.');
           }
         });
 
@@ -1063,12 +1205,24 @@ export function useMediaRoom({
         }
 
         syncParticipantsAndVideo(room);
+        autoRejoinAttemptsRef.current = 0;
         setJoined(true);
         setConnecting(false);
         setReconnecting(false);
         setSwitchingProvider(false);
+        setError(null);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to connect to Lantern relay';
+        if (opts?.isAutoRejoin && !manualLeaveRef.current) {
+          if (roomRef.current) {
+            const stale = roomRef.current;
+            roomRef.current = null;
+            void stale.disconnect().catch(() => {});
+          }
+          detachAllAudio();
+          scheduleAutoRejoin(targetRoom, shouldEnableMic, shouldEnableCam, 'Lantern', msg);
+          return;
+        }
         const isSignalUnreachable =
           /signal connection|networkerror|failed to fetch|econnrefused|unreachable/i.test(msg);
         await leave();
@@ -1091,8 +1245,10 @@ export function useMediaRoom({
         }
       }
     },
-    [detachAllAudio, gameCode, identity, leave, name, syncAudioMetersFromMap, syncParticipantsAndVideo, syncVideoProcessor]
+    [clearAutoRejoinTimer, detachAllAudio, gameCode, identity, leave, name, scheduleAutoRejoin, syncAudioMetersFromMap, syncParticipantsAndVideo, syncVideoProcessor]
   );
+
+  joinRef.current = join;
 
   const prepareConnection = useCallback(() => {
     const url = livekitUrlRef.current;
@@ -1104,6 +1260,13 @@ export function useMediaRoom({
 
   const switchRoom = useCallback(
     async (roomId: VoiceRoomId) => {
+      if (roomId !== activeRoomRef.current) {
+        setParticipants([]);
+        setConnectedIds(new Set());
+        setVideoTracks({});
+        setSpeakingIds(new Set());
+        setConnectionQualities({});
+      }
       setActiveRoom(roomId);
       if (joined || connecting) {
         await join(roomId);
@@ -1145,6 +1308,7 @@ export function useMediaRoom({
 
   const toggleCam = useCallback(async () => {
     if (!configuredRef.current || isSpectatorRef.current || hiddenSpectatorRef.current) return;
+    clearDawnCamRestoreTimer();
     // During Night in Town Square, keep camera off and toggle whether it resumes at dawn.
     if (isNightPhaseRef.current && activeRoom === 'town-square') {
       const nextRestore = !camRestoreAfterNightRef.current;
@@ -1221,13 +1385,14 @@ export function useMediaRoom({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not toggle camera');
     }
-  }, [activeRoom, join, syncParticipantsAndVideo, syncVideoProcessor]);
+  }, [activeRoom, clearDawnCamRestoreTimer, join, syncParticipantsAndVideo, syncVideoProcessor]);
 
   // Automatically disable camera during Night in Town Square and restore it at Day if it was enabled.
   useEffect(() => {
     const room = roomRef.current;
     const cf = cfClientRef.current;
     if (isNightPhase && activeRoom === 'town-square') {
+      clearDawnCamRestoreTimer();
       if (cf && !isSpectatorRef.current && !hiddenSpectatorRef.current && cf.isCameraEnabled) {
         camRestoreAfterNightRef.current = true;
         setCamPausedForNight(true);
@@ -1254,27 +1419,39 @@ export function useMediaRoom({
     if (!isNightPhase && camRestoreAfterNightRef.current) {
       camRestoreAfterNightRef.current = false;
       setCamPausedForNight(false);
-      if (joined && cf && !isSpectatorRef.current && !hiddenSpectatorRef.current && !cf.isCameraEnabled) {
-        void cf.setCameraEnabled(true).catch((err) => {
-          setError(err instanceof Error ? err.message : 'Could not restore camera at dawn');
-        });
-        return;
-      }
-      if (joined && room && !isSpectatorRef.current && !hiddenSpectatorRef.current && !room.localParticipant.isCameraEnabled) {
-        void room.localParticipant
-          .setCameraEnabled(true)
-          .then(() => syncVideoProcessor(room))
-          .then(() => {
-            if (roomRef.current === room) {
-              syncParticipantsAndVideo(room);
-            }
-          })
-          .catch((err) => {
+      clearDawnCamRestoreTimer();
+      if (!joined || isSpectatorRef.current || hiddenSpectatorRef.current) return;
+      // Stagger Dawn camera re-publish across 0..1500ms so large tables don't trigger a
+      // synchronized burst of WebRTC SDP renegotiations on the exact same millisecond.
+      const staggerMs = Math.floor(Math.random() * 1500);
+      dawnCamRestoreTimerRef.current = window.setTimeout(() => {
+        dawnCamRestoreTimerRef.current = null;
+        if (isNightPhaseRef.current && activeRoomRef.current === 'town-square') return;
+        if (isSpectatorRef.current || hiddenSpectatorRef.current) return;
+        const curCF = cfClientRef.current;
+        if (curCF && !curCF.isCameraEnabled) {
+          void curCF.setCameraEnabled(true).catch((err) => {
             setError(err instanceof Error ? err.message : 'Could not restore camera at dawn');
           });
-      }
+          return;
+        }
+        const curRoom = roomRef.current;
+        if (curRoom && !curRoom.localParticipant.isCameraEnabled) {
+          void curRoom.localParticipant
+            .setCameraEnabled(true)
+            .then(() => syncVideoProcessor(curRoom))
+            .then(() => {
+              if (roomRef.current === curRoom) {
+                syncParticipantsAndVideo(curRoom);
+              }
+            })
+            .catch((err) => {
+              setError(err instanceof Error ? err.message : 'Could not restore camera at dawn');
+            });
+        }
+      }, staggerMs);
     }
-  }, [isNightPhase, activeRoom, joined, syncParticipantsAndVideo, syncVideoProcessor]);
+  }, [isNightPhase, activeRoom, joined, clearDawnCamRestoreTimer, syncParticipantsAndVideo, syncVideoProcessor]);
 
   const setAutoFrame = useCallback(
     (enabled: boolean) => {
@@ -1524,6 +1701,9 @@ export function useMediaRoom({
   // Disconnect on unmount
   useEffect(() => {
     return () => {
+      manualLeaveRef.current = true;
+      clearAutoRejoinTimer();
+      clearDawnCamRestoreTimer();
       const existing = roomRef.current;
       const existingCF = cfClientRef.current;
       roomRef.current = null;
@@ -1536,7 +1716,7 @@ export function useMediaRoom({
         void existingCF.disconnect();
       }
     };
-  }, [detachAllAudio]);
+  }, [clearAutoRejoinTimer, clearDawnCamRestoreTimer, detachAllAudio]);
 
   return {
     activeRoom,

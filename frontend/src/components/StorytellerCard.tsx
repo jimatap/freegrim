@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, ChevronDown, ChevronUp, Crown, Eye, Headphones, ImageOff, MessageCircle, MessageSquare, UserMinus, Volume2, X } from 'lucide-react';
+import { Bell, BellRing, ChevronDown, ChevronUp, Coffee, Crown, Eye, Hand, Headphones, ImageOff, MessageCircle, MessageSquare, UserMinus, Volume2, X } from 'lucide-react';
 import type { MediaVideoTrack, ParticipantConnectionQuality, VoiceRoomId } from '../hooks/useMediaRoom';
 import type { CoStoryteller, NameplateStyleId, NameplateThemeId, SpeakingColorId, StorytellerPing, VoiceJoinRequest } from '../types/game';
 import { getNameplateTheme, getSpeakingColorPalette, type SpeakingColorDefinition } from '../themes';
@@ -18,6 +18,8 @@ interface Props {
   hostNameplateStyle?: NameplateStyleId;
   hostConnected?: boolean;
   hostVacant?: boolean;
+  hostHandRaised?: boolean;
+  hostIsBrb?: boolean;
   canClaimStoryteller?: boolean;
   onClaimStoryteller?: () => void;
   storytellerTitle?: string;
@@ -90,6 +92,8 @@ export const StorytellerCard: React.FC<Props> = ({
   hostNameplateStyle,
   hostConnected,
   hostVacant = false,
+  hostHandRaised = false,
+  hostIsBrb = false,
   canClaimStoryteller = false,
   onClaimStoryteller,
   storytellerTitle,
@@ -220,6 +224,8 @@ export const StorytellerCard: React.FC<Props> = ({
     connected?: boolean;
     connectionQuality?: ParticipantConnectionQuality;
     awayVoiceRoom?: string;
+    handRaised?: boolean;
+    isBrb?: boolean;
     isSelf: boolean;
     isVacant?: boolean;
     hiddenOverride?: boolean;
@@ -259,10 +265,15 @@ export const StorytellerCard: React.FC<Props> = ({
         !opts.isSelf &&
         !opts.isVacant &&
         !isSpectator &&
-        !isAwayInVoice &&
+        !inSameAwayRoom &&
+        (!isAwayInVoice || Boolean(activeVoiceRoom && activeVoiceRoom !== 'town-square')) &&
         onInviteToPrivateChat &&
         (isStoryteller || (phase !== 'night' && !whisperCurfewActive))
     );
+    const inviteStLabel =
+      activeVoiceRoom && activeVoiceRoom !== 'town-square'
+        ? `Invite ${opts.name} to ${formatAwayVoiceLabel(activeVoiceRoom)}`
+        : `Request private chat with ${opts.name}`;
     const canFollowSt = Boolean(
       opts.id &&
         !opts.isSelf &&
@@ -345,7 +356,7 @@ export const StorytellerCard: React.FC<Props> = ({
                 e.stopPropagation();
                 onInviteToPrivateChat?.(opts.id!);
               }}
-              title={`Request private chat with ${opts.name}`}
+              title={inviteStLabel}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -456,8 +467,8 @@ export const StorytellerCard: React.FC<Props> = ({
               height: '100%',
               objectFit: 'cover',
               display: 'block',
-              opacity: isAwayInVoice ? 0.45 : 1,
-              filter: isAwayInVoice ? 'saturate(0.45)' : undefined,
+              opacity: isAwayInVoice || opts.isBrb ? 0.45 : 1,
+              filter: isAwayInVoice || opts.isBrb ? 'saturate(0.45)' : undefined,
             }}
           />
         ) : (
@@ -552,8 +563,8 @@ export const StorytellerCard: React.FC<Props> = ({
           type="button"
           className="wt-pod-hover-action"
           data-testid="st-private-chat-btn"
-          aria-label={`Request private chat with ${opts.name}`}
-          title={`Request private chat with ${opts.name}`}
+          aria-label={inviteStLabel}
+          title={inviteStLabel}
           onClick={(e) => {
             e.stopPropagation();
             e.currentTarget.blur();
@@ -596,7 +607,7 @@ export const StorytellerCard: React.FC<Props> = ({
           style={{
             position: 'absolute',
             bottom: cornerOffset,
-            ...(canInviteSt ? { left: cornerOffset } : { right: cornerOffset }),
+            left: cornerOffset,
             width: cornerBtnSize,
             height: cornerBtnSize,
             borderRadius: '999px',
@@ -617,6 +628,68 @@ export const StorytellerCard: React.FC<Props> = ({
         >
           <Eye size={cornerIconSize} strokeWidth={2.4} />
         </button>
+      )}
+
+      {opts.isBrb && (
+        <span
+          data-testid="st-brb-badge"
+          title={`${opts.name} is away (Be Right Back)`}
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.18rem',
+            padding: '0.14rem 0.42rem',
+            borderRadius: '999px',
+            fontSize: '0.62rem',
+            fontWeight: 800,
+            letterSpacing: '0.05em',
+            textTransform: 'uppercase',
+            background: 'rgba(28, 18, 10, 0.92)',
+            border: '1.5px solid #e6b85c',
+            color: '#ffe5ad',
+            boxShadow: '0 3px 10px rgba(0, 0, 0, 0.85)',
+            zIndex: 7,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Coffee size={10} strokeWidth={2.5} />
+          BRB
+        </span>
+      )}
+
+      {opts.handRaised && (
+        <span
+          data-testid="st-hand-raised-badge"
+          title={`${opts.name} raised their hand`}
+          style={{
+            position: 'absolute',
+            top: -10,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.18rem',
+            padding: '0.14rem 0.44rem',
+            borderRadius: '999px',
+            fontSize: '0.62rem',
+            fontWeight: 800,
+            color: '#fff6e6',
+            background: 'radial-gradient(circle at 35% 30%, #e8453c, #9a1418)',
+            border: '1.5px solid #ffd2cc',
+            boxShadow: '0 0 12px rgba(224, 62, 54, 0.72), 0 2px 6px rgba(0, 0, 0, 0.8)',
+            zIndex: 9,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Hand size={10} strokeWidth={2.5} />
+          Hand
+        </span>
       )}
 
       {isAwayInVoice && (
@@ -747,16 +820,10 @@ export const StorytellerCard: React.FC<Props> = ({
         <Crown size={opts.size <= 52 ? 8 : 11} color="#fff4df" strokeWidth={2.4} />
       </span>
 
-      {/* Voice / Online presence indicator */}
-      {(opts.voice || opts.connected) && (
+      {/* Online presence dot when connected but not in voice (voice uses the 3 o'clock candle signal meter) */}
+      {!opts.voice && opts.connected && (
         <span
-          title={
-            opts.speaking
-              ? `${stTitle} speaking`
-              : opts.voice
-              ? `${stTitle} in voice room`
-              : `${stTitle} online`
-          }
+          title={`${stTitle} online`}
           style={{
             position: 'absolute',
             bottom: 2,
@@ -764,15 +831,16 @@ export const StorytellerCard: React.FC<Props> = ({
             width: 11,
             height: 11,
             borderRadius: '999px',
-            background: opts.speaking ? opts.speakingPalette.hex : opts.voice ? '#a5c79b' : '#c49852',
+            background: '#c49852',
             border: '2px solid #1a130f',
           }}
         />
       )}
       <ConnectionQualityBadge
         quality={opts.connectionQuality}
+        inVoice={opts.voice}
         size="sm"
-        style={{ position: 'absolute', bottom: 0, left: 0, zIndex: 3 }}
+        style={{ position: 'absolute', top: '50%', right: -9, transform: 'translateY(-50%)', zIndex: 4 }}
       />
     </div>
     );
@@ -793,6 +861,8 @@ export const StorytellerCard: React.FC<Props> = ({
       connected: hostConnected,
       connectionQuality,
       voiceRoom: hostVoiceRoom,
+      handRaised: hostHandRaised,
+      isBrb: hostIsBrb,
       isPrimary: true,
       isSelf: isPrimarySelf,
     },
@@ -810,6 +880,8 @@ export const StorytellerCard: React.FC<Props> = ({
       connected: ch.connected,
       connectionQuality: coConnectionQualities?.[ch.id],
       voiceRoom: coVoiceRooms?.[ch.id],
+      handRaised: Boolean(ch.handRaised),
+      isBrb: Boolean(ch.isBrb),
       isPrimary: false,
       isSelf: Boolean(isStoryteller && ch.id === youId),
     })),
@@ -930,6 +1002,8 @@ export const StorytellerCard: React.FC<Props> = ({
                 connected: featuredStoryteller.connected,
                 connectionQuality: featuredStoryteller.connectionQuality,
                 awayVoiceRoom: featuredStoryteller.voiceRoom,
+                handRaised: featuredStoryteller.handRaised,
+                isBrb: featuredStoryteller.isBrb,
                 isSelf: featuredStoryteller.isSelf,
                 isVacant: hostVacant && featuredStoryteller.isPrimary,
                 hiddenOverride: Boolean(hiddenPortraitIds?.has(featuredStoryteller.id)),
@@ -1144,6 +1218,8 @@ export const StorytellerCard: React.FC<Props> = ({
                     connected: st.connected,
                     connectionQuality: st.connectionQuality,
                     awayVoiceRoom: st.voiceRoom,
+                    handRaised: st.handRaised,
+                    isBrb: st.isBrb,
                     isSelf: st.isSelf,
                     isVacant: hostVacant && st.isPrimary,
                     mirrored: st.isSelf,
@@ -1305,6 +1381,8 @@ export const StorytellerCard: React.FC<Props> = ({
               connected: hostConnected,
               connectionQuality,
               awayVoiceRoom: hostVoiceRoom,
+              handRaised: hostHandRaised,
+              isBrb: hostIsBrb,
               isSelf: isPrimarySelf,
               isVacant: hostVacant,
               mirrored: isStoryteller,

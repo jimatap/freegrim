@@ -114,9 +114,11 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			} else if r.State.Phase == "night" && msg.Phase == "day" {
 				r.State.NightMasks = nil
 				r.State.OnTheBlock = nil
+				r.State.CustomNightSteps = pruneTonightCustomSteps(r.State.CustomNightSteps)
 				if r.State.Shadow != nil {
 					r.State.Shadow.NightMasks = nil
 					r.State.Shadow.OnTheBlock = nil
+					r.State.Shadow.CustomNightSteps = pruneTonightCustomSteps(r.State.Shadow.CustomNightSteps)
 				}
 				r.State.WhisperCurfewActive = false
 			}
@@ -793,6 +795,7 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 			r.State.RoomChat = nil
 			r.State.Notices = nil
 			r.State.NightCompletedSteps = nil
+			r.State.CustomNightSteps = nil
 			r.State.StorytellerPings = nil
 			r.State.VoiceInvites = nil
 			r.State.VoiceJoinRequests = nil
@@ -1109,6 +1112,8 @@ func (r *Room) handleRoleActionLocked(c *Client, msg ActionMessage) (bool, bool)
 						GameSlot:   slot,
 						TargetID:   target.ID,
 						TargetName: target.Name,
+						SentByID:   c.ID,
+						SentByName: r.displayNameForLocked(c.ID, c.Name),
 						Night:      nightNum,
 						Kind:       "info",
 						Title:      title,
